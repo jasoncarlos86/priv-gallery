@@ -12,30 +12,40 @@ type Item = {
 };
 type Folder = { name: string; path: string };
 
+const PAGE = 40;
+const AHEAD = 1200; // start loading this many px before the bottom
+
 export default function GalleryPage() {
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [folder, setFolder] = useState<string | null>(null); // null = not chosen yet
+  const [folder, setFolder] = useState<string | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
-  const [total, setTotal] = useState<number | null>(null);
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
   const folderRef = useRef<string | null>(null);
+  const idsRef = useRef<Set<string>>(new Set());
   const sentinel = useRef<HTMLDivElement | null>(null);
+  const loadRef = useRef<() => Promise<void>>(async () => {});
 
-  /* ---------------- folders: load, pick the first ---------------- */
+  const nearBottom = () => {
+    const el = sentinel.current;
+    return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
+  };
+
+  /* ---------------- folders ---------------- */
   useEffect(() => {
     fetch('/api/images?folders=1')
       .then(r => (r.ok ? r.json() : { folders: [] }))
       .then((d: { folders?: Folder[] }) => {
         const list = d.folders || [];
         setFolders(list);
-        if (list.length) setFolder(list[0].path);
-        else setFolder(''); // no subfolders: show root
+        setFolder(list.length ? list[0].path : '');
       })
       .catch(() => setFolder(''));
   }, []);
@@ -45,16 +55,19 @@ export default function GalleryPage() {
     if (busyRef.current || skipRef.current === null || folderRef.current === null) return;
     busyRef.current = true;
     setBusy(true);
-    setErr('');
 
     const from = skipRef.current;
     const inFolder = folderRef.current;
+    let added = 0;
+
     try {
-      const qs = new URLSearchParams({ skip: String(from), limit: '40' });
+      const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE) });
       if (inFolder) qs.set('folder', inFolder);
       const res = await fetch(`/api/images?${qs}`);
 
       if (res.status === 401) { window.location.href = '/login'; return; }
+      if (folderRef.current !== inFolder) return; // user switched folders meanwhile
+
       if (!res.ok) {
         const d = await res.json().catch(() => ({} as { error?: string }));
         setErr(d.error || 'Could not load images');
@@ -63,54 +76,81 @@ export default function GalleryPage() {
       }
 
       const data: { items: Item[]; nextSkip: number | null } = await res.json();
-      // ignore a response that arrived after the user switched folders
       if (folderRef.current !== inFolder) return;
 
-      setItems(prev => {
-        const seen = new Set(prev.map(p => p.id));
-        return [...prev, ...data.items.filter(i => !seen.has(i.id))];
-      });
-      skipRef.current = data.nextSkip;
+      const fresh = data.items.filter(i => !idsRef.current.has(i.id));
+      fresh.forEach(i => idsRef.current.add(i.id));
+      added = fresh.length;
+      if (fresh.length) setItems(prev => [...prev, ...fresh]);
+
+      // a full page of duplicates means paging isn't advancing: stop, don't loop
+      skipRef.current = data.nextSkip !== null && added > 0 ? data.nextSkip : null;
+      if (skipRef.current === null) setDone(true);
     } catch {
       setErr('Network error');
     } finally {
       busyRef.current = false;
       setBusy(false);
+      // the observer only fires on *entering* view, so if the sentinel is
+      // still on screen after this batch, keep going ourselves
+      if (added > 0 && skipRef.current !== null && folderRef.current === inFolder) {
+        requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
+      }
     }
   }, []);
 
-  /* ---------------- folder switch: reset + load ---------------- */
+  loadRef.current = loadMore;
+
+  /* ---------------- folder switch ---------------- */
   useEffect(() => {
     if (folder === null) return;
     folderRef.current = folder;
     skipRef.current = 0;
+    idsRef.current = new Set();
     setItems([]);
     setErr('');
+    setDone(false);
     setTotal(null);
+    window.scrollTo({ top: 0 });
 
     const qs = new URLSearchParams({ count: '1' });
     if (folder) qs.set('folder', folder);
     fetch(`/api/images?${qs}`)
       .then(r => (r.ok ? r.json() : { total: null }))
-      .then((d: { total: number | null }) => {
-        if (folderRef.current === folder) setTotal(d.total);
-      })
+      .then((d: { total: number | null }) => { if (folderRef.current === folder) setTotal(d.total); })
       .catch(() => {});
 
     void loadMore();
   }, [folder, loadMore]);
 
-  /* ---------------- infinite scroll ---------------- */
+  /* ---------------- infinite scroll: observer + scroll backup ---------------- */
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;
     const io = new IntersectionObserver(
-      entries => { if (entries[0].isIntersecting) void loadMore(); },
-      { rootMargin: '800px' }
+      entries => { if (entries[0].isIntersecting) void loadRef.current(); },
+      { rootMargin: `${AHEAD}px` }
     );
     io.observe(el);
-    return () => io.disconnect();
-  }, [loadMore]);
+
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        if (nearBottom()) void loadRef.current();
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+
+    return () => {
+      io.disconnect();
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
 
   /* ---------------- lightbox ---------------- */
   const close = useCallback(() => setOpen(null), []);
@@ -119,10 +159,10 @@ export default function GalleryPage() {
       if (cur === null) return cur;
       const next = cur + d;
       if (next < 0 || next >= items.length) return cur;
-      if (next > items.length - 5) void loadMore(); // keep the buffer ahead
+      if (next > items.length - 5) void loadRef.current();
       return next;
     });
-  }, [items.length, loadMore]);
+  }, [items.length]);
 
   useEffect(() => {
     if (open === null) return;
@@ -171,14 +211,13 @@ export default function GalleryPage() {
   }
 
   const current = open !== null ? items[open] : null;
+  const countLabel = total !== null ? `${items.length} / ${total}` : `${items.length} loaded`;
 
   return (
     <main className="wrap">
       <div className="top">
         <h1>Gallery</h1>
-        <span className="muted">
-          {total !== null ? `${items.length} / ${total}` : `${items.length} loaded`}
-        </span>
+        <span className="muted">{countLabel}</span>
         <button className="btn" style={{ marginLeft: 'auto' }} onClick={signOut}>Sign out</button>
       </div>
 
@@ -210,14 +249,19 @@ export default function GalleryPage() {
       {!busy && folder !== null && !items.length && !err && (
         <p className="muted" style={{ marginTop: 24 }}>Nothing in this folder.</p>
       )}
-      {busy && <p className="muted" style={{ marginTop: 18 }}>Loading…</p>}
+      {busy && <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>Loading…</p>}
+      {done && items.length > 0 && !busy && (
+        <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>All {items.length} loaded</p>
+      )}
 
       <div ref={sentinel} className="sentinel" />
 
       {current && (
         <div className="lb" onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
-            <span className="lb-count">{(open ?? 0) + 1} / {items.length}</span>
+            <span className="lb-count">
+              {(open ?? 0) + 1} / {total ?? items.length}
+            </span>
             <span className="lb-spacer" />
             <button
               className="lb-icon"
