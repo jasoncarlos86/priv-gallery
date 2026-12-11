@@ -1,11 +1,10 @@
 {
-  "name": "priv-gallery",
+  "name": "private-gallery",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "hash": "node scripts/hash-password.mjs"
+    "start": "next start"
   },
   "dependencies": {
     "imagekit": "^5.2.0",
