@@ -4,8 +4,6 @@ import ImageKit from 'imagekit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const EXPIRY = 1800;
-
 type IKFile = {
   fileId: string;
   name: string;
@@ -59,15 +57,15 @@ export async function GET(req: Request) {
     }
   }
 
-  /* ---- files ---- */
+  /* ---- files in one folder, paginated ---- */
   const skip = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
 
   const asked = clean(searchParams.get('folder') || '');
   const folder = asked && asked.startsWith(root) ? asked : root;
 
-  // path takes a plain value, so folder names with spaces are safe here.
-  // includeFolder:true makes it walk subfolders too.
+  // path + includeFolder walks subfolders; it takes a plain value so
+  // folder names with spaces ("16 feb 2026") work fine.
   const opts: Record<string, unknown> = {
     skip,
     limit,
@@ -81,6 +79,9 @@ export async function GET(req: Request) {
     const files = (await ik.listFiles(opts as never)) as unknown as IKFile[];
     const media = files.filter(f => f.type !== 'folder');
 
+    // UNSIGNED urls: identical every time, so the browser and ImageKit's CDN
+    // both cache them. ImageKit does the resizing and caches each size — no
+    // load on Vercel, and repeat views are instant.
     const items = media.map(f => {
       const isVideo = f.fileType !== 'image';
       return {
@@ -89,17 +90,13 @@ export async function GET(req: Request) {
         isVideo,
         thumb: ik.url({
           path: isVideo ? `${f.filePath}/ik-thumbnail.jpg` : f.filePath,
-          signed: true,
-          expireSeconds: EXPIRY,
-          transformation: [{ width: '320', quality: '60' }]
+          transformation: [{ width: '320', quality: '55' }]
         }),
         view: ik.url({
           path: f.filePath,
-          signed: true,
-          expireSeconds: EXPIRY,
-          transformation: isVideo ? [] : [{ width: '1600', quality: '82' }]
+          transformation: isVideo ? [] : [{ width: '1600', quality: '80' }]
         }),
-        original: ik.url({ path: f.filePath, signed: true, expireSeconds: EXPIRY })
+        original: ik.url({ path: f.filePath })
       };
     });
 

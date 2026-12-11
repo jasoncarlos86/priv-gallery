@@ -14,9 +14,8 @@ type Folder = { name: string; path: string };
 
 export default function GalleryPage() {
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [folder, setFolder] = useState('');          // '' = everything
+  const [folder, setFolder] = useState<string | null>(null); // null = not chosen yet
   const [items, setItems] = useState<Item[]>([]);
-  const [skip, setSkip] = useState<number | null>(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
@@ -24,81 +23,91 @@ export default function GalleryPage() {
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
+  const folderRef = useRef<string | null>(null);
   const sentinel = useRef<HTMLDivElement | null>(null);
 
-  /* ---------------- folders ---------------- */
+  /* ---------------- folders: load, pick the first ---------------- */
   useEffect(() => {
     fetch('/api/images?folders=1')
       .then(r => (r.ok ? r.json() : { folders: [] }))
-      .then((d: { folders?: Folder[] }) => setFolders(d.folders || []))
-      .catch(() => {});
+      .then((d: { folders?: Folder[] }) => {
+        const list = d.folders || [];
+        setFolders(list);
+        if (list.length) setFolder(list[0].path);
+        else setFolder(''); // no subfolders: show root
+      })
+      .catch(() => setFolder(''));
   }, []);
 
   /* ---------------- paging ---------------- */
   const loadMore = useCallback(async () => {
-    if (busyRef.current || skipRef.current === null) return;
+    if (busyRef.current || skipRef.current === null || folderRef.current === null) return;
     busyRef.current = true;
     setBusy(true);
     setErr('');
 
     const from = skipRef.current;
+    const inFolder = folderRef.current;
     try {
       const qs = new URLSearchParams({ skip: String(from), limit: '40' });
-      if (folder) qs.set('folder', folder);
+      if (inFolder) qs.set('folder', inFolder);
       const res = await fetch(`/api/images?${qs}`);
 
       if (res.status === 401) { window.location.href = '/login'; return; }
       if (!res.ok) {
         const d = await res.json().catch(() => ({} as { error?: string }));
         setErr(d.error || 'Could not load images');
-        skipRef.current = null; setSkip(null);
+        skipRef.current = null;
         return;
       }
 
       const data: { items: Item[]; nextSkip: number | null } = await res.json();
+      // ignore a response that arrived after the user switched folders
+      if (folderRef.current !== inFolder) return;
+
       setItems(prev => {
         const seen = new Set(prev.map(p => p.id));
         return [...prev, ...data.items.filter(i => !seen.has(i.id))];
       });
       skipRef.current = data.nextSkip;
-      setSkip(data.nextSkip);
     } catch {
       setErr('Network error');
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [folder]);
+  }, []);
 
-  // reset and reload whenever the folder changes
+  /* ---------------- folder switch: reset + load ---------------- */
   useEffect(() => {
-    setItems([]);
+    if (folder === null) return;
+    folderRef.current = folder;
     skipRef.current = 0;
-    setSkip(0);
+    setItems([]);
+    setErr('');
     void loadMore();
-  }, [folder]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [folder, loadMore]);
 
-  // infinite scroll
+  /* ---------------- infinite scroll ---------------- */
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;
     const io = new IntersectionObserver(
       entries => { if (entries[0].isIntersecting) void loadMore(); },
-      { rootMargin: '600px' }
+      { rootMargin: '800px' }
     );
     io.observe(el);
     return () => io.disconnect();
   }, [loadMore]);
 
   /* ---------------- lightbox ---------------- */
-  const show = (i: number) => setOpen(i);
   const close = useCallback(() => setOpen(null), []);
   const step = useCallback((d: number) => {
     setOpen(cur => {
       if (cur === null) return cur;
       const next = cur + d;
       if (next < 0 || next >= items.length) return cur;
-      if (next > items.length - 4) void loadMore();   // top up near the end
+      if (next > items.length - 5) void loadMore(); // keep the buffer ahead
       return next;
     });
   }, [items.length, loadMore]);
@@ -111,15 +120,14 @@ export default function GalleryPage() {
       else if (e.key === 'ArrowLeft') step(-1);
     };
     window.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
+    const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prev;
     };
   }, [open, close, step]);
 
-  // swipe
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -132,26 +140,22 @@ export default function GalleryPage() {
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
   };
 
-  async function signOut() {
-    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    window.location.href = '/login';
-  }
-
   async function copyLink(url: string) {
     try {
       await navigator.clipboard.writeText(url);
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = url;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
+      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
+  }
+
+  async function signOut() {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    window.location.href = '/login';
   }
 
   const current = open !== null ? items[open] : null;
@@ -166,9 +170,6 @@ export default function GalleryPage() {
 
       {folders.length > 0 && (
         <div className="folders">
-          <button className="chip" aria-pressed={folder === ''} onClick={() => setFolder('')}>
-            All
-          </button>
           {folders.map(f => (
             <button
               key={f.path}
@@ -184,7 +185,7 @@ export default function GalleryPage() {
 
       <div className="grid">
         {items.map((it, i) => (
-          <button key={it.id} className="cell" onClick={() => show(i)} title={it.name}>
+          <button key={it.id} className="cell" onClick={() => setOpen(i)} title={it.name}>
             <img src={it.thumb} alt={it.name} loading="lazy" decoding="async" />
             {it.isVideo && <span className="badge">▶</span>}
           </button>
@@ -192,7 +193,7 @@ export default function GalleryPage() {
       </div>
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
-      {!busy && !items.length && !err && (
+      {!busy && folder !== null && !items.length && !err && (
         <p className="muted" style={{ marginTop: 24 }}>Nothing in this folder.</p>
       )}
       {busy && <p className="muted" style={{ marginTop: 18 }}>Loading…</p>}
@@ -204,49 +205,30 @@ export default function GalleryPage() {
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
             <span className="lb-count">{(open ?? 0) + 1} / {items.length}</span>
             <span className="lb-spacer" />
-              <button
-                className="lb-icon"
-                onClick={() => void copyLink(current.original)}
-                title="Copy link"
-                style={{ width: 'auto', padding: '0 12px', fontSize: 13 }}
-              >
-                {copied ? '✓ Copied' : 'Copy link'}
-              </button>
+            <button
+              className="lb-icon"
+              onClick={() => void copyLink(current.original)}
+              title="Copy link"
+              style={{ width: 'auto', padding: '0 12px', fontSize: 13 }}
+            >
+              {copied ? '✓ Copied' : 'Copy link'}
+            </button>
             <button className="lb-icon" onClick={close} title="Close (Esc)">✕</button>
           </div>
 
           <div className="lb-media" onClick={e => e.stopPropagation()}>
             {current.isVideo ? (
-              <video
-                key={current.id}
-                src={current.view}
-                poster={current.thumb}
-                controls
-                autoPlay
-                playsInline
-              />
+              <video key={current.id} src={current.view} poster={current.thumb} controls autoPlay playsInline />
             ) : (
               <img key={current.id} src={current.view} alt={current.name} />
             )}
           </div>
 
           {open !== null && open > 0 && (
-            <button
-              className="lb-nav lb-prev"
-              onClick={e => { e.stopPropagation(); step(-1); }}
-              title="Previous (←)"
-            >
-              ‹
-            </button>
+            <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">‹</button>
           )}
           {open !== null && open < items.length - 1 && (
-            <button
-              className="lb-nav lb-next"
-              onClick={e => { e.stopPropagation(); step(1); }}
-              title="Next (→)"
-            >
-              ›
-            </button>
+            <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">›</button>
           )}
         </div>
       )}
