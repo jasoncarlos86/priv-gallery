@@ -20,6 +20,7 @@ export default function GalleryPage() {
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -85,6 +86,17 @@ export default function GalleryPage() {
     skipRef.current = 0;
     setItems([]);
     setErr('');
+    setTotal(null);
+
+    const qs = new URLSearchParams({ count: '1' });
+    if (folder) qs.set('folder', folder);
+    fetch(`/api/images?${qs}`)
+      .then(r => (r.ok ? r.json() : { total: null }))
+      .then((d: { total: number | null }) => {
+        if (folderRef.current === folder) setTotal(d.total);
+      })
+      .catch(() => {});
+
     void loadMore();
   }, [folder, loadMore]);
 
@@ -164,7 +176,9 @@ export default function GalleryPage() {
     <main className="wrap">
       <div className="top">
         <h1>Gallery</h1>
-        <span className="muted">{items.length} loaded</span>
+        <span className="muted">
+          {total !== null ? `${items.length} / ${total}` : `${items.length} loaded`}
+        </span>
         <button className="btn" style={{ marginLeft: 'auto' }} onClick={signOut}>Sign out</button>
       </div>
 

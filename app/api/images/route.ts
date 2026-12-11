@@ -57,6 +57,35 @@ export async function GET(req: Request) {
     }
   }
 
+    /* ---- total count for one folder ---- */
+  if (searchParams.get('count') === '1') {
+    const asked = clean(searchParams.get('folder') || '');
+    const folder = asked && asked.startsWith(root) ? asked : root;
+    try {
+      let total = 0;
+      let skip = 0;
+      const page = 1000; // ImageKit's max per request
+      // walk pages until a short one; folders this size are a handful of calls
+      for (let i = 0; i < 50; i++) {
+        const batch = (await ik.listFiles({
+          skip,
+          limit: page,
+          type: 'file',
+          includeFolder: true,
+          path: folder || '/'
+        } as never)) as unknown as IKFile[];
+        const files = batch.filter(f => f.type !== 'folder');
+        total += files.length;
+        if (batch.length < page) break;
+        skip += page;
+      }
+      return NextResponse.json({ total }, { headers: { 'Cache-Control': 'private, no-store' } });
+    } catch (e) {
+      console.error('[imagekit count]', e instanceof Error ? e.message : e);
+      return NextResponse.json({ total: null });
+    }
+  }
+
   /* ---- files in one folder, paginated ---- */
   const skip = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
