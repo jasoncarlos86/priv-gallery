@@ -12,6 +12,7 @@ type U = {
   expireAction: ExpireAction;
   createdAt: string | null;
   lastLogin: string | null;
+  restricted: boolean;
 };
 
 type Modal =
@@ -146,6 +147,16 @@ export default function AdminPage() {
     } catch (e) { setErr((e as Error).message); }
   }
 
+  async function setViewOnly(u: U, value: boolean) {
+    try {
+      await api(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ op: 'restrict', restricted: value })
+      });
+      await refresh();
+    } catch (e) { setErr((e as Error).message); }
+  }
+
   return (
     <main className="wrap">
       <div className="top">
@@ -171,6 +182,7 @@ export default function AdminPage() {
                   <div className="uname">
                     {u.username}
                     <span className={`pill pill-${u.status}`}>{u.status === 'active' ? 'Active' : 'Suspended'}</span>
+                    {u.restricted && <span className="pill pill-vo">View-only</span>}
                   </div>
                   <div className="umeta">
                     {u.status === 'active'
@@ -190,6 +202,9 @@ export default function AdminPage() {
                   ) : (
                     <button className="btn btn-primary" onClick={() => setModal({ kind: 'unsuspend', user: u })}>Unsuspend</button>
                   )}
+                  <button className="btn" onClick={() => void setViewOnly(u, !u.restricted)}>
+                    {u.restricted ? 'Allow saving' : 'Make view-only'}
+                  </button>
                   <button className="btn btn-danger" onClick={() => setModal({ kind: 'delete', user: u })}>Delete</button>
                 </div>
               </div>
@@ -242,6 +257,7 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
   const [password, setPassword] = useState(genPassword);
   const [duration, setDuration] = useState('never');
   const [action, setAction] = useState<ExpireAction>('suspend');
+  const [viewOnly, setViewOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -251,7 +267,7 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
     try {
       await api('/api/admin/users', {
         method: 'POST',
-        body: JSON.stringify({ username, password, duration, action })
+        body: JSON.stringify({ username, password, duration, action, restricted: viewOnly })
       });
       await onDone(username.trim().toLowerCase(), password);
     } catch (x) {
@@ -269,6 +285,10 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
                  autoComplete="off" placeholder="e.g. ali" />
         </div>
         <PasswordField value={password} setValue={setPassword} />
+        <label className="check-row">
+          <input type="checkbox" checked={viewOnly} onChange={e => setViewOnly(e.target.checked)} />
+          <span>View-only — no copy link, no download, no right-click save, watermarked</span>
+        </label>
         <ExpiryFields duration={duration} setDuration={setDuration} action={action} setAction={setAction} />
         {err && <p className="gm-err">{err}</p>}
         <div className="gm-acts">

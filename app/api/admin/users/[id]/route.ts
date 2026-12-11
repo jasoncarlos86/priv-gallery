@@ -51,6 +51,13 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
            SET status = 'active', expires_at = ${exp.at}, expire_action = ${action}
          WHERE id = ${id}
         RETURNING *`;
+    } else if (op === 'restrict') {
+      const restricted = body?.restricted === true;
+      rows = await q<UserRow>`
+        UPDATE gallery_users
+           SET restricted = ${restricted}
+         WHERE id = ${id}
+        RETURNING *`;
     } else {
       return fail('Unknown operation');
     }

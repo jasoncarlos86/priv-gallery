@@ -32,6 +32,7 @@ export async function POST(req: NextRequest) {
     const username = String(body?.username ?? '').trim().toLowerCase();
     const password = String(body?.password ?? '');
     const action = body?.action === 'delete' ? 'delete' : 'suspend';
+    const restricted = body?.restricted === true;
     const exp = expiryFrom(String(body?.duration ?? 'never'));
 
     if (!NAME_RE.test(username)) return fail('Username: 3–32 characters, only a–z 0–9 . _ -');
@@ -42,8 +43,8 @@ export async function POST(req: NextRequest) {
     await ensureSchema();
     const { salt, hash } = await hashPassword(password);
     const rows = await q<UserRow>`
-      INSERT INTO gallery_users (username, salt, hash, expires_at, expire_action)
-      VALUES (${username}, ${salt}, ${hash}, ${exp.at}, ${action})
+      INSERT INTO gallery_users (username, salt, hash, expires_at, expire_action, restricted)
+      VALUES (${username}, ${salt}, ${hash}, ${exp.at}, ${action}, ${restricted})
       RETURNING *`;
     return NextResponse.json({ user: publicUser(rows[0]) }, noStore);
   } catch (e) {

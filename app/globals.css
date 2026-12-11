@@ -39,7 +39,6 @@ a.btn { text-decoration: none; display: inline-block; }
 }
 
 /* ================= folders ================= */
-/* desktop: chips that wrap */
 .folders { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
 .chip {
   background: #1e1e1e; color: #ccc; border: 1px solid #3a3a3a;
@@ -49,7 +48,6 @@ a.btn { text-decoration: none; display: inline-block; }
 .chip:hover { background: #2a2a2a; }
 .chip[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 
-/* mobile: native picker */
 .folder-pick { display: none; }
 @media (max-width: 640px) {
   .folders { display: none; }
@@ -113,7 +111,6 @@ a.btn { text-decoration: none; display: inline-block; }
 }
 .cell.sel .check { background: #1f6feb; border-color: #1f6feb; }
 
-/* placeholder tiles for audio / other / broken */
 .ph {
   width: 100%; height: 100%; display: grid; place-content: center; justify-items: center;
   gap: 8px; padding: 10px; text-align: center;
@@ -154,7 +151,6 @@ a.btn { text-decoration: none; display: inline-block; }
 .lb-del { background: #8b3a3a99; }
 .lb-del:hover { background: #a84444; }
 
-/* desktop side arrows */
 .lb-nav {
   position: fixed; top: 50%; transform: translateY(-50%); z-index: 2;
   width: 54px; height: 96px; border: 0; cursor: pointer;
@@ -164,7 +160,6 @@ a.btn { text-decoration: none; display: inline-block; }
 .lb-prev { left: 0; border-radius: 0 12px 12px 0; }
 .lb-next { right: 0; border-radius: 12px 0 0 12px; }
 
-/* mobile bottom bar */
 .lb-foot {
   display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
   align-items: center; justify-content: space-between; gap: 10px;
@@ -185,7 +180,6 @@ a.btn { text-decoration: none; display: inline-block; }
   .lb-media img, .lb-media video { max-height: calc(100dvh - 150px); }
 }
 
-/* audio / other card in the lightbox */
 .lb-audio {
   width: min(440px, 92vw); background: #1c1c1c; border: 1px solid #333; border-radius: 18px;
   padding: 30px 20px; display: grid; gap: 16px; justify-items: center; text-align: center;
@@ -239,6 +233,11 @@ a.btn { text-decoration: none; display: inline-block; }
   background: #121212; border: 1px solid #333; border-radius: 8px; padding: 10px 12px;
   font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.7; word-break: break-all;
 }
+.check-row {
+  display: flex; gap: 8px; align-items: flex-start; font-size: 13px;
+  margin: 0 0 12px; cursor: pointer; line-height: 1.4;
+}
+.check-row input { margin-top: 2px; }
 
 /* ================= admin: users ================= */
 .ulist { display: grid; gap: 8px; }
@@ -254,3 +253,24 @@ a.btn { text-decoration: none; display: inline-block; }
 .pill { font: 600 10px/1 system-ui; padding: 4px 8px; border-radius: 999px; }
 .pill-active { background: #2ea04326; color: #56d364; }
 .pill-suspended { background: #d2992226; color: #e3b341; }
+.pill-vo { background: #1f6feb26; color: #79b8ff; }
+
+/* ================= view-only mode ================= */
+body.vo { -webkit-user-select: none; user-select: none; }
+body.vo img, body.vo video {
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; -webkit-user-drag: none;
+}
+/* long-press lands on the container, not the image, so there is no "Save image" */
+body.vo .lb-media img { pointer-events: none; }
+
+.wm { position: absolute; inset: 0; pointer-events: none; z-index: 1; background-repeat: repeat; }
+.wm-page { position: fixed; z-index: 40; }
+.lb .wm { position: fixed; z-index: 1; }
+
+.shielded .grid,
+.shielded .lb-media { filter: blur(28px) brightness(.55); }
+
+@media print {
+  body.vo * { visibility: hidden !important; }
+}

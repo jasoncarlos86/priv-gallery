@@ -63,8 +63,11 @@ const matches = (f: IKFile, kind: Kind) =>
   f.type !== 'folder' && (kind === 'all' || mediaOf(f) === kind);
 
 export async function GET(req: NextRequest) {
+  let restricted = false;
   try {
-    if (!(await getViewer(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    const viewer = await getViewer(req);
+    if (!viewer) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    restricted = !!viewer.restricted;
   } catch (e) {
     console.error('[images auth]', e);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
@@ -160,7 +163,8 @@ export async function GET(req: NextRequest) {
           media === 'image'
             ? ik.url({ path: f.filePath, transformation: [{ width: '1600', quality: '80' }] })
             : ik.url({ path: f.filePath }),
-        original: ik.url({ path: f.filePath })
+        // view-only users never receive the full-size original
+        original: restricted ? '' : ik.url({ path: f.filePath })
       };
     });
 

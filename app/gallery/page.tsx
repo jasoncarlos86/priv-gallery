@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 type Media = 'image' | 'video' | 'audio' | 'other';
@@ -17,14 +17,14 @@ type Item = {
 type Folder = { name: string; path: string };
 type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
-type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null };
+type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 
 const PAGE = 40;
 const AHEAD = 1200;
 const RESTORE_CAP = 3000;
-const HEARTBEAT = 30_000;    // background access check
-const MIN_CHECK_GAP = 10_000; // never check more often than this, except when forced
+const HEARTBEAT = 30_000;
+const MIN_CHECK_GAP = 10_000;
 
 const KINDS: { key: Kind; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -70,6 +70,23 @@ function writeUrl(patch: Record<string, string | null>, push = false) {
   else window.history.replaceState(null, '', u);
 }
 
+/** a tiled, rotated name stamp; anything screenshotted carries it */
+function watermark(text: string): string {
+  const safe = text.replace(/[<>&"']/g, '');
+  const svg =
+    `<svg xmlns='http://www.w3.org/2000/svg' width='280' height='170'>` +
+    `<text x='14' y='95' transform='rotate(-24 140 85)' fill='white' fill-opacity='0.14' ` +
+    `font-family='system-ui,sans-serif' font-size='15' font-weight='600'>${safe}</text></svg>`;
+  return `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`;
+}
+
+// media attributes that strip download / PiP / casting from native players
+const LOCKED_MEDIA = {
+  controlsList: 'nodownload noplaybackrate noremoteplayback',
+  disablePictureInPicture: true,
+  disableRemotePlayback: true
+} as unknown as React.VideoHTMLAttributes<HTMLVideoElement>;
+
 /* ---------- one grid tile ---------- */
 function Thumb({ it }: { it: Item }) {
   const [failed, setFailed] = useState(false);
@@ -101,7 +118,7 @@ function Thumb({ it }: { it: Item }) {
       </div>
     );
   }
-  return <img src={it.thumb} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={it.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
 }
 
 export default function GalleryPage() {
@@ -120,6 +137,7 @@ export default function GalleryPage() {
   const [pageTick, setPageTick] = useState(0);
   const [restoring, setRestoring] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [shield, setShield] = useState(false);
 
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -128,6 +146,7 @@ export default function GalleryPage() {
   const [delErr, setDelErr] = useState('');
 
   const isAdmin = me?.role === 'admin';
+  const restricted = !!me && me.role !== 'admin' && me.restricted === true;
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -150,9 +169,14 @@ export default function GalleryPage() {
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
 
+  const pauseAll = () => {
+    document.querySelectorAll('video, audio').forEach(el => {
+      try { (el as HTMLMediaElement).pause(); } catch {}
+    });
+  };
+
   /* ================= access control ================= */
 
-  // stop everything, wipe the screen, sign out
   const kick = useCallback(() => {
     if (endedRef.current) return;
     endedRef.current = true;
@@ -186,20 +210,22 @@ export default function GalleryPage() {
       if (r.ok) {
         const d: Me = await r.json();
         setMe(prev =>
-          prev && prev.username === d.username && prev.role === d.role && prev.expiresAt === d.expiresAt
+          prev &&
+          prev.username === d.username &&
+          prev.role === d.role &&
+          prev.expiresAt === d.expiresAt &&
+          prev.restricted === d.restricted
             ? prev
             : d
         );
       }
     } catch {
-      // offline or a blip: don't kick anyone for a network error
+      // a network blip is not a reason to sign anyone out
     }
   }, [kick]);
 
-  // first check on load
   useEffect(() => { void checkAccess(true); }, [checkAccess]);
 
-  // heartbeat + whenever the tab comes back
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) void checkAccess(); }, HEARTBEAT);
     const onBack = () => { if (!document.hidden) void checkAccess(true); };
@@ -212,14 +238,68 @@ export default function GalleryPage() {
     };
   }, [checkAccess]);
 
-  // exactly at the user's expiry time
   useEffect(() => {
     if (!me?.expiresAt) return;
     const ms = new Date(me.expiresAt).getTime() - Date.now() + 1500;
-    if (ms > 2_000_000_000) return; // beyond setTimeout's range; the heartbeat covers it
+    if (ms > 2_000_000_000) return;
     const t = setTimeout(() => void checkAccess(true), Math.max(0, ms));
     return () => clearTimeout(t);
   }, [me?.expiresAt, checkAccess]);
+
+  /* ================= view-only protections ================= */
+
+  useEffect(() => {
+    document.body.classList.toggle('vo', restricted);
+    return () => document.body.classList.remove('vo');
+  }, [restricted]);
+
+  useEffect(() => {
+    if (!restricted) return;
+
+    const block = (e: Event) => { e.preventDefault(); };
+    const keys = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault();
+    };
+    // Windows' PrintScreen key copies the screen to the clipboard; overwrite it
+    const prtsc = (e: KeyboardEvent) => {
+      if (e.key === 'PrintScreen') navigator.clipboard?.writeText(' ').catch(() => {});
+    };
+
+    document.addEventListener('contextmenu', block, true);
+    document.addEventListener('dragstart', block, true);
+    document.addEventListener('copy', block, true);
+    document.addEventListener('keydown', keys, true);
+    document.addEventListener('keyup', prtsc, true);
+    return () => {
+      document.removeEventListener('contextmenu', block, true);
+      document.removeEventListener('dragstart', block, true);
+      document.removeEventListener('copy', block, true);
+      document.removeEventListener('keydown', keys, true);
+      document.removeEventListener('keyup', prtsc, true);
+    };
+  }, [restricted]);
+
+  // blur when the page loses focus: app switcher previews, desktop snipping tools, etc.
+  useEffect(() => {
+    if (!restricted) { setShield(false); return; }
+    const on = () => { setShield(true); pauseAll(); };
+    const off = () => { if (!document.hidden) setShield(false); };
+    const vis = () => (document.hidden ? on() : off());
+    window.addEventListener('blur', on);
+    window.addEventListener('focus', off);
+    document.addEventListener('visibilitychange', vis);
+    return () => {
+      window.removeEventListener('blur', on);
+      window.removeEventListener('focus', off);
+      document.removeEventListener('visibilitychange', vis);
+    };
+  }, [restricted]);
+
+  const wmUrl = useMemo(
+    () => (restricted && me ? watermark(`${me.username} · ${new Date().toLocaleDateString()}`) : ''),
+    [restricted, me]
+  );
 
   /* ================= scroll memory ================= */
 
@@ -232,7 +312,6 @@ export default function GalleryPage() {
     } catch {}
   }, []);
 
-  /* ---------------- startup: read URL + saved position ---------------- */
   useEffect(() => {
     try { window.history.scrollRestoration = 'manual'; } catch {}
 
@@ -470,7 +549,6 @@ export default function GalleryPage() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // keep ?v= in sync, and re-check access as the viewer moves through items
   useEffect(() => {
     if (open === null) return;
     const id = items[open]?.id;
@@ -592,6 +670,7 @@ export default function GalleryPage() {
   };
 
   async function copyLink(url: string) {
+    if (restricted || !url) return;
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -610,7 +689,6 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
-  /* ---------------- access ended: show nothing else ---------------- */
   if (ended) {
     return (
       <main className="wrap">
@@ -633,9 +711,12 @@ export default function GalleryPage() {
   const confirmItems = confirm
     ? (confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[])
     : [];
+  const canCopy = !restricted && !!current?.original;
 
   return (
-    <main className={`wrap${selecting ? ' selecting' : ''}`}>
+    <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
+      {restricted && <div className="wm wm-page" style={{ backgroundImage: wmUrl }} />}
+
       <div className="top">
         <h1>Gallery</h1>
         <span className="muted">{countLabel}</span>
@@ -738,14 +819,16 @@ export default function GalleryPage() {
               {current.size != null && <span className="meta"> · {fmtSize(current.size)}</span>}
             </span>
             <span className="lb-spacer" />
-            <button
-              className="lb-icon"
-              onClick={() => void copyLink(current.original)}
-              title="Copy link"
-              style={{ padding: '0 12px', fontSize: 13 }}
-            >
-              {copied ? '✓ Copied' : 'Copy link'}
-            </button>
+            {canCopy && (
+              <button
+                className="lb-icon"
+                onClick={() => void copyLink(current.original)}
+                title="Copy link"
+                style={{ padding: '0 12px', fontSize: 13 }}
+              >
+                {copied ? '✓ Copied' : 'Copy link'}
+              </button>
+            )}
             {isAdmin && (
               <button
                 className="lb-icon lb-del"
@@ -760,24 +843,41 @@ export default function GalleryPage() {
 
           <div className="lb-media" onClick={e => e.stopPropagation()}>
             {current.media === 'video' ? (
-              <video key={current.id} src={current.view} poster={current.thumb || undefined}
-                     controls autoPlay playsInline />
+              <video
+                key={current.id}
+                src={current.view}
+                poster={current.thumb || undefined}
+                controls
+                autoPlay
+                playsInline
+                {...(restricted ? LOCKED_MEDIA : {})}
+              />
             ) : current.media === 'audio' ? (
               <div className="lb-audio">
                 <div className="lb-audio-ico">♪</div>
                 <div className="lb-audio-name">{current.name}</div>
-                <audio key={current.id} src={current.view} controls autoPlay />
+                <audio
+                  key={current.id}
+                  src={current.view}
+                  controls
+                  autoPlay
+                  {...(restricted ? (LOCKED_MEDIA as unknown as React.AudioHTMLAttributes<HTMLAudioElement>) : {})}
+                />
               </div>
             ) : current.media === 'other' ? (
               <div className="lb-audio">
                 <div className="lb-audio-ico">📄</div>
                 <div className="lb-audio-name">{current.name}</div>
-                <a className="btn" href={current.original} target="_blank" rel="noopener noreferrer">Open file</a>
+                {!restricted && current.original && (
+                  <a className="btn" href={current.original} target="_blank" rel="noopener noreferrer">Open file</a>
+                )}
               </div>
             ) : (
-              <img key={current.id} src={current.view} alt={current.name} />
+              <img key={current.id} src={current.view} alt={current.name} draggable={false} />
             )}
           </div>
+
+          {restricted && <div className="wm" style={{ backgroundImage: wmUrl }} />}
 
           {open !== null && open > 0 && (
             <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">‹</button>

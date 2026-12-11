@@ -38,6 +38,8 @@ export function ensureSchema(): Promise<void> {
           created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
           last_login      TIMESTAMPTZ
         )`;
+      // added later: view-only users
+      await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS restricted BOOLEAN NOT NULL DEFAULT false`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

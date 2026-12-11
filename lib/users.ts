@@ -13,6 +13,7 @@ export type UserRow = {
   session_version: number;
   created_at: string | Date;
   last_login: string | Date | null;
+  restricted: boolean;
 };
 
 export type Viewer = {
@@ -20,6 +21,7 @@ export type Viewer = {
   role: 'admin' | 'user';
   id?: number;
   expiresAt?: string | null;
+  restricted?: boolean;
 };
 
 const toIso = (v: unknown): string | null =>
@@ -73,7 +75,7 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   if (!s) return null;
 
   if (s.r === 'admin') {
-    return isEnvAdmin(s.u) ? { username: s.u, role: 'admin' } : null;
+    return isEnvAdmin(s.u) ? { username: s.u, role: 'admin', restricted: false } : null;
   }
 
   if (typeof s.id !== 'number') return null;
@@ -84,7 +86,14 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   const live = await settle(rows[0]);
   if (!live || live.status !== 'active') return null;
   if (live.session_version !== s.v) return null; // password reset / suspend kills old sessions
-  return { username: live.username, role: 'user', id: live.id, expiresAt: toIso(live.expires_at) };
+
+  return {
+    username: live.username,
+    role: 'user',
+    id: live.id,
+    expiresAt: toIso(live.expires_at),
+    restricted: !!live.restricted
+  };
 }
 
 export async function isAdminRequest(req: NextRequest): Promise<boolean> {
@@ -100,6 +109,7 @@ export function publicUser(r: UserRow) {
     expiresAt: toIso(r.expires_at),
     expireAction: r.expire_action,
     createdAt: toIso(r.created_at),
-    lastLogin: toIso(r.last_login)
+    lastLogin: toIso(r.last_login),
+    restricted: !!r.restricted
   };
 }
