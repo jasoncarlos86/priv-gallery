@@ -4,7 +4,7 @@ import ImageKit from 'imagekit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const EXPIRY = 600;
+const EXPIRY = 1800; // 30 min, so a long browse doesn't expire mid-scroll
 
 type IKFile = {
   fileId: string;
@@ -12,6 +12,7 @@ type IKFile = {
   filePath: string;
   fileType: string;
   type?: string;
+  folderPath?: string;
 };
 
 function client() {
@@ -22,19 +23,52 @@ function client() {
   return new ImageKit({ publicKey, privateKey, urlEndpoint });
 }
 
+const clean = (p: string) => {
+  const t = p.trim();
+  if (!t || t === '/') return '';
+  return '/' + t.replace(/^\/+|\/+$/g, '');
+};
+
 export async function GET(req: Request) {
   const ik = client();
   if (!ik) {
     return NextResponse.json({ error: 'ImageKit keys are not configured' }, { status: 500 });
   }
 
-  const raw = (process.env.IMAGEKIT_FOLDER || '/').trim();
-  const root = raw === '/' ? '' : '/' + raw.replace(/^\/+|\/+$/g, '');
-
+  const root = clean(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
+
+  /* ---- folder list ---- */
+  if (searchParams.get('folders') === '1') {
+    try {
+      const raw = (await ik.listFiles({
+        path: root || '/',
+        type: 'folder',
+        limit: 100,
+        sort: 'ASC_NAME'
+      } as never)) as unknown as IKFile[];
+
+      const folders = raw
+        .filter(f => f.type === 'folder')
+        .map(f => ({
+          name: f.name,
+          path: clean(f.folderPath || `${root}/${f.name}`)
+        }));
+
+      return NextResponse.json({ folders }, { headers: { 'Cache-Control': 'private, no-store' } });
+    } catch (e) {
+      console.error('[imagekit folders]', e instanceof Error ? e.message : e);
+      return NextResponse.json({ folders: [] });
+    }
+  }
+
+  /* ---- files ---- */
   const skip = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
-  const limit = Math.min(60, Math.max(1, parseInt(searchParams.get('limit') || '30', 10) || 30));
-  const debug = searchParams.get('debug') === '1';
+  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
+
+  const asked = clean(searchParams.get('folder') || '');
+  // a caller-supplied folder must stay inside the configured root
+  const folder = asked && asked.startsWith(root) ? asked : root;
 
   const opts: Record<string, unknown> = {
     skip,
@@ -43,39 +77,35 @@ export async function GET(req: Request) {
     type: 'file',
     includeFolder: true
   };
-  if (root) opts.searchQuery = `filePath : "${root}/*"`;
+  if (folder) opts.searchQuery = `filePath : "${folder}/*"`;
 
   try {
     const files = (await ik.listFiles(opts as never)) as unknown as IKFile[];
-
-    if (debug) {
-      return NextResponse.json({
-        VERSION: 'recursive-v2',
-        root: root || '(whole library)',
-        query: opts.searchQuery ?? '(none)',
-        count: files.length,
-        samplePaths: files.slice(0, 10).map(f => ({
-          path: f.filePath,
-          fileType: f.fileType,
-          type: f.type
-        }))
-      });
-    }
-
     const media = files.filter(f => f.type !== 'folder');
 
-    const items = media.map(f => ({
-      id: f.fileId,
-      name: f.name,
-      type: f.fileType,
-      thumb: ik.url({
-        path: f.filePath,
-        signed: true,
-        expireSeconds: EXPIRY,
-        transformation: [{ width: '400', quality: '75' }]
-      }),
-      full: ik.url({ path: f.filePath, signed: true, expireSeconds: EXPIRY })
-    }));
+    const items = media.map(f => {
+      const isVideo = f.fileType !== 'image';
+      return {
+        id: f.fileId,
+        name: f.name,
+        isVideo,
+        // small, compressed grid thumb — the main speed win
+        thumb: ik.url({
+          path: isVideo ? `${f.filePath}/ik-thumbnail.jpg` : f.filePath,
+          signed: true,
+          expireSeconds: EXPIRY,
+          transformation: [{ width: '320', quality: '60' }]
+        }),
+        // capped full view: a 4K original is wasted on a phone screen
+        view: ik.url({
+          path: f.filePath,
+          signed: true,
+          expireSeconds: EXPIRY,
+          transformation: isVideo ? [] : [{ width: '1600', quality: '82' }]
+        }),
+        original: ik.url({ path: f.filePath, signed: true, expireSeconds: EXPIRY })
+      };
+    });
 
     return NextResponse.json(
       { items, nextSkip: files.length === limit ? skip + limit : null },
