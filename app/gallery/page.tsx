@@ -18,9 +18,11 @@ type Folder = { name: string; path: string };
 type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 type Me = { username: string; role: 'admin' | 'user' };
+type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 
 const PAGE = 40;
 const AHEAD = 1200;
+const RESTORE_CAP = 3000; // never auto-load more than this just to restore a position
 
 const KINDS: { key: Kind; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -28,6 +30,7 @@ const KINDS: { key: Kind; label: string }[] = [
   { key: 'video', label: 'Videos' },
   { key: 'audio', label: 'Audio' }
 ];
+const KIND_KEYS = KINDS.map(k => k.key);
 
 const SORT_LABELS: Record<Sort, string> = {
   newest: 'Newest first',
@@ -37,8 +40,12 @@ const SORT_LABELS: Record<Sort, string> = {
   largest: 'Largest first',
   smallest: 'Smallest first'
 };
+const SORT_KEYS = Object.keys(SORT_LABELS) as Sort[];
 
 const NOUN: Record<Kind, string> = { all: 'items', image: 'images', video: 'videos', audio: 'audio files' };
+
+const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as string[]).includes(v);
+const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
 
 const fmtSize = (b: number | null) =>
   b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
@@ -50,7 +57,19 @@ const remember = <T extends string>(key: string, fallback: T, allowed: readonly 
   } catch { return fallback; }
 };
 
-/* ---------- one grid tile, with a fallback when ImageKit has no thumbnail ---------- */
+/** update the query string without reloading; push=true adds a history entry */
+function writeUrl(patch: Record<string, string | null>, push = false) {
+  const u = new URL(window.location.href);
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null || v === '') u.searchParams.delete(k);
+    else u.searchParams.set(k, v);
+  }
+  if (u.href === window.location.href) return;
+  if (push) window.history.pushState(null, '', u);
+  else window.history.replaceState(null, '', u);
+}
+
+/* ---------- one grid tile ---------- */
 function Thumb({ it }: { it: Item }) {
   const [failed, setFailed] = useState(false);
 
@@ -71,7 +90,6 @@ function Thumb({ it }: { it: Item }) {
     );
   }
   if (it.media === 'video' && (failed || !it.thumb)) {
-    // browser grabs the first frame itself; preload=metadata keeps it light
     return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture />;
   }
   if (failed) {
@@ -98,6 +116,8 @@ export default function GalleryPage() {
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pageTick, setPageTick] = useState(0);
+  const [restoring, setRestoring] = useState(false);
 
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -114,11 +134,56 @@ export default function GalleryPage() {
   const idsRef = useRef<Set<string>>(new Set());
   const sentinel = useRef<HTMLDivElement | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => {});
+  const lenRef = useRef(0);
+  const restoreRef = useRef<Restore | null>(null);
+  const restoringRef = useRef(false);
+  const lbPushedRef = useRef(false);
+
+  useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
   const nearBottom = () => {
     const el = sentinel.current;
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
+
+  const saveScroll = useCallback(() => {
+    if (restoringRef.current || !keyRef.current) return;
+    try {
+      sessionStorage.setItem('g.scroll', JSON.stringify({
+        key: keyRef.current, y: Math.round(window.scrollY), n: lenRef.current
+      }));
+    } catch {}
+  }, []);
+
+  /* ---------------- startup: read URL + saved position ---------------- */
+  useEffect(() => {
+    try { window.history.scrollRestoration = 'manual'; } catch {}
+
+    const p = new URLSearchParams(window.location.search);
+    const k = p.get('k');
+    const s = p.get('s');
+    setKind(isKind(k) ? k : remember<Kind>('g.kind', 'all', KIND_KEYS));
+    setSort(isSort(s) ? s : remember<Sort>('g.sort', 'newest', SORT_KEYS));
+
+    let saved: { key?: string; y?: number; n?: number } | null = null;
+    try { saved = JSON.parse(sessionStorage.getItem('g.scroll') || 'null'); } catch {}
+    const openId = p.get('v');
+
+    if ((saved && saved.n) || openId) {
+      restoreRef.current = {
+        initial: true,
+        key: saved?.key || '',
+        y: saved?.y || 0,
+        n: saved?.n || 0,
+        openId
+      };
+      restoringRef.current = true;
+      setRestoring(true);
+    }
+  }, []);
+
+  useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
+  useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
 
   /* ---------------- who am I ---------------- */
   useEffect(() => {
@@ -131,15 +196,7 @@ export default function GalleryPage() {
       .catch(() => {});
   }, []);
 
-  /* ---------------- saved filter/sort ---------------- */
-  useEffect(() => {
-    setKind(remember<Kind>('g.kind', 'all', ['all', 'image', 'video', 'audio']));
-    setSort(remember<Sort>('g.sort', 'newest', Object.keys(SORT_LABELS) as Sort[]));
-  }, []);
-  useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
-  useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
-
-  /* ---------------- folders ---------------- */
+  /* ---------------- folders: URL → last used → first ---------------- */
   useEffect(() => {
     fetch('/api/images?folders=1')
       .then(r => {
@@ -149,7 +206,12 @@ export default function GalleryPage() {
       .then((d: { folders?: Folder[] }) => {
         const list = d.folders || [];
         setFolders(list);
-        setFolder(list.length ? list[0].path : '');
+        let want = new URLSearchParams(window.location.search).get('f');
+        if (want === null) {
+          try { want = localStorage.getItem('g.folder'); } catch {}
+        }
+        const ok = want !== null && list.some(f => f.path === want);
+        setFolder(ok ? (want as string) : list.length ? list[0].path : '');
       })
       .catch(() => setFolder(''));
   }, []);
@@ -193,7 +255,8 @@ export default function GalleryPage() {
     } finally {
       busyRef.current = false;
       setBusy(false);
-      if (skipRef.current !== null && keyRef.current === key) {
+      setPageTick(t => t + 1); // lets the restore step re-check even if nothing new matched
+      if (!restoringRef.current && skipRef.current !== null && keyRef.current === key) {
         requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
       }
     }
@@ -208,6 +271,23 @@ export default function GalleryPage() {
     const key = `${folder}|${kind}|${sort}`;
     keyRef.current = key;
 
+    // the very first query may restore a saved place; any later change starts fresh
+    const r = restoreRef.current;
+    if (r?.initial) {
+      r.initial = false;
+      if (r.key !== key) { r.y = 0; r.n = 0; }
+      r.key = key;
+      if (!r.n && !r.openId) {
+        restoreRef.current = null;
+        restoringRef.current = false;
+        setRestoring(false);
+      }
+    } else if (r) {
+      restoreRef.current = null;
+      restoringRef.current = false;
+      setRestoring(false);
+    }
+
     skipRef.current = 0;
     busyRef.current = false;
     idsRef.current = new Set();
@@ -216,43 +296,132 @@ export default function GalleryPage() {
     setDone(false);
     setOpen(null);
     setSelected(new Set());
-    window.scrollTo({ top: 0 });
+    if (!restoreRef.current) window.scrollTo({ top: 0 });
+
+    writeUrl({
+      f: folder || null,
+      k: kind === 'all' ? null : kind,
+      s: sort === 'newest' ? null : sort,
+      v: restoreRef.current?.openId ?? null
+    });
+    try { localStorage.setItem('g.folder', folder); } catch {}
 
     setTotal(null);
     const qs = new URLSearchParams({ count: '1', kind });
     if (folder) qs.set('folder', folder);
     fetch(`/api/images?${qs}`)
-      .then(r => (r.ok ? r.json() : { total: null }))
+      .then(r2 => (r2.ok ? r2.json() : { total: null }))
       .then((d: { total: number | null }) => { if (keyRef.current === key) setTotal(d.total); })
       .catch(() => {});
 
     void loadMore();
   }, [folder, kind, sort, loadMore]);
 
-  /* ---------------- infinite scroll ---------------- */
+  /* ---------------- restore: load enough, then jump back ---------------- */
+  useEffect(() => {
+    const r = restoreRef.current;
+    if (!r || r.initial || r.key !== keyRef.current) return;
+
+    const found = r.openId ? items.findIndex(i => i.id === r.openId) : -1;
+    const needOpen = !!r.openId && found < 0;
+    const needRows = items.length < r.n;
+
+    if ((needOpen || needRows) && !done && !err && items.length < RESTORE_CAP) {
+      if (!busyRef.current) void loadRef.current();
+      return;
+    }
+
+    restoreRef.current = null;
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: r.y });
+      if (found >= 0) setOpen(found);
+      else if (r.openId) writeUrl({ v: null });
+      restoringRef.current = false;
+      setRestoring(false);
+    });
+  }, [items, done, err, pageTick]);
+
+  /* ---------------- infinite scroll + remember position ---------------- */
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;
     const io = new IntersectionObserver(
-      entries => { if (entries[0].isIntersecting) void loadRef.current(); },
+      entries => { if (entries[0].isIntersecting && !restoringRef.current) void loadRef.current(); },
       { rootMargin: `${AHEAD}px` }
     );
     io.observe(el);
 
     let ticking = false;
+    let lastSave = 0;
     const onScroll = () => {
       if (ticking) return;
       ticking = true;
-      requestAnimationFrame(() => { ticking = false; if (nearBottom()) void loadRef.current(); });
+      requestAnimationFrame(() => {
+        ticking = false;
+        if (!restoringRef.current && nearBottom()) void loadRef.current();
+        const now = Date.now();
+        if (now - lastSave > 300) { lastSave = now; saveScroll(); }
+      });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll, { passive: true });
+    window.addEventListener('pagehide', saveScroll);
     return () => {
       io.disconnect();
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      window.removeEventListener('pagehide', saveScroll);
     };
+  }, [saveScroll]);
+
+  /* ---------------- lightbox + history ---------------- */
+  const openAt = (i: number) => {
+    const it = items[i];
+    if (!it) return;
+    setOpen(i);
+    if (!lbPushedRef.current) {
+      writeUrl({ v: it.id }, true); // its own history entry, so Back closes it
+      lbPushedRef.current = true;
+    }
+  };
+
+  const close = useCallback(() => {
+    if (lbPushedRef.current) {
+      lbPushedRef.current = false;
+      window.history.back(); // popstate below clears `open`
+    } else {
+      setOpen(null);
+      writeUrl({ v: null });
+    }
   }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      if (!new URLSearchParams(window.location.search).get('v')) {
+        lbPushedRef.current = false;
+        setOpen(null);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // keep ?v= in step with whatever is showing
+  useEffect(() => {
+    if (open === null) return;
+    const id = items[open]?.id;
+    if (id) writeUrl({ v: id });
+  }, [open, items]);
+
+  const step = useCallback((d: number) => {
+    setOpen(cur => {
+      if (cur === null) return cur;
+      const next = cur + d;
+      if (next < 0 || next >= items.length) return cur;
+      if (next > items.length - 5) void loadRef.current();
+      return next;
+    });
+  }, [items.length]);
 
   /* ---------------- delete (admin) ---------------- */
   const toggle = (id: string) =>
@@ -299,7 +468,7 @@ export default function GalleryPage() {
           return n;
         });
         if (open !== null) {
-          if (!remaining.length) setOpen(null);
+          if (!remaining.length) close();
           else setOpen(Math.min(open, remaining.length - 1));
         }
       }
@@ -313,18 +482,7 @@ export default function GalleryPage() {
     }
   }
 
-  /* ---------------- lightbox ---------------- */
-  const close = useCallback(() => setOpen(null), []);
-  const step = useCallback((d: number) => {
-    setOpen(cur => {
-      if (cur === null) return cur;
-      const next = cur + d;
-      if (next < 0 || next >= items.length) return cur;
-      if (next > items.length - 5) void loadRef.current();
-      return next;
-    });
-  }, [items.length]);
-
+  /* ---------------- keyboard ---------------- */
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
@@ -353,7 +511,7 @@ export default function GalleryPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [confirm, deleting]);
 
-  // swipe, but never while touching a player's controls
+  /* ---------------- swipe ---------------- */
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.target as HTMLElement;
@@ -382,6 +540,7 @@ export default function GalleryPage() {
   }
 
   async function signOut() {
+    try { sessionStorage.removeItem('g.scroll'); } catch {}
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     window.location.href = '/login';
   }
@@ -430,9 +589,7 @@ export default function GalleryPage() {
           ))}
         </div>
         <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
-          {(Object.keys(SORT_LABELS) as Sort[]).map(s => (
-            <option key={s} value={s}>{SORT_LABELS[s]}</option>
-          ))}
+          {SORT_KEYS.map(s => <option key={s} value={s}>{SORT_LABELS[s]}</option>)}
         </select>
         {isAdmin && !selecting && (
           <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
@@ -446,7 +603,7 @@ export default function GalleryPage() {
             <button
               key={it.id}
               className={`cell${sel ? ' sel' : ''}`}
-              onClick={() => (selecting ? toggle(it.id) : setOpen(i))}
+              onClick={() => (selecting ? toggle(it.id) : openAt(i))}
               title={it.name}
               aria-label={it.name}
               aria-pressed={selecting ? sel : undefined}
@@ -464,8 +621,12 @@ export default function GalleryPage() {
       {!busy && done && !items.length && !err && (
         <p className="muted" style={{ marginTop: 24 }}>No {noun} in this folder.</p>
       )}
-      {busy && <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>Loading…</p>}
-      {done && items.length > 0 && !busy && (
+      {(busy || restoring) && (
+        <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>
+          {restoring ? `Restoring your place… ${items.length}` : 'Loading…'}
+        </p>
+      )}
+      {done && items.length > 0 && !busy && !restoring && (
         <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>All {items.length} {noun} loaded</p>
       )}
 
@@ -539,7 +700,6 @@ export default function GalleryPage() {
             )}
           </div>
 
-          {/* desktop */}
           {open !== null && open > 0 && (
             <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">‹</button>
           )}
@@ -547,7 +707,6 @@ export default function GalleryPage() {
             <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">›</button>
           )}
 
-          {/* mobile */}
           <div className="lb-foot" onClick={e => e.stopPropagation()}>
             <button className="lb-fbtn" disabled={!open} onClick={() => step(-1)}>‹ Prev</button>
             <span className="lb-count">{position}</span>
