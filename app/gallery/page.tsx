@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
+type Media = 'image' | 'video' | 'audio' | 'other';
 type Item = {
   id: string;
   name: string;
-  isVideo: boolean;
+  media: Media;
   size: number | null;
   created: string | null;
   thumb: string;
@@ -14,12 +15,19 @@ type Item = {
   original: string;
 };
 type Folder = { name: string; path: string };
-type Kind = 'all' | 'image' | 'video';
+type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 type Me = { username: string; role: 'admin' | 'user' };
 
 const PAGE = 40;
 const AHEAD = 1200;
+
+const KINDS: { key: Kind; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'image', label: 'Images' },
+  { key: 'video', label: 'Videos' },
+  { key: 'audio', label: 'Audio' }
+];
 
 const SORT_LABELS: Record<Sort, string> = {
   newest: 'Newest first',
@@ -30,6 +38,8 @@ const SORT_LABELS: Record<Sort, string> = {
   smallest: 'Smallest first'
 };
 
+const NOUN: Record<Kind, string> = { all: 'items', image: 'images', video: 'videos', audio: 'audio files' };
+
 const fmtSize = (b: number | null) =>
   b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
 
@@ -39,6 +49,41 @@ const remember = <T extends string>(key: string, fallback: T, allowed: readonly 
     return v && allowed.includes(v) ? v : fallback;
   } catch { return fallback; }
 };
+
+/* ---------- one grid tile, with a fallback when ImageKit has no thumbnail ---------- */
+function Thumb({ it }: { it: Item }) {
+  const [failed, setFailed] = useState(false);
+
+  if (it.media === 'audio') {
+    return (
+      <div className="ph ph-audio">
+        <span className="ph-ico">♪</span>
+        <span className="ph-name">{it.name}</span>
+      </div>
+    );
+  }
+  if (it.media === 'other') {
+    return (
+      <div className="ph">
+        <span className="ph-ico">📄</span>
+        <span className="ph-name">{it.name}</span>
+      </div>
+    );
+  }
+  if (it.media === 'video' && (failed || !it.thumb)) {
+    // browser grabs the first frame itself; preload=metadata keeps it light
+    return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture />;
+  }
+  if (failed) {
+    return (
+      <div className="ph">
+        <span className="ph-ico">⚠</span>
+        <span className="ph-name">{it.name}</span>
+      </div>
+    );
+  }
+  return <img src={it.thumb} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
 
 export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
@@ -54,7 +99,6 @@ export default function GalleryPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // admin: select + delete
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<{ ids: string[] } | null>(null);
@@ -89,7 +133,7 @@ export default function GalleryPage() {
 
   /* ---------------- saved filter/sort ---------------- */
   useEffect(() => {
-    setKind(remember<Kind>('g.kind', 'all', ['all', 'image', 'video']));
+    setKind(remember<Kind>('g.kind', 'all', ['all', 'image', 'video', 'audio']));
     setSort(remember<Sort>('g.sort', 'newest', Object.keys(SORT_LABELS) as Sort[]));
   }, []);
   useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
@@ -226,7 +270,7 @@ export default function GalleryPage() {
     const byId = new Map(items.map(i => [i.id, i]));
     const files = ids.map(id => {
       const it = byId.get(id);
-      return { id, urls: it ? [it.original, it.thumb, it.view] : [] };
+      return { id, urls: it ? [it.original, it.thumb, it.view].filter(Boolean) : [] };
     });
 
     try {
@@ -244,7 +288,6 @@ export default function GalleryPage() {
       const gone = new Set(d.deleted || []);
       if (gone.size) {
         gone.forEach(id => idsRef.current.delete(id));
-        // deleted files sat before the cursor, so the list shifted left by that many
         if (skipRef.current !== null) skipRef.current = Math.max(0, skipRef.current - gone.size);
 
         const remaining = items.filter(i => !gone.has(i.id));
@@ -261,11 +304,8 @@ export default function GalleryPage() {
         }
       }
 
-      if (d.failed?.length) {
-        setDelErr(`${d.failed.length} of ${ids.length} could not be deleted`);
-      } else {
-        setConfirm(null);
-      }
+      if (d.failed?.length) setDelErr(`${d.failed.length} of ${ids.length} could not be deleted`);
+      else setConfirm(null);
     } catch (e) {
       setDelErr((e as Error).message);
     } finally {
@@ -288,7 +328,7 @@ export default function GalleryPage() {
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm) return; // the confirm dialog owns the keyboard
+      if (confirm) return;
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
@@ -313,8 +353,11 @@ export default function GalleryPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [confirm, deleting]);
 
+  // swipe, but never while touching a player's controls
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('video, audio, button, a, input, select')) { touch.current = null; return; }
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
   const onTouchEnd = (e: React.TouchEvent) => {
@@ -322,7 +365,7 @@ export default function GalleryPage() {
     const dx = e.changedTouches[0].clientX - touch.current.x;
     const dy = e.changedTouches[0].clientY - touch.current.y;
     touch.current = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
   };
 
   async function copyLink(url: string) {
@@ -344,9 +387,12 @@ export default function GalleryPage() {
   }
 
   const current = open !== null ? items[open] : null;
-  const noun = kind === 'image' ? 'images' : kind === 'video' ? 'videos' : 'items';
+  const noun = NOUN[kind];
   const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
-  const confirmItems = confirm ? confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[] : [];
+  const position = `${(open ?? 0) + 1} / ${total ?? items.length}`;
+  const confirmItems = confirm
+    ? (confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[])
+    : [];
 
   return (
     <main className={`wrap${selecting ? ' selecting' : ''}`}>
@@ -354,27 +400,33 @@ export default function GalleryPage() {
         <h1>Gallery</h1>
         <span className="muted">{countLabel}</span>
         <span style={{ marginLeft: 'auto' }} />
-        {me && <span className="muted">{me.username}</span>}
+        {me && <span className="muted who">{me.username}</span>}
         {isAdmin && <Link href="/admin" className="btn">⚙ Settings</Link>}
         <button className="btn" onClick={signOut}>Sign out</button>
       </div>
 
       {folders.length > 0 && (
-        <div className="folders">
-          {folders.map(f => (
-            <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
-              {f.name}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="folders">
+            {folders.map(f => (
+              <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
+                {f.name}
+              </button>
+            ))}
+          </div>
+          <label className="folder-pick">
+            <span className="muted">Folder</span>
+            <select value={folder ?? ''} onChange={e => setFolder(e.target.value)}>
+              {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+            </select>
+          </label>
+        </>
       )}
 
       <div className="tools">
         <div className="seg" role="group" aria-label="Show">
-          {(['all', 'image', 'video'] as Kind[]).map(k => (
-            <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
-              {k === 'all' ? 'All' : k === 'image' ? 'Images' : 'Videos'}
-            </button>
+          {KINDS.map(k => (
+            <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
           ))}
         </div>
         <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
@@ -396,10 +448,12 @@ export default function GalleryPage() {
               className={`cell${sel ? ' sel' : ''}`}
               onClick={() => (selecting ? toggle(it.id) : setOpen(i))}
               title={it.name}
+              aria-label={it.name}
               aria-pressed={selecting ? sel : undefined}
             >
-              <img src={it.thumb} alt={it.name} loading="lazy" decoding="async" />
-              {it.isVideo && <span className="badge">▶</span>}
+              <Thumb it={it} />
+              {it.media === 'video' && <span className="badge">▶</span>}
+              {it.media === 'audio' && <span className="badge">♪</span>}
               {selecting && <span className="check">{sel ? '✓' : ''}</span>}
             </button>
           );
@@ -422,9 +476,7 @@ export default function GalleryPage() {
         <div className="selbar">
           <span>{selected.size} selected</span>
           <span className="grow" />
-          <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>
-            Select all {items.length}
-          </button>
+          <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>All {items.length}</button>
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
           <button
             className="btn btn-danger"
@@ -442,7 +494,7 @@ export default function GalleryPage() {
         <div className="lb" onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
             <span className="lb-count">
-              {(open ?? 0) + 1} / {total ?? items.length}
+              {position}
               {current.size != null && <span className="meta"> · {fmtSize(current.size)}</span>}
             </span>
             <span className="lb-spacer" />
@@ -450,7 +502,7 @@ export default function GalleryPage() {
               className="lb-icon"
               onClick={() => void copyLink(current.original)}
               title="Copy link"
-              style={{ width: 'auto', padding: '0 12px', fontSize: 13 }}
+              style={{ padding: '0 12px', fontSize: 13 }}
             >
               {copied ? '✓ Copied' : 'Copy link'}
             </button>
@@ -467,19 +519,40 @@ export default function GalleryPage() {
           </div>
 
           <div className="lb-media" onClick={e => e.stopPropagation()}>
-            {current.isVideo ? (
-              <video key={current.id} src={current.view} poster={current.thumb} controls autoPlay playsInline />
+            {current.media === 'video' ? (
+              <video key={current.id} src={current.view} poster={current.thumb || undefined}
+                     controls autoPlay playsInline />
+            ) : current.media === 'audio' ? (
+              <div className="lb-audio">
+                <div className="lb-audio-ico">♪</div>
+                <div className="lb-audio-name">{current.name}</div>
+                <audio key={current.id} src={current.view} controls autoPlay />
+              </div>
+            ) : current.media === 'other' ? (
+              <div className="lb-audio">
+                <div className="lb-audio-ico">📄</div>
+                <div className="lb-audio-name">{current.name}</div>
+                <a className="btn" href={current.original} target="_blank" rel="noopener noreferrer">Open file</a>
+              </div>
             ) : (
               <img key={current.id} src={current.view} alt={current.name} />
             )}
           </div>
 
+          {/* desktop */}
           {open !== null && open > 0 && (
             <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">‹</button>
           )}
           {open !== null && open < items.length - 1 && (
             <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">›</button>
           )}
+
+          {/* mobile */}
+          <div className="lb-foot" onClick={e => e.stopPropagation()}>
+            <button className="lb-fbtn" disabled={!open} onClick={() => step(-1)}>‹ Prev</button>
+            <span className="lb-count">{position}</span>
+            <button className="lb-fbtn" disabled={open === null || open >= items.length - 1} onClick={() => step(1)}>Next ›</button>
+          </div>
         </div>
       )}
 
@@ -492,7 +565,11 @@ export default function GalleryPage() {
               They are removed from ImageKit permanently. This cannot be undone.
             </p>
             <div className="thumbs-preview">
-              {confirmItems.slice(0, 8).map(it => <img key={it.id} src={it.thumb} alt="" />)}
+              {confirmItems.slice(0, 8).map(it =>
+                it.thumb
+                  ? <img key={it.id} src={it.thumb} alt="" />
+                  : <span key={it.id} className="tp">{it.media === 'audio' ? '♪' : '📄'}</span>
+              )}
               {confirmItems.length > 8 && (
                 <span className="muted" style={{ alignSelf: 'center' }}>+{confirmItems.length - 8} more</span>
               )}

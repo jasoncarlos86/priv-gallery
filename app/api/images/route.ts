@@ -10,12 +10,14 @@ type IKFile = {
   name: string;
   filePath: string;
   fileType: string;
+  mime?: string;
   type?: string;
   folderPath?: string;
   size?: number;
   createdAt?: string;
 };
-type Kind = 'all' | 'image' | 'video';
+type Kind = 'all' | 'image' | 'video' | 'audio';
+type Media = 'image' | 'video' | 'audio' | 'other';
 
 const SORTS: Record<string, string> = {
   newest: 'DESC_CREATED',
@@ -25,6 +27,21 @@ const SORTS: Record<string, string> = {
   largest: 'DESC_SIZE',
   smallest: 'ASC_SIZE'
 };
+
+const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i;
+const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|ogv)$/i;
+
+// ImageKit calls everything that isn't an image "non-image", so we tell them apart ourselves
+function mediaOf(f: IKFile): Media {
+  if (f.fileType === 'image') return 'image';
+  const mime = (f.mime || '').toLowerCase();
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime.startsWith('video/')) return 'video';
+  const n = f.name || f.filePath || '';
+  if (AUDIO_EXT.test(n)) return 'audio';
+  if (VIDEO_EXT.test(n)) return 'video';
+  return 'other';
+}
 
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
@@ -43,8 +60,7 @@ const clean = (p: string) => {
 };
 
 const matches = (f: IKFile, kind: Kind) =>
-  f.type !== 'folder' &&
-  (kind === 'all' || (kind === 'image' ? f.fileType === 'image' : f.fileType !== 'image'));
+  f.type !== 'folder' && (kind === 'all' || mediaOf(f) === kind);
 
 export async function GET(req: NextRequest) {
   try {
@@ -79,10 +95,10 @@ export async function GET(req: NextRequest) {
   const asked = clean(searchParams.get('folder') || '');
   const folder = asked && asked.startsWith(root) ? asked : root;
   const k = searchParams.get('kind');
-  const kind: Kind = k === 'image' ? 'image' : k === 'video' ? 'video' : 'all';
+  const kind: Kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
   const base = { type: 'file', includeFolder: true, path: folder || '/' };
 
-  /* ---- total count, filtered here ---- */
+  /* ---- total count ---- */
   if (searchParams.get('count') === '1') {
     try {
       let total = 0;
@@ -101,7 +117,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  /* ---- one page; cursor is the raw ImageKit offset, so filtering never breaks paging ---- */
+  /* ---- one page ---- */
   const cursor = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
   const sort = SORTS[searchParams.get('sort') || 'newest'] || 'DESC_CREATED';
@@ -127,21 +143,23 @@ export async function GET(req: NextRequest) {
     }
 
     const items = out.map(f => {
-      const isVideo = f.fileType !== 'image';
+      const media = mediaOf(f);
       return {
         id: f.fileId,
         name: f.name,
-        isVideo,
+        media,
         size: f.size ?? null,
         created: f.createdAt ?? null,
-        thumb: ik.url({
-          path: isVideo ? `${f.filePath}/ik-thumbnail.jpg` : f.filePath,
-          transformation: [{ width: '320', quality: '55' }]
-        }),
-        view: ik.url({
-          path: f.filePath,
-          transformation: isVideo ? [] : [{ width: '1600', quality: '80' }]
-        }),
+        thumb:
+          media === 'image'
+            ? ik.url({ path: f.filePath, transformation: [{ width: '320', quality: '55' }] })
+            : media === 'video'
+              ? ik.url({ path: `${f.filePath}/ik-thumbnail.jpg`, transformation: [{ width: '320', quality: '55' }] })
+              : '',
+        view:
+          media === 'image'
+            ? ik.url({ path: f.filePath, transformation: [{ width: '1600', quality: '80' }] })
+            : ik.url({ path: f.filePath }),
         original: ik.url({ path: f.filePath })
       };
     });
