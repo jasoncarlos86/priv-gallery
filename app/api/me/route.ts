@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     const v = await getViewer(req);
     if (!v) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     return NextResponse.json(
-      { username: v.username, role: v.role },
+      { username: v.username, role: v.role, expiresAt: v.expiresAt ?? null },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (e) {

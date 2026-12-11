@@ -16,6 +16,7 @@ function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const next = params.get('next') || '/gallery';
+  const ended = params.get('ended') === '1';
 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,7 @@ function LoginForm() {
       });
 
       if (res.ok) {
-        router.replace(next);
+        router.replace(next.startsWith('/') ? next : '/gallery');
         return;
       }
       const data = await res.json().catch(() => ({} as { error?: string }));
@@ -52,6 +53,16 @@ function LoginForm() {
   return (
     <form onSubmit={submit} style={{ width: 300, display: 'grid', gap: 10 }}>
       <h1 style={{ fontSize: 18, margin: '0 0 6px' }}>Sign in</h1>
+
+      {ended && (
+        <p style={{
+          margin: '0 0 4px', padding: '9px 11px', borderRadius: 8, fontSize: 13,
+          background: '#d2992220', border: '1px solid #d2992255', color: '#e3b341'
+        }}>
+          Your access has ended. Contact the admin if you think this is a mistake.
+        </p>
+      )}
+
       <input name="username" placeholder="Username" autoComplete="username" required style={inputStyle} />
       <input
         name="password"

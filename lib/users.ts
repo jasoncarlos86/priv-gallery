@@ -15,7 +15,15 @@ export type UserRow = {
   last_login: string | Date | null;
 };
 
-export type Viewer = { username: string; role: 'admin' | 'user'; id?: number };
+export type Viewer = {
+  username: string;
+  role: 'admin' | 'user';
+  id?: number;
+  expiresAt?: string | null;
+};
+
+const toIso = (v: unknown): string | null =>
+  v == null ? null : new Date(v as string).toISOString();
 
 /* ---------- the admin lives in the USERS env var, never in the DB ---------- */
 type EnvUser = { username: string; salt: string; hash: string };
@@ -76,16 +84,13 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   const live = await settle(rows[0]);
   if (!live || live.status !== 'active') return null;
   if (live.session_version !== s.v) return null; // password reset / suspend kills old sessions
-  return { username: live.username, role: 'user', id: live.id };
+  return { username: live.username, role: 'user', id: live.id, expiresAt: toIso(live.expires_at) };
 }
 
 export async function isAdminRequest(req: NextRequest): Promise<boolean> {
   const v = await getViewer(req);
   return v?.role === 'admin';
 }
-
-const toIso = (v: unknown): string | null =>
-  v == null ? null : new Date(v as string).toISOString();
 
 export function publicUser(r: UserRow) {
   return {

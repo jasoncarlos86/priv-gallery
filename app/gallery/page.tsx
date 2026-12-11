@@ -17,12 +17,14 @@ type Item = {
 type Folder = { name: string; path: string };
 type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
-type Me = { username: string; role: 'admin' | 'user' };
+type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null };
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 
 const PAGE = 40;
 const AHEAD = 1200;
-const RESTORE_CAP = 3000; // never auto-load more than this just to restore a position
+const RESTORE_CAP = 3000;
+const HEARTBEAT = 30_000;    // background access check
+const MIN_CHECK_GAP = 10_000; // never check more often than this, except when forced
 
 const KINDS: { key: Kind; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -57,7 +59,6 @@ const remember = <T extends string>(key: string, fallback: T, allowed: readonly 
   } catch { return fallback; }
 };
 
-/** update the query string without reloading; push=true adds a history entry */
 function writeUrl(patch: Record<string, string | null>, push = false) {
   const u = new URL(window.location.href);
   for (const [k, v] of Object.entries(patch)) {
@@ -118,6 +119,7 @@ export default function GalleryPage() {
   const [copied, setCopied] = useState(false);
   const [pageTick, setPageTick] = useState(0);
   const [restoring, setRestoring] = useState(false);
+  const [ended, setEnded] = useState(false);
 
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -138,6 +140,8 @@ export default function GalleryPage() {
   const restoreRef = useRef<Restore | null>(null);
   const restoringRef = useRef(false);
   const lbPushedRef = useRef(false);
+  const endedRef = useRef(false);
+  const lastCheckRef = useRef(0);
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
@@ -146,8 +150,81 @@ export default function GalleryPage() {
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
 
+  /* ================= access control ================= */
+
+  // stop everything, wipe the screen, sign out
+  const kick = useCallback(() => {
+    if (endedRef.current) return;
+    endedRef.current = true;
+
+    document.querySelectorAll('video, audio').forEach(el => {
+      const m = el as HTMLMediaElement;
+      try { m.pause(); m.removeAttribute('src'); m.load(); } catch {}
+    });
+
+    skipRef.current = null;
+    restoreRef.current = null;
+    restoringRef.current = false;
+    setOpen(null);
+    setConfirm(null);
+    setItems([]);
+    setEnded(true);
+
+    try { sessionStorage.removeItem('g.scroll'); } catch {}
+    fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setTimeout(() => window.location.replace('/login?ended=1'), 2500);
+  }, []);
+
+  const checkAccess = useCallback(async (force = false) => {
+    if (endedRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastCheckRef.current < MIN_CHECK_GAP) return;
+    lastCheckRef.current = now;
+    try {
+      const r = await fetch('/api/me', { cache: 'no-store' });
+      if (r.status === 401 || r.status === 403) { kick(); return; }
+      if (r.ok) {
+        const d: Me = await r.json();
+        setMe(prev =>
+          prev && prev.username === d.username && prev.role === d.role && prev.expiresAt === d.expiresAt
+            ? prev
+            : d
+        );
+      }
+    } catch {
+      // offline or a blip: don't kick anyone for a network error
+    }
+  }, [kick]);
+
+  // first check on load
+  useEffect(() => { void checkAccess(true); }, [checkAccess]);
+
+  // heartbeat + whenever the tab comes back
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) void checkAccess(); }, HEARTBEAT);
+    const onBack = () => { if (!document.hidden) void checkAccess(true); };
+    document.addEventListener('visibilitychange', onBack);
+    window.addEventListener('focus', onBack);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onBack);
+      window.removeEventListener('focus', onBack);
+    };
+  }, [checkAccess]);
+
+  // exactly at the user's expiry time
+  useEffect(() => {
+    if (!me?.expiresAt) return;
+    const ms = new Date(me.expiresAt).getTime() - Date.now() + 1500;
+    if (ms > 2_000_000_000) return; // beyond setTimeout's range; the heartbeat covers it
+    const t = setTimeout(() => void checkAccess(true), Math.max(0, ms));
+    return () => clearTimeout(t);
+  }, [me?.expiresAt, checkAccess]);
+
+  /* ================= scroll memory ================= */
+
   const saveScroll = useCallback(() => {
-    if (restoringRef.current || !keyRef.current) return;
+    if (restoringRef.current || endedRef.current || !keyRef.current) return;
     try {
       sessionStorage.setItem('g.scroll', JSON.stringify({
         key: keyRef.current, y: Math.round(window.scrollY), n: lenRef.current
@@ -170,13 +247,7 @@ export default function GalleryPage() {
     const openId = p.get('v');
 
     if ((saved && saved.n) || openId) {
-      restoreRef.current = {
-        initial: true,
-        key: saved?.key || '',
-        y: saved?.y || 0,
-        n: saved?.n || 0,
-        openId
-      };
+      restoreRef.current = { initial: true, key: saved?.key || '', y: saved?.y || 0, n: saved?.n || 0, openId };
       restoringRef.current = true;
       setRestoring(true);
     }
@@ -185,25 +256,15 @@ export default function GalleryPage() {
   useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
 
-  /* ---------------- who am I ---------------- */
-  useEffect(() => {
-    fetch('/api/me')
-      .then(r => {
-        if (r.status === 401) { window.location.href = '/login'; return null; }
-        return r.ok ? r.json() : null;
-      })
-      .then((d: Me | null) => { if (d) setMe(d); })
-      .catch(() => {});
-  }, []);
-
-  /* ---------------- folders: URL → last used → first ---------------- */
+  /* ---------------- folders ---------------- */
   useEffect(() => {
     fetch('/api/images?folders=1')
       .then(r => {
-        if (r.status === 401) { window.location.href = '/login'; return { folders: [] }; }
+        if (r.status === 401) { kick(); return { folders: [] }; }
         return r.ok ? r.json() : { folders: [] };
       })
       .then((d: { folders?: Folder[] }) => {
+        if (endedRef.current) return;
         const list = d.folders || [];
         setFolders(list);
         let want = new URLSearchParams(window.location.search).get('f');
@@ -214,12 +275,12 @@ export default function GalleryPage() {
         setFolder(ok ? (want as string) : list.length ? list[0].path : '');
       })
       .catch(() => setFolder(''));
-  }, []);
+  }, [kick]);
 
   /* ---------------- paging ---------------- */
   const loadMore = useCallback(async () => {
     const q = queryRef.current;
-    if (busyRef.current || skipRef.current === null || q.folder === null) return;
+    if (endedRef.current || busyRef.current || skipRef.current === null || q.folder === null) return;
     busyRef.current = true;
     setBusy(true);
 
@@ -231,7 +292,7 @@ export default function GalleryPage() {
       if (q.folder) qs.set('folder', q.folder);
       const res = await fetch(`/api/images?${qs}`);
 
-      if (res.status === 401) { window.location.href = '/login'; return; }
+      if (res.status === 401) { kick(); return; }
       if (keyRef.current !== key) return;
 
       if (!res.ok) {
@@ -242,7 +303,7 @@ export default function GalleryPage() {
       }
 
       const data: { items: Item[]; nextSkip: number | null } = await res.json();
-      if (keyRef.current !== key) return;
+      if (keyRef.current !== key || endedRef.current) return;
 
       const fresh = data.items.filter(i => !idsRef.current.has(i.id));
       fresh.forEach(i => idsRef.current.add(i.id));
@@ -255,23 +316,22 @@ export default function GalleryPage() {
     } finally {
       busyRef.current = false;
       setBusy(false);
-      setPageTick(t => t + 1); // lets the restore step re-check even if nothing new matched
-      if (!restoringRef.current && skipRef.current !== null && keyRef.current === key) {
+      setPageTick(t => t + 1);
+      if (!restoringRef.current && !endedRef.current && skipRef.current !== null && keyRef.current === key) {
         requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
       }
     }
-  }, []);
+  }, [kick]);
 
   loadRef.current = loadMore;
 
   /* ---------------- reset on folder / kind / sort ---------------- */
   useEffect(() => {
-    if (folder === null) return;
+    if (folder === null || endedRef.current) return;
     queryRef.current = { folder, kind, sort };
     const key = `${folder}|${kind}|${sort}`;
     keyRef.current = key;
 
-    // the very first query may restore a saved place; any later change starts fresh
     const r = restoreRef.current;
     if (r?.initial) {
       r.initial = false;
@@ -310,17 +370,20 @@ export default function GalleryPage() {
     const qs = new URLSearchParams({ count: '1', kind });
     if (folder) qs.set('folder', folder);
     fetch(`/api/images?${qs}`)
-      .then(r2 => (r2.ok ? r2.json() : { total: null }))
+      .then(r2 => {
+        if (r2.status === 401) { kick(); return { total: null }; }
+        return r2.ok ? r2.json() : { total: null };
+      })
       .then((d: { total: number | null }) => { if (keyRef.current === key) setTotal(d.total); })
       .catch(() => {});
 
     void loadMore();
-  }, [folder, kind, sort, loadMore]);
+  }, [folder, kind, sort, loadMore, kick]);
 
-  /* ---------------- restore: load enough, then jump back ---------------- */
+  /* ---------------- restore ---------------- */
   useEffect(() => {
     const r = restoreRef.current;
-    if (!r || r.initial || r.key !== keyRef.current) return;
+    if (!r || r.initial || r.key !== keyRef.current || endedRef.current) return;
 
     const found = r.openId ? items.findIndex(i => i.id === r.openId) : -1;
     const needOpen = !!r.openId && found < 0;
@@ -377,10 +440,11 @@ export default function GalleryPage() {
   /* ---------------- lightbox + history ---------------- */
   const openAt = (i: number) => {
     const it = items[i];
-    if (!it) return;
+    if (!it || endedRef.current) return;
     setOpen(i);
+    void checkAccess();
     if (!lbPushedRef.current) {
-      writeUrl({ v: it.id }, true); // its own history entry, so Back closes it
+      writeUrl({ v: it.id }, true);
       lbPushedRef.current = true;
     }
   };
@@ -388,7 +452,7 @@ export default function GalleryPage() {
   const close = useCallback(() => {
     if (lbPushedRef.current) {
       lbPushedRef.current = false;
-      window.history.back(); // popstate below clears `open`
+      window.history.back();
     } else {
       setOpen(null);
       writeUrl({ v: null });
@@ -406,12 +470,13 @@ export default function GalleryPage() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // keep ?v= in step with whatever is showing
+  // keep ?v= in sync, and re-check access as the viewer moves through items
   useEffect(() => {
     if (open === null) return;
     const id = items[open]?.id;
     if (id) writeUrl({ v: id });
-  }, [open, items]);
+    void checkAccess();
+  }, [open, items, checkAccess]);
 
   const step = useCallback((d: number) => {
     setOpen(cur => {
@@ -451,7 +516,7 @@ export default function GalleryPage() {
       const d = (await res.json().catch(() => ({}))) as {
         error?: string; deleted?: string[]; failed?: { id: string }[];
       };
-      if (res.status === 401) { window.location.href = '/login'; return; }
+      if (res.status === 401) { kick(); return; }
       if (!res.ok) throw new Error(d.error || 'Delete failed');
 
       const gone = new Set(d.deleted || []);
@@ -545,6 +610,22 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
+  /* ---------------- access ended: show nothing else ---------------- */
+  if (ended) {
+    return (
+      <main className="wrap">
+        <div className="gm" style={{ zIndex: 2000 }}>
+          <div className="gm-sheet" style={{ textAlign: 'center' }}>
+            <h3>Your access has ended</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              This account was suspended, removed, or has expired. Signing you out…
+            </p>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   const current = open !== null ? items[open] : null;
   const noun = NOUN[kind];
   const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
@@ -632,7 +713,6 @@ export default function GalleryPage() {
 
       <div ref={sentinel} className="sentinel" />
 
-      {/* ---------- selection bar ---------- */}
       {selecting && (
         <div className="selbar">
           <span>{selected.size} selected</span>
@@ -650,7 +730,6 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {/* ---------- lightbox ---------- */}
       {current && (
         <div className="lb" onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
@@ -715,7 +794,6 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {/* ---------- delete confirm ---------- */}
       {confirm && (
         <div className="gm" onClick={() => { if (!deleting) setConfirm(null); }}>
           <div className="gm-sheet" onClick={e => e.stopPropagation()}>
