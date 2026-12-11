@@ -123,3 +123,50 @@ body {
   .sort { margin-left: 0; }
 }
 .meta { font: 11px system-ui; opacity: .6; }
+
+/* ---------- buttons ---------- */
+a.btn { text-decoration: none; display: inline-block; }
+.btn-primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #2b78f0; }
+.btn-danger { border-color: #8b3a3a; color: #ff9b93; }
+
+/* ---------- admin: users ---------- */
+.ulist { display: grid; gap: 8px; }
+.urow {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  background: #1a1a1a; border: 1px solid #2c2c2c; border-radius: 10px; padding: 12px 14px;
+}
+.umain { flex: 1 1 220px; min-width: 0; }
+.uname { font-weight: 600; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.umeta { font-size: 12px; opacity: .6; margin-top: 3px; }
+.uacts { display: flex; gap: 6px; flex-wrap: wrap; }
+.uacts .btn { padding: 5px 10px; font-size: 12px; }
+.pill { font: 600 10px/1 system-ui; padding: 4px 8px; border-radius: 999px; }
+.pill-active { background: #2ea04326; color: #56d364; }
+.pill-suspended { background: #d2992226; color: #e3b341; }
+
+/* ---------- admin: modals ---------- */
+.gm {
+  position: fixed; inset: 0; z-index: 1000; background: #000a;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.gm-sheet {
+  width: min(420px, 100%); max-height: 90dvh; overflow: auto;
+  background: #1c1c1c; border: 1px solid #3a3a3a; border-radius: 12px; padding: 18px;
+}
+.gm-sheet h3 { margin: 0 0 14px; font-size: 16px; }
+.field { display: grid; gap: 5px; margin-bottom: 12px; }
+.field label { font-size: 12px; opacity: .7; }
+.field input, .field select {
+  padding: 8px 10px; border-radius: 8px; border: 1px solid #444;
+  background: #121212; color: #eee; font: 14px system-ui; width: 100%;
+}
+.field select:disabled { opacity: .45; }
+.field-row { display: flex; gap: 6px; }
+.field-row input { flex: 1; min-width: 0; }
+.gm-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+.gm-err { color: #ff7b72; font-size: 13px; margin: 6px 0 0; }
+.cred {
+  background: #121212; border: 1px solid #333; border-radius: 8px; padding: 10px 12px;
+  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.7; word-break: break-all;
+}

@@ -7,6 +7,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^0.10.4",
     "imagekit": "^5.2.0",
     "jose": "^5.9.6",
     "next": "^15.0.0",

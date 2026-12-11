@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 
 type Item = {
   id: string;
@@ -15,6 +16,7 @@ type Item = {
 type Folder = { name: string; path: string };
 type Kind = 'all' | 'image' | 'video';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
+type Me = { username: string; role: 'admin' | 'user' };
 
 const PAGE = 40;
 const AHEAD = 1200;
@@ -39,6 +41,7 @@ const remember = <T extends string>(key: string, fallback: T, allowed: readonly 
 };
 
 export default function GalleryPage() {
+  const [me, setMe] = useState<Me | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>('all');
@@ -64,7 +67,18 @@ export default function GalleryPage() {
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
 
-  /* ---------------- restore saved filter/sort ---------------- */
+  /* ---------------- who am I ---------------- */
+  useEffect(() => {
+    fetch('/api/me')
+      .then(r => {
+        if (r.status === 401) { window.location.href = '/login'; return null; }
+        return r.ok ? r.json() : null;
+      })
+      .then((d: Me | null) => { if (d) setMe(d); })
+      .catch(() => {});
+  }, []);
+
+  /* ---------------- saved filter/sort ---------------- */
   useEffect(() => {
     setKind(remember<Kind>('g.kind', 'all', ['all', 'image', 'video']));
     setSort(remember<Sort>('g.sort', 'newest', Object.keys(SORT_LABELS) as Sort[]));
@@ -75,7 +89,10 @@ export default function GalleryPage() {
   /* ---------------- folders ---------------- */
   useEffect(() => {
     fetch('/api/images?folders=1')
-      .then(r => (r.ok ? r.json() : { folders: [] }))
+      .then(r => {
+        if (r.status === 401) { window.location.href = '/login'; return { folders: [] }; }
+        return r.ok ? r.json() : { folders: [] };
+      })
       .then((d: { folders?: Folder[] }) => {
         const list = d.folders || [];
         setFolders(list);
@@ -93,17 +110,14 @@ export default function GalleryPage() {
 
     const key = keyRef.current;
     const from = skipRef.current;
-    let added = 0;
 
     try {
-      const qs = new URLSearchParams({
-        skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort
-      });
+      const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort });
       if (q.folder) qs.set('folder', q.folder);
       const res = await fetch(`/api/images?${qs}`);
 
       if (res.status === 401) { window.location.href = '/login'; return; }
-      if (keyRef.current !== key) return; // filter/folder changed meanwhile
+      if (keyRef.current !== key) return;
 
       if (!res.ok) {
         const d = await res.json().catch(() => ({} as { error?: string }));
@@ -117,17 +131,17 @@ export default function GalleryPage() {
 
       const fresh = data.items.filter(i => !idsRef.current.has(i.id));
       fresh.forEach(i => idsRef.current.add(i.id));
-      added = fresh.length;
-      if (added) setItems(prev => [...prev, ...fresh]);
+      if (fresh.length) setItems(prev => [...prev, ...fresh]);
 
-      skipRef.current = data.nextSkip !== null && added > 0 ? data.nextSkip : null;
+      // stop only if the cursor didn't move forward
+      skipRef.current = data.nextSkip !== null && data.nextSkip > from ? data.nextSkip : null;
       if (skipRef.current === null) setDone(true);
     } catch {
       setErr('Network error');
     } finally {
       busyRef.current = false;
       setBusy(false);
-      if (added > 0 && skipRef.current !== null && keyRef.current === key) {
+      if (skipRef.current !== null && keyRef.current === key) {
         requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
       }
     }
@@ -135,7 +149,7 @@ export default function GalleryPage() {
 
   loadRef.current = loadMore;
 
-  /* ---------------- reset on folder / kind / sort change ---------------- */
+  /* ---------------- reset on folder / kind / sort ---------------- */
   useEffect(() => {
     if (folder === null) return;
     queryRef.current = { folder, kind, sort };
@@ -151,7 +165,6 @@ export default function GalleryPage() {
     setOpen(null);
     window.scrollTo({ top: 0 });
 
-    // total depends on folder + kind, not on sort
     setTotal(null);
     const qs = new URLSearchParams({ count: '1', kind });
     if (folder) qs.set('folder', folder);
@@ -255,7 +268,10 @@ export default function GalleryPage() {
       <div className="top">
         <h1>Gallery</h1>
         <span className="muted">{countLabel}</span>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={signOut}>Sign out</button>
+        <span style={{ marginLeft: 'auto' }} />
+        {me && <span className="muted">{me.username}</span>}
+        {me?.role === 'admin' && <Link href="/admin" className="btn">⚙ Settings</Link>}
+        <button className="btn" onClick={signOut}>Sign out</button>
       </div>
 
       {folders.length > 0 && (
@@ -276,7 +292,6 @@ export default function GalleryPage() {
             </button>
           ))}
         </div>
-
         <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
           {(Object.keys(SORT_LABELS) as Sort[]).map(s => (
             <option key={s} value={s}>{SORT_LABELS[s]}</option>
@@ -294,7 +309,7 @@ export default function GalleryPage() {
       </div>
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
-      {!busy && folder !== null && !items.length && !err && (
+      {!busy && done && !items.length && !err && (
         <p className="muted" style={{ marginTop: 24 }}>No {noun} in this folder.</p>
       )}
       {busy && <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>Loading…</p>}

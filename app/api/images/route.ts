@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import ImageKit from 'imagekit';
+import { getViewer } from '@/lib/users';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,8 +15,8 @@ type IKFile = {
   size?: number;
   createdAt?: string;
 };
+type Kind = 'all' | 'image' | 'video';
 
-// whitelist: never pass a raw query value through to ImageKit
 const SORTS: Record<string, string> = {
   newest: 'DESC_CREATED',
   oldest: 'ASC_CREATED',
@@ -24,11 +25,8 @@ const SORTS: Record<string, string> = {
   largest: 'DESC_SIZE',
   smallest: 'ASC_SIZE'
 };
-const KINDS: Record<string, string> = {
-  all: 'all',
-  image: 'image',
-  video: 'non-image'
-};
+
+const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
 function client() {
   const publicKey = process.env.IMAGEKIT_PUBLIC_KEY;
@@ -44,30 +42,33 @@ const clean = (p: string) => {
   return '/' + t.replace(/^\/+|\/+$/g, '');
 };
 
-export async function GET(req: Request) {
-  const ik = client();
-  if (!ik) {
-    return NextResponse.json({ error: 'ImageKit keys are not configured' }, { status: 500 });
+const matches = (f: IKFile, kind: Kind) =>
+  f.type !== 'folder' &&
+  (kind === 'all' || (kind === 'image' ? f.fileType === 'image' : f.fileType !== 'image'));
+
+export async function GET(req: NextRequest) {
+  try {
+    if (!(await getViewer(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  } catch (e) {
+    console.error('[images auth]', e);
+    return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
+
+  const ik = client();
+  if (!ik) return NextResponse.json({ error: 'ImageKit keys are not configured' }, { status: 500 });
 
   const root = clean(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
-  const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
   /* ---- folder list ---- */
   if (searchParams.get('folders') === '1') {
     try {
       const raw = (await ik.listFiles({
-        path: root || '/',
-        type: 'folder',
-        limit: 100,
-        sort: 'ASC_NAME'
+        path: root || '/', type: 'folder', limit: 100, sort: 'ASC_NAME'
       } as never)) as unknown as IKFile[];
-
       const folders = raw
         .filter(f => f.type === 'folder')
         .map(f => ({ name: f.name, path: clean(f.folderPath || `${root}/${f.name}`) }));
-
       return NextResponse.json({ folders }, noStore);
     } catch (e) {
       console.error('[imagekit folders]', e instanceof Error ? e.message : e);
@@ -75,27 +76,21 @@ export async function GET(req: Request) {
     }
   }
 
-  /* ---- shared: folder + kind ---- */
   const asked = clean(searchParams.get('folder') || '');
   const folder = asked && asked.startsWith(root) ? asked : root;
-  const fileType = KINDS[searchParams.get('kind') || 'all'] || 'all';
+  const k = searchParams.get('kind');
+  const kind: Kind = k === 'image' ? 'image' : k === 'video' ? 'video' : 'all';
+  const base = { type: 'file', includeFolder: true, path: folder || '/' };
 
-  /* ---- total count (respects the kind filter) ---- */
+  /* ---- total count, filtered here ---- */
   if (searchParams.get('count') === '1') {
     try {
       let total = 0;
       let skip = 0;
       const page = 1000;
       for (let i = 0; i < 50; i++) {
-        const batch = (await ik.listFiles({
-          skip,
-          limit: page,
-          type: 'file',
-          fileType,
-          includeFolder: true,
-          path: folder || '/'
-        } as never)) as unknown as IKFile[];
-        total += batch.filter(f => f.type !== 'folder').length;
+        const batch = (await ik.listFiles({ ...base, skip, limit: page } as never)) as unknown as IKFile[];
+        total += batch.filter(f => matches(f, kind)).length;
         if (batch.length < page) break;
         skip += page;
       }
@@ -106,48 +101,52 @@ export async function GET(req: Request) {
     }
   }
 
-  /* ---- one page of files ---- */
-  const skip = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
+  /* ---- one page; cursor is the raw ImageKit offset, so filtering never breaks paging ---- */
+  const cursor = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
   const sort = SORTS[searchParams.get('sort') || 'newest'] || 'DESC_CREATED';
 
   try {
-    const files = (await ik.listFiles({
-      skip,
-      limit,
-      sort,
-      type: 'file',
-      fileType,
-      includeFolder: true,
-      path: folder || '/'
-    } as never)) as unknown as IKFile[];
+    const CHUNK = 100;
+    const out: IKFile[] = [];
+    let raw = cursor;
+    let exhausted = false;
 
-    const items = files
-      .filter(f => f.type !== 'folder')
-      .map(f => {
-        const isVideo = f.fileType !== 'image';
-        return {
-          id: f.fileId,
-          name: f.name,
-          isVideo,
-          size: f.size ?? null,
-          created: f.createdAt ?? null,
-          thumb: ik.url({
-            path: isVideo ? `${f.filePath}/ik-thumbnail.jpg` : f.filePath,
-            transformation: [{ width: '320', quality: '55' }]
-          }),
-          view: ik.url({
-            path: f.filePath,
-            transformation: isVideo ? [] : [{ width: '1600', quality: '80' }]
-          }),
-          original: ik.url({ path: f.filePath })
-        };
-      });
+    for (let guard = 0; guard < 20 && out.length < limit; guard++) {
+      const batch = (await ik.listFiles({ ...base, sort, skip: raw, limit: CHUNK } as never)) as unknown as IKFile[];
+      let used = 0;
+      for (const f of batch) {
+        used++;
+        if (matches(f, kind)) {
+          out.push(f);
+          if (out.length === limit) break;
+        }
+      }
+      raw += used;
+      if (batch.length < CHUNK && used === batch.length) { exhausted = true; break; }
+    }
 
-    return NextResponse.json(
-      { items, nextSkip: files.length === limit ? skip + limit : null },
-      noStore
-    );
+    const items = out.map(f => {
+      const isVideo = f.fileType !== 'image';
+      return {
+        id: f.fileId,
+        name: f.name,
+        isVideo,
+        size: f.size ?? null,
+        created: f.createdAt ?? null,
+        thumb: ik.url({
+          path: isVideo ? `${f.filePath}/ik-thumbnail.jpg` : f.filePath,
+          transformation: [{ width: '320', quality: '55' }]
+        }),
+        view: ik.url({
+          path: f.filePath,
+          transformation: isVideo ? [] : [{ width: '1600', quality: '80' }]
+        }),
+        original: ik.url({ path: f.filePath })
+      };
+    });
+
+    return NextResponse.json({ items, nextSkip: exhausted ? null : raw }, noStore);
   } catch (e) {
     console.error('[imagekit]', e instanceof Error ? e.message : e);
     return NextResponse.json({ error: 'Could not reach ImageKit' }, { status: 502 });
