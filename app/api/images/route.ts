@@ -4,15 +4,14 @@ import ImageKit from 'imagekit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const EXPIRY = 600; // signed links die after 10 minutes
+const EXPIRY = 600;
 
 type IKFile = {
   fileId: string;
   name: string;
   filePath: string;
   fileType: string;
-  width?: number;
-  height?: number;
+  type?: string;
 };
 
 function client() {
@@ -26,35 +25,49 @@ function client() {
 export async function GET(req: Request) {
   const ik = client();
   if (!ik) {
-    return NextResponse.json(
-      { error: 'ImageKit keys are not configured on the server' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'ImageKit keys are not configured' }, { status: 500 });
   }
 
-  const root = process.env.IMAGEKIT_FOLDER || '/';
+  const raw = (process.env.IMAGEKIT_FOLDER || '/').trim();
+  const root = raw === '/' ? '' : '/' + raw.replace(/^\/+|\/+$/g, '');
+
   const { searchParams } = new URL(req.url);
   const skip = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
   const limit = Math.min(60, Math.max(1, parseInt(searchParams.get('limit') || '30', 10) || 30));
+  const debug = searchParams.get('debug') === '1';
 
-  // a caller-supplied folder must stay inside the configured root
-  const asked = searchParams.get('folder') || root;
-  const folder = asked.startsWith(root) ? asked : root;
+  const opts: Record<string, unknown> = {
+    skip,
+    limit,
+    sort: 'DESC_CREATED',
+    type: 'file',
+    includeFolder: true
+  };
+  if (root) opts.searchQuery = `filePath : "${root}/*"`;
 
   try {
-    const files = (await ik.listFiles({
-      path: folder,
-      skip,
-      limit,
-      sort: 'DESC_CREATED'
-    })) as unknown as IKFile[];
+    const files = (await ik.listFiles(opts as never)) as unknown as IKFile[];
 
-    const items = files.map(f => ({
+    if (debug) {
+      return NextResponse.json({
+        VERSION: 'recursive-v2',
+        root: root || '(whole library)',
+        query: opts.searchQuery ?? '(none)',
+        count: files.length,
+        samplePaths: files.slice(0, 10).map(f => ({
+          path: f.filePath,
+          fileType: f.fileType,
+          type: f.type
+        }))
+      });
+    }
+
+    const media = files.filter(f => f.type !== 'folder');
+
+    const items = media.map(f => ({
       id: f.fileId,
       name: f.name,
       type: f.fileType,
-      width: f.width ?? null,
-      height: f.height ?? null,
       thumb: ik.url({
         path: f.filePath,
         signed: true,
