@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createSession, COOKIE, cookieOptions } from '@/lib/auth';
+// import { createSession, COOKIE, cookieOptions } from '@/lib/auth';
+import { createSession, COOKIE, cookieOptions } from '../../../../lib/auth';
 
 export const runtime = 'edge';
 
