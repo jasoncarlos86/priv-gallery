@@ -20,6 +20,7 @@ export default function GalleryPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -136,6 +137,23 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  }
+
   const current = open !== null ? items[open] : null;
 
   return (
@@ -186,16 +204,14 @@ export default function GalleryPage() {
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
             <span className="lb-count">{(open ?? 0) + 1} / {items.length}</span>
             <span className="lb-spacer" />
-            <a
-              className="lb-icon"
-              href={current.original}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Open original"
-              style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}
-            >
-              ⤓
-            </a>
+              <button
+                className="lb-icon"
+                onClick={() => void copyLink(current.original)}
+                title="Copy link"
+                style={{ width: 'auto', padding: '0 12px', fontSize: 13 }}
+              >
+                {copied ? '✓ Copied' : 'Copy link'}
+              </button>
             <button className="lb-icon" onClick={close} title="Close (Esc)">✕</button>
           </div>
 

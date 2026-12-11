@@ -4,7 +4,7 @@ import ImageKit from 'imagekit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const EXPIRY = 1800; // 30 min, so a long browse doesn't expire mid-scroll
+const EXPIRY = 1800;
 
 type IKFile = {
   fileId: string;
@@ -24,7 +24,7 @@ function client() {
 }
 
 const clean = (p: string) => {
-  const t = p.trim();
+  const t = (p || '').trim();
   if (!t || t === '/') return '';
   return '/' + t.replace(/^\/+|\/+$/g, '');
 };
@@ -50,10 +50,7 @@ export async function GET(req: Request) {
 
       const folders = raw
         .filter(f => f.type === 'folder')
-        .map(f => ({
-          name: f.name,
-          path: clean(f.folderPath || `${root}/${f.name}`)
-        }));
+        .map(f => ({ name: f.name, path: clean(f.folderPath || `${root}/${f.name}`) }));
 
       return NextResponse.json({ folders }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (e) {
@@ -67,17 +64,18 @@ export async function GET(req: Request) {
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
 
   const asked = clean(searchParams.get('folder') || '');
-  // a caller-supplied folder must stay inside the configured root
   const folder = asked && asked.startsWith(root) ? asked : root;
 
+  // path takes a plain value, so folder names with spaces are safe here.
+  // includeFolder:true makes it walk subfolders too.
   const opts: Record<string, unknown> = {
     skip,
     limit,
     sort: 'DESC_CREATED',
     type: 'file',
-    includeFolder: true
+    includeFolder: true,
+    path: folder || '/'
   };
-  if (folder) opts.searchQuery = `filePath : "${folder}/*"`;
 
   try {
     const files = (await ik.listFiles(opts as never)) as unknown as IKFile[];
@@ -89,14 +87,12 @@ export async function GET(req: Request) {
         id: f.fileId,
         name: f.name,
         isVideo,
-        // small, compressed grid thumb — the main speed win
         thumb: ik.url({
           path: isVideo ? `${f.filePath}/ik-thumbnail.jpg` : f.filePath,
           signed: true,
           expireSeconds: EXPIRY,
           transformation: [{ width: '320', quality: '60' }]
         }),
-        // capped full view: a 4K original is wasted on a phone screen
         view: ik.url({
           path: f.filePath,
           signed: true,
