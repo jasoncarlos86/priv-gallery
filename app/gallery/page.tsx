@@ -6,18 +6,43 @@ type Item = {
   id: string;
   name: string;
   isVideo: boolean;
+  size: number | null;
+  created: string | null;
   thumb: string;
   view: string;
   original: string;
 };
 type Folder = { name: string; path: string };
+type Kind = 'all' | 'image' | 'video';
+type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 
 const PAGE = 40;
-const AHEAD = 1200; // start loading this many px before the bottom
+const AHEAD = 1200;
+
+const SORT_LABELS: Record<Sort, string> = {
+  newest: 'Newest first',
+  oldest: 'Oldest first',
+  name_az: 'Name A → Z',
+  name_za: 'Name Z → A',
+  largest: 'Largest first',
+  smallest: 'Smallest first'
+};
+
+const fmtSize = (b: number | null) =>
+  b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
+
+const remember = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
+  try {
+    const v = localStorage.getItem(key) as T | null;
+    return v && allowed.includes(v) ? v : fallback;
+  } catch { return fallback; }
+};
 
 export default function GalleryPage() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
+  const [kind, setKind] = useState<Kind>('all');
+  const [sort, setSort] = useState<Sort>('newest');
   const [items, setItems] = useState<Item[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +53,8 @@ export default function GalleryPage() {
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
-  const folderRef = useRef<string | null>(null);
+  const queryRef = useRef<{ folder: string | null; kind: Kind; sort: Sort }>({ folder: null, kind: 'all', sort: 'newest' });
+  const keyRef = useRef('');
   const idsRef = useRef<Set<string>>(new Set());
   const sentinel = useRef<HTMLDivElement | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => {});
@@ -37,6 +63,14 @@ export default function GalleryPage() {
     const el = sentinel.current;
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
+
+  /* ---------------- restore saved filter/sort ---------------- */
+  useEffect(() => {
+    setKind(remember<Kind>('g.kind', 'all', ['all', 'image', 'video']));
+    setSort(remember<Sort>('g.sort', 'newest', Object.keys(SORT_LABELS) as Sort[]));
+  }, []);
+  useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
+  useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
 
   /* ---------------- folders ---------------- */
   useEffect(() => {
@@ -52,21 +86,24 @@ export default function GalleryPage() {
 
   /* ---------------- paging ---------------- */
   const loadMore = useCallback(async () => {
-    if (busyRef.current || skipRef.current === null || folderRef.current === null) return;
+    const q = queryRef.current;
+    if (busyRef.current || skipRef.current === null || q.folder === null) return;
     busyRef.current = true;
     setBusy(true);
 
+    const key = keyRef.current;
     const from = skipRef.current;
-    const inFolder = folderRef.current;
     let added = 0;
 
     try {
-      const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE) });
-      if (inFolder) qs.set('folder', inFolder);
+      const qs = new URLSearchParams({
+        skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort
+      });
+      if (q.folder) qs.set('folder', q.folder);
       const res = await fetch(`/api/images?${qs}`);
 
       if (res.status === 401) { window.location.href = '/login'; return; }
-      if (folderRef.current !== inFolder) return; // user switched folders meanwhile
+      if (keyRef.current !== key) return; // filter/folder changed meanwhile
 
       if (!res.ok) {
         const d = await res.json().catch(() => ({} as { error?: string }));
@@ -76,14 +113,13 @@ export default function GalleryPage() {
       }
 
       const data: { items: Item[]; nextSkip: number | null } = await res.json();
-      if (folderRef.current !== inFolder) return;
+      if (keyRef.current !== key) return;
 
       const fresh = data.items.filter(i => !idsRef.current.has(i.id));
       fresh.forEach(i => idsRef.current.add(i.id));
       added = fresh.length;
-      if (fresh.length) setItems(prev => [...prev, ...fresh]);
+      if (added) setItems(prev => [...prev, ...fresh]);
 
-      // a full page of duplicates means paging isn't advancing: stop, don't loop
       skipRef.current = data.nextSkip !== null && added > 0 ? data.nextSkip : null;
       if (skipRef.current === null) setDone(true);
     } catch {
@@ -91,9 +127,7 @@ export default function GalleryPage() {
     } finally {
       busyRef.current = false;
       setBusy(false);
-      // the observer only fires on *entering* view, so if the sentinel is
-      // still on screen after this batch, keep going ourselves
-      if (added > 0 && skipRef.current !== null && folderRef.current === inFolder) {
+      if (added > 0 && skipRef.current !== null && keyRef.current === key) {
         requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
       }
     }
@@ -101,29 +135,35 @@ export default function GalleryPage() {
 
   loadRef.current = loadMore;
 
-  /* ---------------- folder switch ---------------- */
+  /* ---------------- reset on folder / kind / sort change ---------------- */
   useEffect(() => {
     if (folder === null) return;
-    folderRef.current = folder;
+    queryRef.current = { folder, kind, sort };
+    const key = `${folder}|${kind}|${sort}`;
+    keyRef.current = key;
+
     skipRef.current = 0;
+    busyRef.current = false;
     idsRef.current = new Set();
     setItems([]);
     setErr('');
     setDone(false);
-    setTotal(null);
+    setOpen(null);
     window.scrollTo({ top: 0 });
 
-    const qs = new URLSearchParams({ count: '1' });
+    // total depends on folder + kind, not on sort
+    setTotal(null);
+    const qs = new URLSearchParams({ count: '1', kind });
     if (folder) qs.set('folder', folder);
     fetch(`/api/images?${qs}`)
       .then(r => (r.ok ? r.json() : { total: null }))
-      .then((d: { total: number | null }) => { if (folderRef.current === folder) setTotal(d.total); })
+      .then((d: { total: number | null }) => { if (keyRef.current === key) setTotal(d.total); })
       .catch(() => {});
 
     void loadMore();
-  }, [folder, loadMore]);
+  }, [folder, kind, sort, loadMore]);
 
-  /* ---------------- infinite scroll: observer + scroll backup ---------------- */
+  /* ---------------- infinite scroll ---------------- */
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;
@@ -137,14 +177,10 @@ export default function GalleryPage() {
     const onScroll = () => {
       if (ticking) return;
       ticking = true;
-      requestAnimationFrame(() => {
-        ticking = false;
-        if (nearBottom()) void loadRef.current();
-      });
+      requestAnimationFrame(() => { ticking = false; if (nearBottom()) void loadRef.current(); });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll, { passive: true });
-
     return () => {
       io.disconnect();
       window.removeEventListener('scroll', onScroll);
@@ -211,7 +247,8 @@ export default function GalleryPage() {
   }
 
   const current = open !== null ? items[open] : null;
-  const countLabel = total !== null ? `${items.length} / ${total}` : `${items.length} loaded`;
+  const noun = kind === 'image' ? 'images' : kind === 'video' ? 'videos' : 'items';
+  const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
 
   return (
     <main className="wrap">
@@ -224,17 +261,28 @@ export default function GalleryPage() {
       {folders.length > 0 && (
         <div className="folders">
           {folders.map(f => (
-            <button
-              key={f.path}
-              className="chip"
-              aria-pressed={folder === f.path}
-              onClick={() => setFolder(f.path)}
-            >
+            <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
               {f.name}
             </button>
           ))}
         </div>
       )}
+
+      <div className="tools">
+        <div className="seg" role="group" aria-label="Show">
+          {(['all', 'image', 'video'] as Kind[]).map(k => (
+            <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
+              {k === 'all' ? 'All' : k === 'image' ? 'Images' : 'Videos'}
+            </button>
+          ))}
+        </div>
+
+        <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
+          {(Object.keys(SORT_LABELS) as Sort[]).map(s => (
+            <option key={s} value={s}>{SORT_LABELS[s]}</option>
+          ))}
+        </select>
+      </div>
 
       <div className="grid">
         {items.map((it, i) => (
@@ -247,11 +295,11 @@ export default function GalleryPage() {
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
       {!busy && folder !== null && !items.length && !err && (
-        <p className="muted" style={{ marginTop: 24 }}>Nothing in this folder.</p>
+        <p className="muted" style={{ marginTop: 24 }}>No {noun} in this folder.</p>
       )}
       {busy && <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>Loading…</p>}
       {done && items.length > 0 && !busy && (
-        <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>All {items.length} loaded</p>
+        <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>All {items.length} {noun} loaded</p>
       )}
 
       <div ref={sentinel} className="sentinel" />
@@ -261,6 +309,7 @@ export default function GalleryPage() {
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
             <span className="lb-count">
               {(open ?? 0) + 1} / {total ?? items.length}
+              {current.size != null && <span className="meta"> · {fmtSize(current.size)}</span>}
             </span>
             <span className="lb-spacer" />
             <button
