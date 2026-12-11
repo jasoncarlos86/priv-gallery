@@ -1,10 +1,15 @@
 import { SignJWT, jwtVerify } from 'jose';
 
-const secret = () => new TextEncoder().encode(process.env.SESSION_SECRET!);
 export const COOKIE = 'gallery_session';
 const MAX_AGE = 60 * 60 * 8; // 8 hours
 
-export async function createSession(username: string) {
+function secret(): Uint8Array {
+  const s = process.env.SESSION_SECRET;
+  if (!s) throw new Error('SESSION_SECRET is not set');
+  return new TextEncoder().encode(s);
+}
+
+export async function createSession(username: string): Promise<string> {
   return new SignJWT({ u: username })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
@@ -12,11 +17,11 @@ export async function createSession(username: string) {
     .sign(secret());
 }
 
-export async function readSession(token?: string) {
+export async function readSession(token?: string): Promise<{ u: string } | null> {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret());
-    return payload as { u: string };
+    return typeof payload.u === 'string' ? { u: payload.u } : null;
   } catch {
     return null;
   }
