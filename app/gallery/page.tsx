@@ -54,6 +54,15 @@ export default function GalleryPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // admin: select + delete
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState<{ ids: string[] } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [delErr, setDelErr] = useState('');
+
+  const isAdmin = me?.role === 'admin';
+
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
   const queryRef = useRef<{ folder: string | null; kind: Kind; sort: Sort }>({ folder: null, kind: 'all', sort: 'newest' });
@@ -133,7 +142,6 @@ export default function GalleryPage() {
       fresh.forEach(i => idsRef.current.add(i.id));
       if (fresh.length) setItems(prev => [...prev, ...fresh]);
 
-      // stop only if the cursor didn't move forward
       skipRef.current = data.nextSkip !== null && data.nextSkip > from ? data.nextSkip : null;
       if (skipRef.current === null) setDone(true);
     } catch {
@@ -163,6 +171,7 @@ export default function GalleryPage() {
     setErr('');
     setDone(false);
     setOpen(null);
+    setSelected(new Set());
     window.scrollTo({ top: 0 });
 
     setTotal(null);
@@ -201,6 +210,69 @@ export default function GalleryPage() {
     };
   }, []);
 
+  /* ---------------- delete (admin) ---------------- */
+  const toggle = (id: string) =>
+    setSelected(prev => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      return n;
+    });
+
+  const exitSelect = () => { setSelecting(false); setSelected(new Set()); };
+
+  async function doDelete(ids: string[]) {
+    setDeleting(true);
+    setDelErr('');
+    const byId = new Map(items.map(i => [i.id, i]));
+    const files = ids.map(id => {
+      const it = byId.get(id);
+      return { id, urls: it ? [it.original, it.thumb, it.view] : [] };
+    });
+
+    try {
+      const res = await fetch('/api/admin/files/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files })
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        error?: string; deleted?: string[]; failed?: { id: string }[];
+      };
+      if (res.status === 401) { window.location.href = '/login'; return; }
+      if (!res.ok) throw new Error(d.error || 'Delete failed');
+
+      const gone = new Set(d.deleted || []);
+      if (gone.size) {
+        gone.forEach(id => idsRef.current.delete(id));
+        // deleted files sat before the cursor, so the list shifted left by that many
+        if (skipRef.current !== null) skipRef.current = Math.max(0, skipRef.current - gone.size);
+
+        const remaining = items.filter(i => !gone.has(i.id));
+        setItems(remaining);
+        setTotal(t => (t === null ? t : Math.max(0, t - gone.size)));
+        setSelected(prev => {
+          const n = new Set(prev);
+          gone.forEach(id => n.delete(id));
+          return n;
+        });
+        if (open !== null) {
+          if (!remaining.length) setOpen(null);
+          else setOpen(Math.min(open, remaining.length - 1));
+        }
+      }
+
+      if (d.failed?.length) {
+        setDelErr(`${d.failed.length} of ${ids.length} could not be deleted`);
+      } else {
+        setConfirm(null);
+      }
+    } catch (e) {
+      setDelErr((e as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   /* ---------------- lightbox ---------------- */
   const close = useCallback(() => setOpen(null), []);
   const step = useCallback((d: number) => {
@@ -216,9 +288,14 @@ export default function GalleryPage() {
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
+      if (confirm) return; // the confirm dialog owns the keyboard
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'Delete' && isAdmin && items[open]) {
+        setDelErr('');
+        setConfirm({ ids: [items[open].id] });
+      }
     };
     window.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
@@ -227,7 +304,14 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, step]);
+  }, [open, close, step, confirm, isAdmin, items]);
+
+  useEffect(() => {
+    if (!confirm) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !deleting) setConfirm(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirm, deleting]);
 
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
@@ -262,15 +346,16 @@ export default function GalleryPage() {
   const current = open !== null ? items[open] : null;
   const noun = kind === 'image' ? 'images' : kind === 'video' ? 'videos' : 'items';
   const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
+  const confirmItems = confirm ? confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[] : [];
 
   return (
-    <main className="wrap">
+    <main className={`wrap${selecting ? ' selecting' : ''}`}>
       <div className="top">
         <h1>Gallery</h1>
         <span className="muted">{countLabel}</span>
         <span style={{ marginLeft: 'auto' }} />
         {me && <span className="muted">{me.username}</span>}
-        {me?.role === 'admin' && <Link href="/admin" className="btn">⚙ Settings</Link>}
+        {isAdmin && <Link href="/admin" className="btn">⚙ Settings</Link>}
         <button className="btn" onClick={signOut}>Sign out</button>
       </div>
 
@@ -297,15 +382,28 @@ export default function GalleryPage() {
             <option key={s} value={s}>{SORT_LABELS[s]}</option>
           ))}
         </select>
+        {isAdmin && !selecting && (
+          <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
+        )}
       </div>
 
       <div className="grid">
-        {items.map((it, i) => (
-          <button key={it.id} className="cell" onClick={() => setOpen(i)} title={it.name}>
-            <img src={it.thumb} alt={it.name} loading="lazy" decoding="async" />
-            {it.isVideo && <span className="badge">▶</span>}
-          </button>
-        ))}
+        {items.map((it, i) => {
+          const sel = selected.has(it.id);
+          return (
+            <button
+              key={it.id}
+              className={`cell${sel ? ' sel' : ''}`}
+              onClick={() => (selecting ? toggle(it.id) : setOpen(i))}
+              title={it.name}
+              aria-pressed={selecting ? sel : undefined}
+            >
+              <img src={it.thumb} alt={it.name} loading="lazy" decoding="async" />
+              {it.isVideo && <span className="badge">▶</span>}
+              {selecting && <span className="check">{sel ? '✓' : ''}</span>}
+            </button>
+          );
+        })}
       </div>
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
@@ -319,6 +417,27 @@ export default function GalleryPage() {
 
       <div ref={sentinel} className="sentinel" />
 
+      {/* ---------- selection bar ---------- */}
+      {selecting && (
+        <div className="selbar">
+          <span>{selected.size} selected</span>
+          <span className="grow" />
+          <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>
+            Select all {items.length}
+          </button>
+          <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
+          <button
+            className="btn btn-danger"
+            disabled={!selected.size}
+            onClick={() => { setDelErr(''); setConfirm({ ids: [...selected] }); }}
+          >
+            Delete {selected.size || ''}
+          </button>
+          <button className="btn" onClick={exitSelect}>Done</button>
+        </div>
+      )}
+
+      {/* ---------- lightbox ---------- */}
       {current && (
         <div className="lb" onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
@@ -335,6 +454,15 @@ export default function GalleryPage() {
             >
               {copied ? '✓ Copied' : 'Copy link'}
             </button>
+            {isAdmin && (
+              <button
+                className="lb-icon lb-del"
+                onClick={() => { setDelErr(''); setConfirm({ ids: [current.id] }); }}
+                title="Delete (Del)"
+              >
+                🗑
+              </button>
+            )}
             <button className="lb-icon" onClick={close} title="Close (Esc)">✕</button>
           </div>
 
@@ -352,6 +480,31 @@ export default function GalleryPage() {
           {open !== null && open < items.length - 1 && (
             <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">›</button>
           )}
+        </div>
+      )}
+
+      {/* ---------- delete confirm ---------- */}
+      {confirm && (
+        <div className="gm" onClick={() => { if (!deleting) setConfirm(null); }}>
+          <div className="gm-sheet" onClick={e => e.stopPropagation()}>
+            <h3>Delete {confirm.ids.length} {confirm.ids.length === 1 ? 'file' : 'files'}?</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              They are removed from ImageKit permanently. This cannot be undone.
+            </p>
+            <div className="thumbs-preview">
+              {confirmItems.slice(0, 8).map(it => <img key={it.id} src={it.thumb} alt="" />)}
+              {confirmItems.length > 8 && (
+                <span className="muted" style={{ alignSelf: 'center' }}>+{confirmItems.length - 8} more</span>
+              )}
+            </div>
+            {delErr && <p className="gm-err">{delErr}</p>}
+            <div className="gm-acts">
+              <button className="btn" onClick={() => setConfirm(null)} disabled={deleting}>Cancel</button>
+              <button className="btn btn-danger" onClick={() => void doDelete(confirm.ids)} disabled={deleting}>
+                {deleting ? 'Deleting…' : `Delete ${confirm.ids.length}`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </main>
