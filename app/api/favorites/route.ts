@@ -8,11 +8,53 @@ export const dynamic = 'force-dynamic';
 
 const MAX_LISTS = 50;
 const MAX_ITEMS = 5000;
+const DEFAULT_NAME = 'Favourites';
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-type ListRow = { id: string; name: string; n: number; has: boolean | null; cover: unknown };
+type ListRow = { id: string; name: string; n: number; has: boolean | null; is_default: boolean; cover: unknown };
+
+async function verifyFile(fileId: string, folders: string[] | null): Promise<IKFile | { error: string }> {
+  const ik = ikClient();
+  if (!ik) return { error: 'ImageKit keys are not configured' };
+  let d: IKFile;
+  try {
+    d = (await ikx(ik).getFileDetails(fileId)) as IKFile;
+  } catch (e) {
+    return { error: `File not found (${errMsg(e)})` };
+  }
+  if (!d?.filePath || isTrashPath(d.filePath) || !canSee(folders, folderOf(d.filePath))) {
+    return { error: 'File not found' };
+  }
+  return d;
+}
+
+async function insertItem(listId: string, fileId: string, d: IKFile) {
+  await q`
+    INSERT INTO fav_items (list_id, file_id, file_name, file_path, media, width, height)
+    VALUES (${listId}::bigint, ${fileId}, ${d.name}, ${d.filePath}, ${mediaOf(d)},
+            ${dim(d.width)}, ${dim(d.height)})
+    ON CONFLICT (list_id, file_id) DO NOTHING`;
+}
+
+/** The heart's list: found, adopted (an existing "Favourites"), or created. */
+async function defaultList(owner: string): Promise<{ id: string; created: boolean }> {
+  const found = await q<{ id: string }>`
+    SELECT id::text AS id FROM fav_lists WHERE owner = ${owner} AND is_default ORDER BY id LIMIT 1`;
+  if (found[0]) return { id: found[0].id, created: false };
+
+  const adopted = await q<{ id: string }>`
+    UPDATE fav_lists SET is_default = true
+     WHERE owner = ${owner} AND name = ${DEFAULT_NAME}
+    RETURNING id::text AS id`;
+  if (adopted[0]) return { id: adopted[0].id, created: false };
+
+  const made = await q<{ id: string }>`
+    INSERT INTO fav_lists (owner, name, is_default) VALUES (${owner}, ${DEFAULT_NAME}, true)
+    RETURNING id::text AS id`;
+  return { id: made[0].id, created: true };
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,19 +65,22 @@ export async function GET(req: NextRequest) {
 
     const sp = new URL(req.url).searchParams;
 
-    /* every file id this person has saved anywhere — drives the ★ on tiles */
+    /* file ids in the heart list — drives the filled hearts on tiles */
     if (sp.get('ids') === '1') {
-      const rows = await q<{ file_id: string }>`
-        SELECT DISTINCT i.file_id
-          FROM fav_items i
-          JOIN fav_lists l ON l.id = i.list_id
-         WHERE l.owner = ${v.username}`;
-      return NextResponse.json({ ids: rows.map(r => r.file_id) }, noStore);
+      const rows = await q<{ file_id: string; list_id: string }>`
+        SELECT i.file_id, l.id::text AS list_id
+          FROM fav_lists l
+          LEFT JOIN fav_items i ON i.list_id = l.id
+         WHERE l.owner = ${v.username} AND l.is_default`;
+      return NextResponse.json({
+        ids: rows.map(r => r.file_id).filter(Boolean),
+        listId: rows[0]?.list_id ?? null
+      }, noStore);
     }
 
     const fileId = sp.get('fileId') || '';
     const rows = await q<ListRow>`
-      SELECT l.id::text AS id, l.name,
+      SELECT l.id::text AS id, l.name, l.is_default,
              count(i.file_id) FILTER (WHERE t.file_id IS NULL)::int AS n,
              bool_or(i.file_id = ${fileId}) AS has,
              (SELECT json_build_object('p', i2.file_path, 'm', i2.media)
@@ -49,13 +94,13 @@ export async function GET(req: NextRequest) {
         LEFT JOIN trash t ON t.file_id = i.file_id
        WHERE l.owner = ${v.username}
        GROUP BY l.id
-       ORDER BY l.created_at`;
+       ORDER BY l.is_default DESC, l.created_at`;
 
     const ik = ikClient();
     const lists = rows.map(r => {
       const c = (typeof r.cover === 'string' ? JSON.parse(r.cover) : r.cover) as { p?: string; m?: string } | null;
       const thumb = ik && c?.p ? urlsFor(ik, c.p, ((c.m as Media) || 'image')).thumb : '';
-      return { id: r.id, name: r.name, n: r.n, has: !!r.has, thumb };
+      return { id: r.id, name: r.name, n: r.n, has: !!r.has, isDefault: !!r.is_default, thumb };
     });
 
     return NextResponse.json({ lists }, noStore);
@@ -72,6 +117,7 @@ export async function POST(req: NextRequest) {
     if (!process.env.DATABASE_URL) return fail('Collections need the database', 500);
     await ensureSchema();
     const owner = v.username;
+    const folders = v.folders ?? null;
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
@@ -83,6 +129,27 @@ export async function POST(req: NextRequest) {
       const r = await q`SELECT 1 FROM fav_lists WHERE id = ${id}::bigint AND owner = ${owner}`;
       return r.length > 0;
     };
+
+    /* one tap on the heart */
+    if (op === 'toggle_default') {
+      const fileId = String(body?.fileId ?? '');
+      if (!ID_RE.test(fileId)) return fail('Bad file');
+      const list = await defaultList(owner);
+
+      const exists = await q`SELECT 1 FROM fav_items WHERE list_id = ${list.id}::bigint AND file_id = ${fileId}`;
+      if (exists.length) {
+        await q`DELETE FROM fav_items WHERE list_id = ${list.id}::bigint AND file_id = ${fileId}`;
+        return NextResponse.json({ saved: false, listId: list.id, created: list.created }, noStore);
+      }
+
+      const c = await q<{ n: number }>`SELECT count(*)::int AS n FROM fav_items WHERE list_id = ${list.id}::bigint`;
+      if ((c[0]?.n ?? 0) >= MAX_ITEMS) return fail(`Favourites can hold up to ${MAX_ITEMS} files`);
+
+      const d = await verifyFile(fileId, folders);
+      if ('error' in d) return fail(d.error, 404);
+      await insertItem(list.id, fileId, d);
+      return NextResponse.json({ saved: true, listId: list.id, created: list.created }, noStore);
+    }
 
     if (op === 'create') {
       if (!name) return fail('Give the collection a name');
@@ -129,23 +196,9 @@ export async function POST(req: NextRequest) {
       const c = await q<{ n: number }>`SELECT count(*)::int AS n FROM fav_items WHERE list_id = ${listId}::bigint`;
       if ((c[0]?.n ?? 0) >= MAX_ITEMS) return fail(`A collection can hold up to ${MAX_ITEMS} files`);
 
-      const ik = ikClient();
-      if (!ik) return fail('ImageKit keys are not configured', 500);
-      let d: IKFile;
-      try {
-        d = (await ikx(ik).getFileDetails(fileId)) as IKFile;
-      } catch (e) {
-        return fail(`File not found (${errMsg(e)})`, 404);
-      }
-      if (!d?.filePath || isTrashPath(d.filePath) || !canSee(v.folders ?? null, folderOf(d.filePath))) {
-        return fail('File not found', 404);
-      }
-
-      await q`
-        INSERT INTO fav_items (list_id, file_id, file_name, file_path, media, width, height)
-        VALUES (${listId}::bigint, ${fileId}, ${d.name}, ${d.filePath}, ${mediaOf(d)},
-                ${dim(d.width)}, ${dim(d.height)})
-        ON CONFLICT (list_id, file_id) DO NOTHING`;
+      const d = await verifyFile(fileId, folders);
+      if ('error' in d) return fail(d.error, 404);
+      await insertItem(listId, fileId, d);
       return NextResponse.json({ ok: true }, noStore);
     }
 

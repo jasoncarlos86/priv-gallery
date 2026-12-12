@@ -2,24 +2,27 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { ScanSearch, RotateCcw, Trash2, Layers, X, Play, ArrowLeft, Settings } from 'lucide-react';
 import '../../features.css';
 
 type H = {
-  id: string; name: string; path: string;
+  id: string; name: string; path: string; media: 'image' | 'video';
   size: number | null; width: number | null; height: number | null;
   hash: string; thumb: string; view: string;
 };
-type Todo = { id: string; name: string; path: string; size: number | null; width: number | null; height: number | null; tiny: string };
+type Todo = { id: string; name: string; path: string; media: string; size: number | null; width: number | null; height: number | null };
 type AllResp = { hashes: H[]; ignores: [string, string][]; versions: { id: string; group: string }[] };
-type Group = { key: string; members: H[]; minD: number; identical: boolean };
+type Group = { key: string; members: H[]; minD: number };
 
-// distance is out of 64 bits
+// bits that may differ, out of 64
 const LEVELS = [
-  { label: 'Identical only', d: 0 },
-  { label: '95%+ similar', d: 3 },
-  { label: '90%+ similar', d: 6 },
-  { label: '85%+ similar', d: 9 },
-  { label: '80%+ similar', d: 12 }
+  { label: 'Look identical', d: 0 },
+  { label: '95%+ alike', d: 3 },
+  { label: '90%+ alike', d: 6 },
+  { label: '85%+ alike', d: 9 },
+  { label: '80%+ alike', d: 12 },
+  { label: '75%+ alike', d: 16 },
+  { label: '70%+ alike', d: 19 }
 ];
 
 async function api<T = Record<string, unknown>>(path: string, init?: RequestInit): Promise<T> {
@@ -42,7 +45,6 @@ const fmtSize = (b: number | null) =>
   b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
 const folderOf = (p: string) => p.slice(0, p.lastIndexOf('/')).split('/').filter(Boolean).pop() || 'root';
 
-/** biggest picture wins, then biggest file */
 function best(members: H[]): H {
   return [...members].sort((a, b) =>
     ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)) ||
@@ -51,44 +53,6 @@ function best(members: H[]): H {
   )[0];
 }
 
-/* ---------- fingerprint: 64-bit difference hash ---------- */
-const lum = (d: Uint8ClampedArray, i: number) => d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-
-class CorsError extends Error {}
-
-async function dhashOf(url: string, canvas: HTMLCanvasElement): Promise<string> {
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const im = new Image();
-    im.crossOrigin = 'anonymous';
-    im.onload = () => resolve(im);
-    im.onerror = () => reject(new Error('load failed'));
-    im.src = url;
-  });
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('No canvas');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, 9, 8);
-  ctx.drawImage(img, 0, 0, 9, 8);
-  let data: Uint8ClampedArray;
-  try {
-    data = ctx.getImageData(0, 0, 9, 8).data;
-  } catch {
-    throw new CorsError('cors');
-  }
-  let hi = 0;
-  let lo = 0;
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) {
-      const bit = lum(data, (y * 9 + x) * 4) > lum(data, (y * 9 + x + 1) * 4) ? 1 : 0;
-      const k = y * 8 + x;
-      if (k < 32) hi = (hi | (bit << (31 - k))) >>> 0;
-      else lo = (lo | (bit << (63 - k))) >>> 0;
-    }
-  }
-  return hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0');
-}
-
-/* ---------- grouping ---------- */
 function computeGroups(hashes: H[], maxD: number, ignores: Set<string>, vg: Map<string, string>): Group[] {
   const n = hashes.length;
   const hi = new Uint32Array(n);
@@ -103,30 +67,29 @@ function computeGroups(hashes: H[], maxD: number, ignores: Set<string>, vg: Map<
     while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; }
     return i;
   };
-
-  const minD = new Map<number, number>();
-  const identicalPair = new Set<number>();
   const edges: [number, number, number][] = [];
 
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
+      // only compare like with like: images with images, videos with videos
+      if (hashes[i].media !== hashes[j].media) continue;
       const d = popcount(hi[i] ^ hi[j]) + popcount(lo[i] ^ lo[j]);
       if (d > maxD) continue;
       const a = hashes[i].id;
       const b = hashes[j].id;
       if (ignores.has(pairKey(a, b))) continue;
       const ga = vg.get(a);
-      if (ga && ga === vg.get(b)) continue; // already linked together
+      if (ga && ga === vg.get(b)) continue;
       edges.push([i, j, d]);
       const ri = find(i), rj = find(j);
       if (ri !== rj) parent[ri] = rj;
     }
   }
 
-  for (const [i, j, d] of edges) {
+  const minD = new Map<number, number>();
+  for (const [i, , d] of edges) {
     const r = find(i);
     minD.set(r, Math.min(minD.get(r) ?? 64, d));
-    if (d === 0 && hashes[i].size != null && hashes[i].size === hashes[j].size) identicalPair.add(r);
   }
 
   const byRoot = new Map<number, H[]>();
@@ -141,14 +104,9 @@ function computeGroups(hashes: H[], maxD: number, ignores: Set<string>, vg: Map<
   const out: Group[] = [];
   byRoot.forEach((members, r) => {
     if (members.length < 2) return;
-    out.push({
-      key: members.map(m => m.id).sort().join(','),
-      members,
-      minD: minD.get(r) ?? 64,
-      identical: identicalPair.has(r)
-    });
+    out.push({ key: members.map(m => m.id).sort().join(','), members, minD: minD.get(r) ?? 64 });
   });
-  return out.sort((a, b) => Number(b.identical) - Number(a.identical) || a.minD - b.minD || b.members.length - a.members.length);
+  return out.sort((a, b) => a.minD - b.minD || b.members.length - a.members.length);
 }
 
 /* ================================================================== */
@@ -157,10 +115,8 @@ export default function DuplicatesPage() {
   const [data, setData] = useState<{ hashes: H[]; ignores: Set<string>; vg: Map<string, string> } | null>(null);
   const [level, setLevel] = useState(2);
   const [phase, setPhase] = useState<'idle' | 'scanning' | 'loading'>('loading');
-  const [scanned, setScanned] = useState(0);
-  const [images, setImages] = useState(0);
-  const [hashed, setHashed] = useState(0);
-  const [failedLoads, setFailedLoads] = useState(0);
+  const [stats, setStats] = useState({ files: 0, media: 0, known: 0, hashed: 0, failed: 0, todoLeft: 0 });
+  const [lastFail, setLastFail] = useState('');
   const [err, setErr] = useState('');
   const [shown, setShown] = useState(20);
 
@@ -186,53 +142,41 @@ export default function DuplicatesPage() {
     () => (data ? computeGroups(data.hashes, LEVELS[level].d, data.ignores, data.vg) : []),
     [data, level]
   );
-
   useEffect(() => { setShown(20); }, [level]);
 
-  async function scan() {
-    setPhase('scanning'); setErr('');
-    setScanned(0); setImages(0); setHashed(0); setFailedLoads(0);
-
-    const canvases = Array.from({ length: 6 }, () => {
-      const c = document.createElement('canvas');
-      c.width = 9; c.height = 8;
-      return c;
-    });
-
-    let skip: number | null = 0;
-    let startedAt = '';
-    let totalHashed = 0;
-    let fails = 0;
+  async function scan(reset = false) {
+    if (reset && !window.confirm('Throw away all fingerprints and scan the whole library again?')) return;
+    setPhase('scanning'); setErr(''); setLastFail('');
+    const s = { files: 0, media: 0, known: 0, hashed: 0, failed: 0, todoLeft: 0 };
+    setStats({ ...s });
 
     try {
+      if (reset) await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'reset' }) });
+
+      let skip: number | null = 0;
+      let startedAt = '';
       while (skip !== null) {
-        const d: { todo: Todo[]; scanned: number; images: number; nextSkip: number | null; startedAt: string | null } =
+        const d: { todo: Todo[]; scanned: number; media: number; known: number; nextSkip: number | null; startedAt: string | null } =
           await api(`/api/admin/dupes?op=todo&skip=${skip}`);
         if (d.startedAt) startedAt = d.startedAt;
-        setScanned(s => s + d.scanned);
-        setImages(s => s + d.images);
+        s.files += d.scanned;
+        s.media += d.media;
+        s.known += d.known;
+        s.todoLeft = d.todo.length;
+        setStats({ ...s });
 
-        const results: (Omit<Todo, 'tiny'> & { hash: string })[] = [];
-        let next = 0;
-        await Promise.all(canvases.map(async canvas => {
-          while (next < d.todo.length) {
-            const t = d.todo[next++];
-            try {
-              const hash = await dhashOf(t.tiny, canvas);
-              results.push({ id: t.id, name: t.name, path: t.path, size: t.size, width: t.width, height: t.height, hash });
-            } catch (e) {
-              if (e instanceof CorsError) throw e;
-              fails++;
-            }
-          }
-        }));
-
-        if (results.length) {
-          await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'hashes', items: results }) });
-          totalHashed += results.length;
-          setHashed(totalHashed);
+        for (let k = 0; k < d.todo.length; k += 24) {
+          const chunk = d.todo.slice(k, k + 24);
+          const r = await api<{ saved: number; failed: { name: string; error: string }[] }>('/api/admin/dupes', {
+            method: 'POST',
+            body: JSON.stringify({ op: 'hash', items: chunk })
+          });
+          s.hashed += r.saved;
+          s.failed += r.failed.length;
+          s.todoLeft = Math.max(0, d.todo.length - (k + chunk.length));
+          if (r.failed[0]) setLastFail(`${r.failed[0].name}: ${r.failed[0].error}`);
+          setStats({ ...s });
         }
-        setFailedLoads(fails);
         skip = d.nextSkip;
       }
 
@@ -241,19 +185,15 @@ export default function DuplicatesPage() {
       }
       await loadAll();
     } catch (e) {
-      setErr(e instanceof CorsError
-        ? 'The browser was not allowed to read image pixels from ImageKit (CORS). Tell me and we will switch to another method.'
-        : (e as Error).message);
+      setErr((e as Error).message);
       setPhase('idle');
     }
   }
 
-  /* ---------- after an action, update local state so groups recompute ---------- */
   const onTrashed = (ids: string[]) => setData(d => d && ({ ...d, hashes: d.hashes.filter(h => !ids.includes(h.id)) }));
   const onLinked = (ids: string[], primary: string) => setData(d => {
     if (!d) return d;
     const vg = new Map(d.vg);
-    // anything already grouped with these joins the same group
     const old = new Set(ids.map(i => d.vg.get(i)).filter(Boolean) as string[]);
     d.vg.forEach((g, id) => { if (old.has(g)) vg.set(id, primary); });
     ids.forEach(i => vg.set(i, primary));
@@ -266,23 +206,27 @@ export default function DuplicatesPage() {
     return { ...d, ignores: ig };
   });
 
+  const imgCount = data?.hashes.filter(h => h.media === 'image').length ?? 0;
+  const vidCount = data?.hashes.filter(h => h.media === 'video').length ?? 0;
+
   return (
     <main className="wrap">
       <div className="top">
         <h1>Duplicates</h1>
         <span style={{ marginLeft: 'auto' }} />
-        <Link href="/admin" className="btn">⚙ Settings</Link>
-        <Link href="/gallery" className="btn">← Gallery</Link>
+        <Link href="/admin" className="btn btn-ic"><Settings size={15} /> Settings</Link>
+        <Link href="/gallery" className="btn btn-ic"><ArrowLeft size={15} /> Gallery</Link>
       </div>
 
       <div className="dscan">
         <div className="row">
-          <button className="btn btn-primary" onClick={() => void scan()} disabled={phase !== 'idle'}>
-            {phase === 'scanning' ? 'Scanning…' : data && data.hashes.length ? 'Scan for new images' : 'Scan library'}
+          <button className="btn btn-primary btn-ic" onClick={() => void scan(false)} disabled={phase !== 'idle'}>
+            <ScanSearch size={15} />
+            {phase === 'scanning' ? 'Scanning…' : data && data.hashes.length ? 'Scan for new files' : 'Scan library'}
           </button>
-          <span className="muted">
-            {data ? `${data.hashes.length} images fingerprinted` : ''}
-          </span>
+          <button className="btn btn-ic" onClick={() => void scan(true)} disabled={phase !== 'idle'} title="Start over">
+            <RotateCcw size={14} /> Re-scan everything
+          </button>
           <span style={{ marginLeft: 'auto' }} />
           <label className="row" style={{ gap: 6 }}>
             <span className="muted">Show</span>
@@ -292,17 +236,28 @@ export default function DuplicatesPage() {
           </label>
         </div>
 
-        {phase === 'scanning' && (
+        <div className="dstats">
+          <span><b>{imgCount}</b> images</span>
+          <span><b>{vidCount}</b> videos</span>
+          <span className="muted">fingerprinted so far</span>
+        </div>
+
+        {(phase === 'scanning' || stats.files > 0) && (
           <div className="progress">
-            <div className="progress-bar"><i style={{ width: '100%', opacity: .5 }} /></div>
+            {phase === 'scanning' && <div className="progress-bar indet"><i /></div>}
             <span className="muted">
-              Looked at {scanned} files · {images} images · fingerprinted {hashed} new
-              {failedLoads ? ` · ${failedLoads} could not load` : ''} — keep this page open
+              Looked at {stats.files} files · {stats.media} images &amp; videos · {stats.known} already done ·
+              {' '}{stats.hashed} new fingerprints{stats.failed ? ` · ${stats.failed} failed` : ''}
+              {phase === 'scanning' && stats.todoLeft ? ` · ${stats.todoLeft} left in this batch` : ''}
+              {phase === 'scanning' ? ' — keep this page open' : ''}
             </span>
+            {lastFail && <span className="gm-err" style={{ margin: 0 }}>Last failure — {lastFail}</span>}
           </div>
         )}
+
         <span className="muted">
-          Only new images are fingerprinted on later scans. Each one downloads a tiny 64-pixel copy, so a full scan uses very little bandwidth.
+          Matching is done on what the picture looks like — names, sizes and dates are ignored. Videos are compared by their thumbnail frame.
+          Crops, rotations and mirrored copies usually won't match. Lower levels find more, but also pull in pictures that are merely similar.
         </span>
       </div>
 
@@ -312,13 +267,12 @@ export default function DuplicatesPage() {
       {data && phase !== 'loading' && (
         groups.length === 0 ? (
           <p className="muted">
-            {data.hashes.length ? 'No duplicates at this level. 🎉' : 'Run a scan to find duplicates.'}
+            {data.hashes.length ? 'Nothing matches at this level — try a lower one.' : 'Run a scan to find duplicates.'}
           </p>
         ) : (
           <>
             <p className="muted" style={{ margin: '0 0 10px' }}>
-              {groups.length} group{groups.length === 1 ? '' : 's'} found.
-              The biggest image in each group is pre-picked as main; the rest are marked for trash. Change anything before you act.
+              {groups.length} group{groups.length === 1 ? '' : 's'}. The largest picture in each is pre-picked as main (green); the rest are marked for trash (red). Change anything before you act.
             </p>
             <div className="dlist">
               {groups.slice(0, shown).map(g => (
@@ -358,7 +312,6 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
     setMain(id);
     setMarked(prev => { const n = new Set(prev); n.delete(id); return n; });
   }
-
   function toggleMark(id: string) {
     if (id === main) return;
     setMarked(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -374,9 +327,8 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
         method: 'POST',
         body: JSON.stringify({ files: ids.map(id => ({ id, urls: [] })) })
       });
-      const gone = d.deleted || [];
       if (d.failed?.length) setErr(`${d.failed.length} could not be moved`);
-      onTrashed(gone);
+      onTrashed(d.deleted || []);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -386,7 +338,7 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
 
   async function link() {
     const ids = keep.map(m => m.id);
-    if (ids.length < 2) { setErr('Leave at least two images unmarked to link them as versions.'); return; }
+    if (ids.length < 2) { setErr('Leave at least two unmarked to link them as versions.'); return; }
     setBusy(true); setErr('');
     try {
       await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'link', ids, primary: main }) });
@@ -412,22 +364,22 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
   return (
     <div className="dgroup">
       <div className="dg-head">
-        {group.identical
-          ? <span className="dg-tag same">Identical</span>
-          : <span className="dg-tag sim">{pct}% similar</span>}
-        <b>{group.members.length} images</b>
-        <span className="muted">· main is outlined green, red ones go to trash</span>
+        {group.minD === 0
+          ? <span className="dg-tag same">Look identical</span>
+          : <span className="dg-tag sim">{pct}% alike</span>}
+        <b>{group.members.length} {group.members[0].media === 'video' ? 'videos' : 'images'}</b>
       </div>
 
       <div className="dg-items">
         {group.members.map(m => (
           <div key={m.id} className={`dg-item${m.id === main ? ' main' : ''}${marked.has(m.id) ? ' marked' : ''}`}>
             <a className="im" href={m.view} target="_blank" rel="noopener noreferrer" title="Open full size">
-              <img src={m.thumb} alt="" loading="lazy" />
+              {m.thumb ? <img src={m.thumb} alt="" loading="lazy" /> : null}
+              {m.media === 'video' && <span className="im-play"><Play size={18} fill="currentColor" /></span>}
             </a>
             <div className="meta">
               <b>{m.name}</b><br />
-              {m.width && m.height ? `${m.width}×${m.height}` : '—'} · {fmtSize(m.size)}<br />
+              {m.width && m.height ? `${m.width}×${m.height}` : '—'}{m.size ? ` · ${fmtSize(m.size)}` : ''}<br />
               in {folderOf(m.path)}
             </div>
             <div className="opts">
@@ -446,13 +398,15 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
 
       {err && <p className="gm-err">{err}</p>}
       <div className="dg-acts">
-        <button className="btn btn-danger" onClick={() => void trash()} disabled={busy || !marked.size}>
-          Trash marked ({marked.size})
+        <button className="btn btn-danger btn-ic" onClick={() => void trash()} disabled={busy || !marked.size}>
+          <Trash2 size={14} /> Trash marked ({marked.size})
         </button>
-        <button className="btn btn-primary" onClick={() => void link()} disabled={busy || keep.length < 2}>
-          Link {keep.length} as versions
+        <button className="btn btn-primary btn-ic" onClick={() => void link()} disabled={busy || keep.length < 2}>
+          <Layers size={14} /> Link {keep.length} as versions
         </button>
-        <button className="btn" onClick={() => void ignore()} disabled={busy}>Not duplicates</button>
+        <button className="btn btn-ic" onClick={() => void ignore()} disabled={busy}>
+          <X size={14} /> Not duplicates
+        </button>
       </div>
     </div>
   );

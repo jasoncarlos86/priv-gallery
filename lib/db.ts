@@ -115,6 +115,8 @@ export function ensureSchema(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
           UNIQUE (owner, name)
         )`;
+      // the one-tap heart goes into this list
+      await q`ALTER TABLE fav_lists ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT false`;
       await q`
         CREATE TABLE IF NOT EXISTS fav_items (
           list_id   BIGINT NOT NULL REFERENCES fav_lists(id) ON DELETE CASCADE,
@@ -129,7 +131,7 @@ export function ensureSchema(): Promise<void> {
       await q`ALTER TABLE fav_items ADD COLUMN IF NOT EXISTS width INT`;
       await q`ALTER TABLE fav_items ADD COLUMN IF NOT EXISTS height INT`;
 
-      /* perceptual fingerprints for duplicate finding */
+      /* visual fingerprints for duplicate finding */
       await q`
         CREATE TABLE IF NOT EXISTS image_hashes (
           file_id   TEXT PRIMARY KEY,
@@ -141,8 +143,10 @@ export function ensureSchema(): Promise<void> {
           hash      TEXT NOT NULL,
           seen_at   TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
+      await q`ALTER TABLE image_hashes ADD COLUMN IF NOT EXISTS media TEXT`;
+      // which fingerprint method made the hash; rows from older methods are redone
+      await q`ALTER TABLE image_hashes ADD COLUMN IF NOT EXISTS algo TEXT`;
 
-      /* pairs the admin said are NOT duplicates */
       await q`
         CREATE TABLE IF NOT EXISTS dup_ignores (
           a TEXT NOT NULL,
@@ -150,7 +154,6 @@ export function ensureSchema(): Promise<void> {
           PRIMARY KEY (a, b)
         )`;
 
-      /* version groups: one primary shows in the grid, the rest open in the sidebar */
       await q`
         CREATE TABLE IF NOT EXISTS versions (
           file_id    TEXT PRIMARY KEY,
@@ -159,6 +162,13 @@ export function ensureSchema(): Promise<void> {
           linked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
       await q`CREATE INDEX IF NOT EXISTS versions_group ON versions (group_id)`;
+
+      /* when each person last marked new uploads as seen */
+      await q`
+        CREATE TABLE IF NOT EXISTS user_seen (
+          username TEXT PRIMARY KEY,
+          seen_at  TIMESTAMPTZ NOT NULL
+        )`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

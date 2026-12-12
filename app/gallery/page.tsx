@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import {
+  Heart, BookmarkPlus, Bookmark, Flag, Trash2, X, ChevronLeft, ChevronRight, Copy, Check,
+  LayoutGrid, LayoutDashboard, Upload, Settings, LogOut, Layers, Play, Music, FileText,
+  Sparkles, Bell, ScanSearch, Pencil
+} from 'lucide-react';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import '../features.css';
 
@@ -21,7 +26,7 @@ type Item = {
 };
 type VItem = Item & { primary: boolean };
 type Folder = { name: string; path: string };
-type Collection = { id: string; name: string; n: number; thumb: string };
+type Collection = { id: string; name: string; n: number; thumb: string; isDefault?: boolean };
 type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 type View = 'masonry' | 'grid';
@@ -29,6 +34,7 @@ type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null;
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 type Auth = { token: string; expire: number; signature: string };
 
+const NEW = 'new';
 const PAGE = 40;
 const AHEAD = 1200;
 const RESTORE_CAP = 3000;
@@ -119,7 +125,7 @@ function Thumb({ it }: { it: Item }) {
   if (it.media === 'audio') {
     return (
       <div className="ph ph-audio">
-        <span className="ph-ico">♪</span>
+        <span className="ph-ico"><Music size={30} /></span>
         <span className="ph-name">{it.name}</span>
       </div>
     );
@@ -127,7 +133,7 @@ function Thumb({ it }: { it: Item }) {
   if (it.media === 'other') {
     return (
       <div className="ph">
-        <span className="ph-ico">📄</span>
+        <span className="ph-ico"><FileText size={30} /></span>
         <span className="ph-name">{it.name}</span>
       </div>
     );
@@ -494,13 +500,13 @@ function ReportSheet({ item, onClose }: { item: Item; onClose: () => void }) {
 }
 
 /* ================================================================== */
-/*  save to collection (everyone)                                      */
+/*  other collections (lightbox only)                                  */
 /* ================================================================== */
 
-type SaveResult = { itemId: string; removedFrom: string[]; starred: boolean };
+type SaveResult = { itemId: string; removedFrom: string[] };
 
 function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => void }) {
-  const [lists, setLists] = useState<{ id: string; name: string; n: number; has: boolean }[] | null>(null);
+  const [lists, setLists] = useState<{ id: string; name: string; n: number; has: boolean; isDefault?: boolean }[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
@@ -511,9 +517,7 @@ function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => 
       const r = await fetch(`/api/favorites?fileId=${encodeURIComponent(item.id)}`);
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error((d as { error?: string }).error || 'Could not load collections');
-      const ls = (d as { lists?: { id: string; name: string; n: number; has: boolean }[] }).lists || [];
-      setLists(ls);
-      if (!ls.length) setName('Favourites');
+      setLists((d as { lists?: { id: string; name: string; n: number; has: boolean; isDefault?: boolean }[] }).lists || []);
     } catch (e) {
       setErr((e as Error).message);
       setLists([]);
@@ -523,8 +527,8 @@ function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => 
   useEffect(() => { void load(); }, [load]);
 
   const finish = useCallback(() => {
-    onClose({ itemId: item.id, removedFrom: [...removed.current], starred: !!lists?.some(l => l.has) });
-  }, [item.id, lists, onClose]);
+    onClose({ itemId: item.id, removedFrom: [...removed.current] });
+  }, [item.id, onClose]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) finish(); };
@@ -576,17 +580,21 @@ function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => 
   return (
     <div className="gm" onClick={() => { if (!busy) finish(); }}>
       <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-        <h3>Save to collection</h3>
-        <p className="muted" style={{ margin: '-6px 0 12px' }}>Your collections are private — only you see them.</p>
+        <h3>Add to collections</h3>
+        <p className="muted" style={{ margin: '-6px 0 12px' }}>Private to you. The heart button adds to Favourites in one tap.</p>
 
         {lists === null ? (
           <p className="muted">Loading…</p>
+        ) : lists.length === 0 ? (
+          <p className="muted">No collections yet — create one below.</p>
         ) : (
           <div className="savelist">
             {lists.map(l => (
               <label key={l.id} className={`saverow${l.has ? ' on' : ''}`}>
                 <input type="checkbox" checked={l.has} disabled={busy !== null} onChange={() => void toggle(l)} />
-                <span className="sv-name">★ {l.name}</span>
+                <span className="sv-name">
+                  {l.isDefault ? <Heart size={13} fill="currentColor" /> : <Bookmark size={13} />} {l.name}
+                </span>
                 <span className="muted">{l.n}</span>
               </label>
             ))}
@@ -618,35 +626,6 @@ function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => 
 }
 
 /* ================================================================== */
-/*  tile actions menu                                                  */
-/* ================================================================== */
-
-function TileMenu({ item, isAdmin, starred, onClose, onOpen, onSave, onReport, onTrash }: {
-  item: Item; isAdmin: boolean; starred: boolean;
-  onClose: () => void; onOpen: () => void; onSave: () => void; onReport: () => void; onTrash: () => void;
-}) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-
-  return (
-    <div className="gm" onClick={onClose}>
-      <div className="gm-sheet menu" onClick={e => e.stopPropagation()}>
-        <h3 title={item.name}>{item.name}</h3>
-        <button className="menu-btn" onClick={onOpen}><span className="ic">⤢</span>Open</button>
-        <button className="menu-btn" onClick={onSave}>
-          <span className="ic">{starred ? '★' : '☆'}</span>{starred ? 'Saved — change collections' : 'Save to collection'}
-        </button>
-        {!isAdmin && <button className="menu-btn" onClick={onReport}><span className="ic">⚑</span>Report</button>}
-        {isAdmin && <button className="menu-btn danger" onClick={onTrash}><span className="ic">🗑</span>Move to Trash</button>}
-      </div>
-    </div>
-  );
-}
-
-/* ================================================================== */
 /*  page                                                               */
 /* ================================================================== */
 
@@ -671,6 +650,7 @@ export default function GalleryPage() {
   const [restoring, setRestoring] = useState(false);
   const [ended, setEnded] = useState(false);
   const [shield, setShield] = useState(false);
+  const [toast, setToast] = useState('');
 
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -681,8 +661,11 @@ export default function GalleryPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reportFor, setReportFor] = useState<Item | null>(null);
   const [saveFor, setSaveFor] = useState<Item | null>(null);
-  const [menuFor, setMenuFor] = useState<{ item: Item; index: number } | null>(null);
   const [openReports, setOpenReports] = useState(0);
+
+  // new uploads since this person last marked them seen
+  const [newCount, setNewCount] = useState(0);
+  const [newSince, setNewSince] = useState<string | null>(null);
 
   // versions of the open item
   const [vItems, setVItems] = useState<VItem[]>([]);
@@ -692,9 +675,11 @@ export default function GalleryPage() {
   const isAdmin = me?.role === 'admin';
   const restricted = !!me && me.role !== 'admin' && me.restricted === true;
   const favId = favIdOf(folder);
+  const isNewView = folder === NEW;
   const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
   const currentId = open !== null ? items[open]?.id : undefined;
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
+  const newSinceMs = newSince ? Date.parse(newSince) : 0;
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -711,6 +696,12 @@ export default function GalleryPage() {
   const lastCheckRef = useRef(0);
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const nearBottom = () => {
     const el = sentinel.current;
@@ -741,7 +732,6 @@ export default function GalleryPage() {
     setConfirm(null);
     setReportFor(null);
     setSaveFor(null);
-    setMenuFor(null);
     setUploadOpen(false);
     setItems([]);
     setEnded(true);
@@ -811,7 +801,7 @@ export default function GalleryPage() {
     return () => clearInterval(t);
   }, [isAdmin]);
 
-  /* ================= my saved file ids (★ on tiles) ================= */
+  /* ================= hearts ================= */
   const loadFavIds = useCallback(() => {
     fetch('/api/favorites?ids=1')
       .then(r => (r.ok ? r.json() : null))
@@ -819,6 +809,23 @@ export default function GalleryPage() {
       .catch(() => {});
   }, []);
   useEffect(() => { loadFavIds(); }, [loadFavIds]);
+
+  /* ================= what's new ================= */
+  const loadNew = useCallback(() => {
+    fetch('/api/whatsnew')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { count?: number; since?: string } | null) => {
+        if (!d) return;
+        setNewCount(d.count ?? 0);
+        if (d.since) setNewSince(d.since);
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    loadNew();
+    const t = setInterval(() => { if (!document.hidden) loadNew(); }, 5 * 60_000);
+    return () => clearInterval(t);
+  }, [loadNew]);
 
   /* ================= view-only protections ================= */
 
@@ -932,7 +939,7 @@ export default function GalleryPage() {
       const d: { folders?: Folder[] } = r.ok ? await r.json() : { folders: [] };
       const list = d.folders || [];
       setFolders(list);
-      const valid = new Set([...list.map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
+      const valid = new Set([NEW, ...list.map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
       setFolder(cur => {
         const want = prefer ?? cur;
         if (want !== null && valid.has(want)) return want;
@@ -959,7 +966,7 @@ export default function GalleryPage() {
         if (want === null) {
           try { want = localStorage.getItem('g.folder'); } catch {}
         }
-        const valid = new Set([...list.map(x => x.path), ...cols.map(c => `fav:${c.id}`)]);
+        const valid = new Set([NEW, ...list.map(x => x.path), ...cols.map(c => `fav:${c.id}`)]);
         setFolder(
           want !== null && valid.has(want)
             ? want
@@ -982,9 +989,12 @@ export default function GalleryPage() {
 
     try {
       const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort });
-      if (fid) qs.set('list', fid);
-      else if (q.folder) qs.set('folder', q.folder);
-      const res = await fetch(fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`);
+      let url: string;
+      if (q.folder === NEW) url = `/api/whatsnew?items=1&${qs}`;
+      else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
+      else { if (q.folder) qs.set('folder', q.folder); url = `/api/images?${qs}`; }
+
+      const res = await fetch(url);
 
       if (res.status === 401) { kick(); return; }
       if (res.status === 403 || res.status === 404) {
@@ -1067,15 +1077,23 @@ export default function GalleryPage() {
 
     setTotal(null);
     const fid = favIdOf(folder);
-    const qs = new URLSearchParams({ count: '1', kind });
-    if (fid) qs.set('list', fid);
-    else if (folder) qs.set('folder', folder);
-    fetch(fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`)
+    let countUrl: string;
+    if (folder === NEW) countUrl = `/api/whatsnew?kind=${kind}`;
+    else {
+      const qs = new URLSearchParams({ count: '1', kind });
+      if (fid) qs.set('list', fid);
+      else if (folder) qs.set('folder', folder);
+      countUrl = fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`;
+    }
+    fetch(countUrl)
       .then(r2 => {
-        if (r2.status === 401) { kick(); return { total: null }; }
-        return r2.ok ? r2.json() : { total: null };
+        if (r2.status === 401) { kick(); return {}; }
+        return r2.ok ? r2.json() : {};
       })
-      .then((d: { total: number | null }) => { if (keyRef.current === key) setTotal(d.total); })
+      .then((d: { total?: number | null; count?: number }) => {
+        if (keyRef.current !== key) return;
+        setTotal(typeof d.total === 'number' ? d.total : typeof d.count === 'number' ? d.count : null);
+      })
       .catch(() => {});
 
     void loadMore();
@@ -1199,7 +1217,7 @@ export default function GalleryPage() {
     });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
-      window.alert((d as { error?: string }).error || 'Could not update versions');
+      setToast((d as { error?: string }).error || 'Could not update versions');
       return;
     }
     setVersionsTick(t => t + 1);
@@ -1236,6 +1254,32 @@ export default function GalleryPage() {
       return n;
     });
   }, [close]);
+
+  /* ---------------- one-tap heart ---------------- */
+  const toggleFav = useCallback(async (it: Item) => {
+    const was = favIds.has(it.id);
+    const flip = (on: boolean) => setFavIds(prev => {
+      const n = new Set(prev);
+      if (on) n.add(it.id); else n.delete(it.id);
+      return n;
+    });
+    flip(!was);
+    try {
+      const r = await fetch('/api/favorites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'toggle_default', fileId: it.id })
+      });
+      const d = (await r.json().catch(() => ({}))) as { saved?: boolean; listId?: string; error?: string };
+      if (!r.ok) throw new Error(d.error || 'Could not save');
+      flip(!!d.saved);
+      void reloadLists();
+      if (!d.saved && favId && d.listId && favId === String(d.listId)) dropItems(new Set([it.id]));
+    } catch (e) {
+      flip(was);
+      setToast((e as Error).message);
+    }
+  }, [favIds, favId, reloadLists, dropItems]);
 
   /* ---------------- trash (admin) ---------------- */
   const toggle = (id: string) =>
@@ -1285,11 +1329,7 @@ export default function GalleryPage() {
   /* ---------------- collections ---------------- */
   function onSaveClosed(r: SaveResult) {
     setSaveFor(null);
-    setFavIds(prev => {
-      const n = new Set(prev);
-      if (r.starred) n.add(r.itemId); else n.delete(r.itemId);
-      return n;
-    });
+    loadFavIds();
     void reloadLists();
     if (favId && r.removedFrom.includes(favId)) dropItems(new Set([r.itemId]));
   }
@@ -1305,7 +1345,7 @@ export default function GalleryPage() {
     });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
-      window.alert((d as { error?: string }).error || 'Could not rename');
+      setToast((d as { error?: string }).error || 'Could not rename');
       return;
     }
     void reloadLists();
@@ -1319,35 +1359,54 @@ export default function GalleryPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ op: 'delete', listId: currentCol.id })
     });
-    if (!r.ok) { window.alert('Could not delete'); return; }
+    if (!r.ok) { setToast('Could not delete'); return; }
     loadFavIds();
     await reloadFolders();
+  }
+
+  /* ---------------- new uploads ---------------- */
+  async function markAllSeen() {
+    try {
+      const r = await fetch('/api/whatsnew', { method: 'POST' });
+      const d = (await r.json().catch(() => ({}))) as { since?: string };
+      if (!r.ok) throw new Error();
+      setNewCount(0);
+      if (d.since) setNewSince(d.since);
+      if (isNewView) {
+        const first = folders[0]?.path ?? (collections[0] ? `fav:${collections[0].id}` : '');
+        setFolder(first);
+      }
+    } catch {
+      setToast('Could not save — try again');
+    }
   }
 
   /* ---------------- upload finished ---------------- */
   function onUploaded(target: string, isNew: boolean) {
     if (isNew || target !== folder) void reloadFolders(target);
     else setReloadTick(t => t + 1);
+    loadNew();
   }
 
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm || reportFor || saveFor || menuFor) return;
+      if (confirm || reportFor || saveFor) return;
+      const main = items[open];
+      const showing = alt ?? main;
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key.toLowerCase() === 'f' && showing) void toggleFav(showing);
       else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && vItems.length > 1) {
         e.preventDefault();
-        const main = items[open];
-        const curId = (alt ?? main)?.id;
-        const idx = vItems.findIndex(v => v.id === curId);
+        const idx = vItems.findIndex(v => v.id === showing?.id);
         const next = vItems[(idx + (e.key === 'ArrowDown' ? 1 : -1) + vItems.length) % vItems.length];
         setAlt(next.id === main?.id ? null : next);
-      } else if (e.key === 'Delete' && isAdmin && items[open]) {
+      } else if (e.key === 'Delete' && isAdmin && showing) {
         setDelErr('');
-        setConfirm({ ids: [(alt ?? items[open]).id] });
+        setConfirm({ ids: [showing.id] });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1357,7 +1416,7 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, step, confirm, reportFor, saveFor, menuFor, isAdmin, items, vItems, alt]);
+  }, [open, close, step, confirm, reportFor, saveFor, isAdmin, items, vItems, alt, toggleFav]);
 
   useEffect(() => {
     if (!confirm) return;
@@ -1417,7 +1476,7 @@ export default function GalleryPage() {
   }
 
   const current = open !== null ? items[open] : null;
-  const shown = alt ?? current; // what the viewer is actually looking at
+  const shown = alt ?? current;
   const hasV = vItems.length > 1;
   const shownIsPrimary = !!shown && !!vItems.find(v => v.id === shown.id)?.primary;
   const noun = NOUN[kind];
@@ -1428,9 +1487,11 @@ export default function GalleryPage() {
     : [];
   const canCopy = !restricted && !!shown?.original;
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
+  const isNewItem = (it: Item) => isNewView || (!!newSinceMs && !!it.created && Date.parse(it.created) > newSinceMs);
 
   const renderCell = (it: Item, i: number, ratio?: number) => {
     const sel = selected.has(it.id);
+    const fav = favIds.has(it.id);
     const activate = () => (selecting ? toggle(it.id) : openAt(i));
     return (
       <div
@@ -1449,18 +1510,19 @@ export default function GalleryPage() {
         aria-pressed={selecting ? sel : undefined}
       >
         <Thumb it={it} />
-        {it.media === 'video' && <span className="badge">▶</span>}
-        {it.media === 'audio' && <span className="badge">♪</span>}
-        {it.versions && it.versions > 1 ? <span className="badge-v">⧉ {it.versions}</span> : null}
-        {!selecting && favIds.has(it.id) && <span className="fav-mark">★</span>}
+        {it.media === 'video' && <span className="badge"><Play size={10} fill="currentColor" /></span>}
+        {it.media === 'audio' && <span className="badge"><Music size={10} /></span>}
+        {it.versions && it.versions > 1 ? <span className="badge-v"><Layers size={10} /> {it.versions}</span> : null}
+        {!selecting && isNewItem(it) && <span className="badge-new">NEW</span>}
         {!selecting && (
           <button
             type="button"
-            className="tile-more"
-            aria-label="More actions"
-            onClick={e => { e.stopPropagation(); setMenuFor({ item: it, index: i }); }}
+            className={`tile-fav${fav ? ' on' : ''}`}
+            aria-label={fav ? 'Remove from Favourites' : 'Add to Favourites'}
+            aria-pressed={fav}
+            onClick={e => { e.stopPropagation(); void toggleFav(it); }}
           >
-            ⋯
+            <Heart size={16} strokeWidth={2.2} fill={fav ? 'currentColor' : 'none'} />
           </button>
         )}
         {selecting && <span className="check">{sel ? '✓' : ''}</span>}
@@ -1477,17 +1539,34 @@ export default function GalleryPage() {
         <span className="muted">{countLabel}</span>
         <span style={{ marginLeft: 'auto' }} />
         {me && <span className="muted who">{me.username}</span>}
+        <button
+          className="icon-btn"
+          onClick={() => setFolder(NEW)}
+          title={newCount ? `${newCount} new` : 'Nothing new'}
+          aria-label="New uploads"
+        >
+          <Bell size={16} />
+          {newCount > 0 && <span className="dot">{newCount > 99 ? '99+' : newCount}</span>}
+        </button>
         {isAdmin && (
-          <Link href={openReports > 0 ? '/admin?tab=reports' : '/admin'} className="btn">
-            ⚙ Settings{openReports > 0 && <span className="dot">{openReports}</span>}
+          <Link href={openReports > 0 ? '/admin?tab=reports' : '/admin'} className="btn btn-ic">
+            <Settings size={15} /> <span className="who">Settings</span>
+            {openReports > 0 && <span className="dot">{openReports}</span>}
           </Link>
         )}
-        <button className="btn" onClick={signOut}>Sign out</button>
+        <button className="btn btn-ic" onClick={signOut} title="Sign out">
+          <LogOut size={15} /> <span className="who">Sign out</span>
+        </button>
       </div>
 
-      {(folders.length > 0 || collections.length > 0) && (
+      {(folders.length > 0 || collections.length > 0 || newCount > 0) && (
         <>
           <div className="folders">
+            {(newCount > 0 || isNewView) && (
+              <button className="chip new" aria-pressed={isNewView} onClick={() => setFolder(NEW)}>
+                <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
+              </button>
+            )}
             {folders.map(f => (
               <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
                 {f.name}
@@ -1500,13 +1579,15 @@ export default function GalleryPage() {
                 aria-pressed={folder === `fav:${c.id}`}
                 onClick={() => setFolder(`fav:${c.id}`)}
               >
-                ★ {c.name} <span className="cnt">{c.n}</span>
+                {c.isDefault ? <Heart size={12} fill="currentColor" /> : <Bookmark size={12} />}
+                {c.name} <span className="cnt">{c.n}</span>
               </button>
             ))}
           </div>
           <label className="folder-pick">
             <span className="muted">Show</span>
             <select value={folder ?? ''} onChange={e => setFolder(e.target.value)}>
+              {(newCount > 0 || isNewView) && <option value={NEW}>✦ New ({newCount})</option>}
               {folders.length > 0 && (
                 <optgroup label="Folders">
                   {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
@@ -1514,7 +1595,7 @@ export default function GalleryPage() {
               )}
               {collections.length > 0 && (
                 <optgroup label="My collections">
-                  {collections.map(c => <option key={c.id} value={`fav:${c.id}`}>★ {c.name} ({c.n})</option>)}
+                  {collections.map(c => <option key={c.id} value={`fav:${c.id}`}>{c.isDefault ? '♥' : '•'} {c.name} ({c.n})</option>)}
                 </optgroup>
               )}
             </select>
@@ -1522,13 +1603,24 @@ export default function GalleryPage() {
         </>
       )}
 
+      {isNewView && (
+        <div className="newbar">
+          <span className="nb-title"><Sparkles size={15} /> New since {newSince ? new Date(newSince).toLocaleDateString() : 'your last visit'}</span>
+          <span className="muted">from every folder you can see</span>
+          <span style={{ marginLeft: 'auto' }} />
+          <button className="btn btn-ic" onClick={() => void markAllSeen()}><Check size={14} /> Mark all as seen</button>
+        </div>
+      )}
+
       {currentCol && (
         <div className="colbar">
-          <span className="cb-name">★ {currentCol.name}</span>
+          <span className="cb-name">
+            {currentCol.isDefault ? <Heart size={14} fill="currentColor" /> : <Bookmark size={14} />} {currentCol.name}
+          </span>
           <span className="muted">your private collection</span>
           <span style={{ marginLeft: 'auto' }} />
-          <button className="btn" onClick={() => void renameCollection()}>Rename</button>
-          <button className="btn btn-danger" onClick={() => void deleteCollection()}>Delete</button>
+          <button className="btn btn-ic" onClick={() => void renameCollection()}><Pencil size={13} /> Rename</button>
+          <button className="btn btn-danger btn-ic" onClick={() => void deleteCollection()}><Trash2 size={13} /> Delete</button>
         </div>
       )}
 
@@ -1538,34 +1630,26 @@ export default function GalleryPage() {
             <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
           ))}
         </div>
-        <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
-          {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
-            <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
-          ))}
-        </select>
+        {!isNewView && (
+          <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
+            {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
+              <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
+            ))}
+          </select>
+        )}
         <div className="viewtog" role="group" aria-label="Layout">
           <button aria-pressed={view === 'masonry'} onClick={() => setView('masonry')} title="Masonry" aria-label="Masonry layout">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <rect x="1" y="1" width="6" height="8" rx="1.2" />
-              <rect x="1" y="10.5" width="6" height="4.5" rx="1.2" />
-              <rect x="9" y="1" width="6" height="4.5" rx="1.2" />
-              <rect x="9" y="7" width="6" height="8" rx="1.2" />
-            </svg>
+            <LayoutDashboard size={16} />
           </button>
           <button aria-pressed={view === 'grid'} onClick={() => setView('grid')} title="Grid" aria-label="Grid layout">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <rect x="1" y="1" width="6" height="6" rx="1.2" />
-              <rect x="9" y="1" width="6" height="6" rx="1.2" />
-              <rect x="1" y="9" width="6" height="6" rx="1.2" />
-              <rect x="9" y="9" width="6" height="6" rx="1.2" />
-            </svg>
+            <LayoutGrid size={16} />
           </button>
         </div>
         {isAdmin && !selecting && (
           <>
-            {!favId && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>⬆ Upload</button>}
+            {!favId && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
             <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
-            <Link href="/admin/duplicates" className="btn">⧉ Duplicates</Link>
+            <Link href="/admin/duplicates" className="btn btn-ic"><ScanSearch size={15} /> Duplicates</Link>
           </>
         )}
       </div>
@@ -1583,7 +1667,9 @@ export default function GalleryPage() {
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
       {!busy && done && !items.length && !err && !noFolders && (
         <p className="muted" style={{ marginTop: 24 }}>
-          {favId ? 'This collection is empty — tap ⋯ on any tile, or ☆ in the viewer, to add something.' : `No ${noun} in this folder.`}
+          {isNewView ? 'Nothing new right now.'
+            : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
+            : `No ${noun} in this folder.`}
         </p>
       )}
       {(busy || restoring) && (
@@ -1604,11 +1690,11 @@ export default function GalleryPage() {
           <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>All {items.length}</button>
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
           <button
-            className="btn btn-danger"
+            className="btn btn-danger btn-ic"
             disabled={!selected.size}
             onClick={() => { setDelErr(''); setConfirm({ ids: [...selected] }); }}
           >
-            Trash {selected.size || ''}
+            <Trash2 size={14} /> Trash {selected.size || ''}
           </button>
           <button className="btn" onClick={exitSelect}>Done</button>
         </div>
@@ -1620,28 +1706,28 @@ export default function GalleryPage() {
             <span className="lb-count">
               {position}
               {shown.size != null && <span className="meta"> · {fmtSize(shown.size)}</span>}
-              {alt && <span className="meta"> · viewing another version</span>}
+              {alt && <span className="meta"> · another version</span>}
             </span>
             <span className="lb-spacer" />
             {canCopy && (
-              <button
-                className="lb-icon"
-                onClick={() => void copyLink(shown.original)}
-                title="Copy link"
-                style={{ padding: '0 12px', fontSize: 13 }}
-              >
-                {copied ? '✓ Copied' : 'Copy link'}
+              <button className="lb-icon" onClick={() => void copyLink(shown.original)} title="Copy link">
+                {copied ? <Check size={17} /> : <Copy size={17} />}
               </button>
             )}
             <button
-              className={`lb-icon${favIds.has(shown.id) ? ' lb-star-on' : ''}`}
-              onClick={() => setSaveFor(shown)}
-              title="Save to collection"
+              className={`lb-icon${favIds.has(shown.id) ? ' lb-fav-on' : ''}`}
+              onClick={() => void toggleFav(shown)}
+              title="Favourite (F)"
             >
-              {favIds.has(shown.id) ? '★' : '☆'}
+              <Heart size={18} fill={favIds.has(shown.id) ? 'currentColor' : 'none'} />
+            </button>
+            <button className="lb-icon" onClick={() => setSaveFor(shown)} title="Add to other collections">
+              <BookmarkPlus size={18} />
             </button>
             {!isAdmin && (
-              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(shown); }} title="Report">⚑</button>
+              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(shown); }} title="Report">
+                <Flag size={17} />
+              </button>
             )}
             {isAdmin && (
               <button
@@ -1649,10 +1735,10 @@ export default function GalleryPage() {
                 onClick={() => { setDelErr(''); setConfirm({ ids: [shown.id] }); }}
                 title="Move to Trash (Del)"
               >
-                🗑
+                <Trash2 size={17} />
               </button>
             )}
-            <button className="lb-icon" onClick={close} title="Close (Esc)">✕</button>
+            <button className="lb-icon" onClick={close} title="Close (Esc)"><X size={19} /></button>
           </div>
 
           <div className="lb-media" onClick={e => e.stopPropagation()}>
@@ -1668,7 +1754,7 @@ export default function GalleryPage() {
               />
             ) : shown.media === 'audio' ? (
               <div className="lb-audio">
-                <div className="lb-audio-ico">♪</div>
+                <div className="lb-audio-ico"><Music size={40} /></div>
                 <div className="lb-audio-name">{shown.name}</div>
                 <audio
                   key={shown.id}
@@ -1680,7 +1766,7 @@ export default function GalleryPage() {
               </div>
             ) : shown.media === 'other' ? (
               <div className="lb-audio">
-                <div className="lb-audio-ico">📄</div>
+                <div className="lb-audio-ico"><FileText size={40} /></div>
                 <div className="lb-audio-name">{shown.name}</div>
                 {!restricted && shown.original && (
                   <a className="btn" href={shown.original} target="_blank" rel="noopener noreferrer">Open file</a>
@@ -1695,7 +1781,7 @@ export default function GalleryPage() {
 
           {hasV && (
             <div className="vbar" onClick={e => e.stopPropagation()}>
-              <div className="vhead">{vItems.length} versions</div>
+              <div className="vhead"><Layers size={12} /> {vItems.length} versions</div>
               {vItems.map(v => (
                 <button
                   key={v.id}
@@ -1705,7 +1791,7 @@ export default function GalleryPage() {
                 >
                   {v.thumb
                     ? <img src={v.thumb} alt="" draggable={false} />
-                    : <span className="vt-ph">{v.media === 'audio' ? '♪' : v.media === 'video' ? '▶' : '📄'}</span>}
+                    : <span className="vt-ph">{v.media === 'audio' ? <Music size={18} /> : v.media === 'video' ? <Play size={18} /> : <FileText size={18} />}</span>}
                   {v.primary && <span className="vp">main</span>}
                 </button>
               ))}
@@ -1721,16 +1807,20 @@ export default function GalleryPage() {
           )}
 
           {open !== null && open > 0 && (
-            <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">‹</button>
+            <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">
+              <ChevronLeft size={30} />
+            </button>
           )}
           {open !== null && open < items.length - 1 && (
-            <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">›</button>
+            <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">
+              <ChevronRight size={30} />
+            </button>
           )}
 
           <div className="lb-foot" onClick={e => e.stopPropagation()}>
-            <button className="lb-fbtn" disabled={!open} onClick={() => step(-1)}>‹ Prev</button>
+            <button className="lb-fbtn" disabled={!open} onClick={() => step(-1)}><ChevronLeft size={18} /> Prev</button>
             <span className="lb-count">{position}</span>
-            <button className="lb-fbtn" disabled={open === null || open >= items.length - 1} onClick={() => step(1)}>Next ›</button>
+            <button className="lb-fbtn" disabled={open === null || open >= items.length - 1} onClick={() => step(1)}>Next <ChevronRight size={18} /></button>
           </div>
         </div>
       )}
@@ -1763,25 +1853,13 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {menuFor && (
-        <TileMenu
-          item={menuFor.item}
-          isAdmin={!!isAdmin}
-          starred={favIds.has(menuFor.item.id)}
-          onClose={() => setMenuFor(null)}
-          onOpen={() => { const i = menuFor.index; setMenuFor(null); openAt(i); }}
-          onSave={() => { const it = menuFor.item; setMenuFor(null); setSaveFor(it); }}
-          onReport={() => { const it = menuFor.item; setMenuFor(null); setReportFor(it); }}
-          onTrash={() => { const it = menuFor.item; setMenuFor(null); setDelErr(''); setConfirm({ ids: [it.id] }); }}
-        />
-      )}
-
       {uploadOpen && (
         <UploadSheet folders={folders} current={folder} onClose={() => setUploadOpen(false)} onUploaded={onUploaded} />
       )}
 
       {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}
       {saveFor && <SaveSheet item={saveFor} onClose={onSaveClosed} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   );
 }

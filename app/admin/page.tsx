@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { ArrowLeft, ScanSearch, Wand2 } from 'lucide-react';
 import { DURATIONS, type ExpireAction } from '@/lib/durations';
 import { isValidFolderName } from '@/lib/folder-names';
+import '../features.css';
 
 type Tab = 'users' | 'folders' | 'reports' | 'activity' | 'trash' | 'usage';
 type Media = 'image' | 'video' | 'audio' | 'other';
@@ -285,7 +287,9 @@ export default function AdminPage() {
     <main className="wrap">
       <div className="top">
         <h1>Settings</h1>
-        <Link href="/gallery" className="btn" style={{ marginLeft: 'auto' }}>← Gallery</Link>
+        <span style={{ marginLeft: 'auto' }} />
+        <Link href="/admin/duplicates" className="btn btn-ic"><ScanSearch size={15} /> Duplicates</Link>
+        <Link href="/gallery" className="btn btn-ic"><ArrowLeft size={15} /> Gallery</Link>
       </div>
 
       <div className="tabs" role="tablist">
@@ -687,6 +691,11 @@ function FoldersPanel({ onChange }: { onChange: () => void }) {
         <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
       </div>
 
+      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+        <b>Fix file names</b> (on each folder below) cleans names with spaces or % signs,
+        or renames every file camera-style — IMG_20261212_143022.jpg, VID_…mp4. It shows a preview first.
+      </p>
+
       {bad > 0 && (
         <p className="hint">
           ImageKit only accepts letters, numbers, <code>-</code> and <code>_</code> in folder names it writes to.
@@ -713,8 +722,8 @@ function FoldersPanel({ onChange }: { onChange: () => void }) {
                 <div className="umeta">{r.path}</div>
               </div>
               <div className="uacts">
-                <button className="btn" onClick={() => setFixing(r)}>Fix file names</button>
-                <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename</button>
+                <button className="btn btn-ic" onClick={() => setFixing(r)}><Wand2 size={13} /> Fix file names</button>
+                <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename folder</button>
               </div>
             </div>
           ))}
@@ -1011,7 +1020,7 @@ function ReportsPanel({ onChange }: { onChange: () => void }) {
       </div>
 
       <p className="muted" style={{ margin: '-4px 0 12px' }}>
-        Users report from the ⚑ button in the viewer. As admin you don't see that button — you have 🗑 instead.
+        Users report from the flag button in the viewer. As admin you don't see that button — you have the trash button instead.
       </p>
 
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
@@ -1089,6 +1098,9 @@ const LABEL: Record<string, string> = {
   file_restore: 'restored from trash',
   file_purge: 'permanently deleted',
   file_upload: 'uploaded',
+  file_version_link: 'linked as versions:',
+  file_version_main: 'changed the main version to',
+  file_version_unlink: 'unlinked a version:',
   trash_empty: 'emptied the trash —',
   report_create: 'reported',
   report_dismiss: 'dismissed reports on',
