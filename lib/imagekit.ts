@@ -73,22 +73,47 @@ export const folderOf = (filePath: string): string => {
   return cut > 0 ? filePath.slice(0, cut) : '/';
 };
 
-/** positive integer or null — ImageKit omits dimensions for audio and some files */
 export const dim = (n: unknown): number | null =>
   typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+
+/* ---------------- signed links ---------------- */
+
+// Links are issued per block of LINK_HOURS and stay valid until the end of the
+// following block — so each one lives between LINK_HOURS and 2×LINK_HOURS,
+// and stays identical (cache-friendly) for everyone within a block.
+const LINK_HOURS = Math.min(24, Math.max(1, Number(process.env.LINK_HOURS) || 2));
+
+function expireSeconds(): number {
+  const block = LINK_HOURS * 3600;
+  const now = Math.floor(Date.now() / 1000);
+  const end = (Math.floor(now / block) + 2) * block;
+  return end - now;
+}
+
+type Tr = Record<string, string>[];
+
+/** A signed, expiring ImageKit URL for a path. */
+export function signedUrl(ik: ImageKit, path: string, transformation?: Tr): string {
+  return ik.url({
+    path,
+    ...(transformation ? { transformation } : {}),
+    signed: true,
+    expireSeconds: expireSeconds()
+  } as never);
+}
 
 export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
   return {
     thumb:
       media === 'image'
-        ? ik.url({ path: filePath, transformation: [{ width: '320', quality: '55' }] })
+        ? signedUrl(ik, filePath, [{ width: '320', quality: '55' }])
         : media === 'video'
-          ? ik.url({ path: `${filePath}/ik-thumbnail.jpg`, transformation: [{ width: '320', quality: '55' }] })
+          ? signedUrl(ik, `${filePath}/ik-thumbnail.jpg`, [{ width: '320', quality: '55' }])
           : '',
     view:
       media === 'image'
-        ? ik.url({ path: filePath, transformation: [{ width: '1600', quality: '80' }] })
-        : ik.url({ path: filePath }),
-    original: ik.url({ path: filePath })
+        ? signedUrl(ik, filePath, [{ width: '1600', quality: '80' }])
+        : signedUrl(ik, filePath),
+    original: signedUrl(ik, filePath)
   };
 }

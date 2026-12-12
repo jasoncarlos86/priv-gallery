@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
-import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, errMsg, type Media } from '@/lib/imagekit';
+import { ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, dim, errMsg, type Media } from '@/lib/imagekit';
 import { allFolders, filesIn, pool } from '@/lib/walk';
 import { linkVersions } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
@@ -64,14 +64,12 @@ export async function GET(req: NextRequest) {
     const op = sp.get('op') || '';
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
 
-    /* step 1 of a scan: every folder to visit, plus the database clock for pruning */
     if (op === 'folders') {
       const folders = await allFolders(ik, root, true);
       const startedAt = (await q<{ t: string }>`SELECT now()::text AS t`)[0]?.t ?? null;
       return NextResponse.json({ folders, startedAt }, noStore);
     }
 
-    /* step 2: one page of one folder — which images/videos still need a fingerprint */
     if (op === 'todo') {
       const folder = cleanPath(sp.get('folder') || '') || '/';
       if ((folder !== '/' && !folder.startsWith(root)) || isTrashPath(folder)) return fail('Bad folder');
@@ -122,7 +120,6 @@ export async function GET(req: NextRequest) {
       }, noStore);
     }
 
-    /* everything needed to build the groups in the browser */
     if (op === 'all') {
       const rows = await q<HashRow>`
         SELECT file_id, name, file_path, media, size, width, height, hash
@@ -185,9 +182,10 @@ export async function POST(req: NextRequest) {
 
       await pool(items, 6, async it => {
         const media: Media = it.media === 'video' ? 'video' : 'image';
+        // signed, so this keeps working once unsigned URLs are restricted
         const url = media === 'video'
-          ? ik.url({ path: `${it.path}/ik-thumbnail.jpg`, transformation: [{ width: '128', quality: '80' }] })
-          : ik.url({ path: it.path, transformation: [{ width: '128', quality: '80' }] });
+          ? signedUrl(ik, `${it.path}/ik-thumbnail.jpg`, [{ width: '128', quality: '80' }])
+          : signedUrl(ik, it.path, [{ width: '128', quality: '80' }]);
         try {
           done.push({ ...it, media, hash: await fingerprint(url) });
         } catch (e) {

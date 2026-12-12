@@ -45,6 +45,8 @@ const MIN_CHECK_GAP = 10_000;
 const UPLOAD_CONCURRENCY = 3;
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 const MAX_OTHER_BYTES = 25 * 1024 * 1024;
+// signed links last at least an hour; refresh the page's links well before that
+const STALE_MS = 50 * 60_000;
 
 const KINDS: { key: Kind; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -77,6 +79,7 @@ const REASONS: { key: string; label: string }[] = [
 const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as string[]).includes(v);
 const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
 const favIdOf = (f: string | null): string | null => (f && f.startsWith('fav:') ? f.slice(4) : null);
+const bareUrl = (u: string) => u.split('?')[0];
 
 const fmtSize = (b: number | null) =>
   b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
@@ -120,7 +123,6 @@ function tileRatio(it: Item): number {
   return 1.25;
 }
 
-/** biggest picture first, then biggest file */
 function bestOf(list: Item[]): Item {
   return [...list].sort((a, b) =>
     ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)) ||
@@ -752,7 +754,6 @@ export default function GalleryPage() {
   const [saveFor, setSaveFor] = useState<Item | null>(null);
   const [openReports, setOpenReports] = useState(0);
 
-  // new uploads: created after the "seen" mark and not yet opened
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
@@ -760,7 +761,6 @@ export default function GalleryPage() {
   const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
   const pendingSeen = useRef<Set<string>>(new Set());
 
-  // versions of the open item
   const [vItems, setVItems] = useState<VItem[]>([]);
   const [alt, setAlt] = useState<Item | null>(null);
   const [versionsTick, setVersionsTick] = useState(0);
@@ -794,6 +794,7 @@ export default function GalleryPage() {
   const lbPushedRef = useRef(false);
   const endedRef = useRef(false);
   const lastCheckRef = useRef(0);
+  const loadedAtRef = useRef(Date.now());
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
@@ -932,7 +933,6 @@ export default function GalleryPage() {
     return () => clearInterval(t);
   }, [loadNew]);
 
-  // send "opened" ids in small batches
   const flushSeen = useCallback(() => {
     const ids = [...pendingSeen.current];
     if (!ids.length) return;
@@ -955,7 +955,6 @@ export default function GalleryPage() {
     };
   }, [flushSeen]);
 
-  // opening something in the viewer means you've seen it
   useEffect(() => {
     if (!shownItem || !isNewItem(shownItem)) return;
     const id = shownItem.id;
@@ -1057,6 +1056,31 @@ export default function GalleryPage() {
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
   useEffect(() => { try { localStorage.setItem('g.view', view); } catch {} }, [view]);
 
+  /* ================= signed links age: refresh them quietly ================= */
+  useEffect(() => {
+    const check = () => {
+      if (document.hidden || endedRef.current || open !== null || restoringRef.current) return;
+      if (Date.now() - loadedAtRef.current < STALE_MS) return;
+      // reload the same view and land back where we were
+      restoreRef.current = {
+        initial: true, key: keyRef.current, y: Math.round(window.scrollY), n: lenRef.current, openId: null
+      };
+      restoringRef.current = true;
+      setRestoring(true);
+      setReloadTick(t => t + 1);
+      loadFavIds();
+      void reloadListsRef.current();
+    };
+    const t = setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [open, loadFavIds]);
+
   /* ---------------- folders + collections ---------------- */
   const reloadLists = useCallback(async (): Promise<Collection[]> => {
     try {
@@ -1070,6 +1094,8 @@ export default function GalleryPage() {
       return [];
     }
   }, []);
+  const reloadListsRef = useRef(reloadLists);
+  reloadListsRef.current = reloadLists;
 
   const reloadFolders = useCallback(async (prefer?: string) => {
     try {
@@ -1179,6 +1205,7 @@ export default function GalleryPage() {
     queryRef.current = { folder, kind, sort };
     const key = `${folder}|${kind}|${sort}`;
     keyRef.current = key;
+    loadedAtRef.current = Date.now();
 
     const r = restoreRef.current;
     if (r?.initial) {
@@ -1485,7 +1512,8 @@ export default function GalleryPage() {
     const known = new Map([...items, ...vItems].map(i => [i.id, i]));
     const files = ids.map(id => {
       const it = known.get(id);
-      return { id, urls: it ? [it.original, it.thumb, it.view].filter(Boolean) : [] };
+      // cache purge works on the plain address, not the signed one
+      return { id, urls: it ? [it.original, it.thumb, it.view].filter(Boolean).map(bareUrl) : [] };
     });
 
     try {
@@ -1642,6 +1670,7 @@ export default function GalleryPage() {
       document.execCommand('copy'); ta.remove();
     }
     setCopied(true);
+    setToast('Link copied — it works for a few hours');
     setTimeout(() => setCopied(false), 1600);
   }
 
@@ -1957,7 +1986,7 @@ export default function GalleryPage() {
             </span>
             <span className="lb-spacer" />
             {canCopy && (
-              <button className="lb-icon" onClick={() => void copyLink(shown.original)} title="Copy link">
+              <button className="lb-icon" onClick={() => void copyLink(shown.original)} title="Copy link (works for a few hours)">
                 {copied ? <Check size={17} /> : <Copy size={17} />}
               </button>
             )}
