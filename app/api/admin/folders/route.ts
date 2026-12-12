@@ -123,6 +123,10 @@ export async function POST(req: NextRequest) {
           UPDATE reports
              SET file_path = ${toPath}::text || substr(file_path, ${from.length + 1}::int)
            WHERE starts_with(file_path, ${from + '/'}::text)`;
+        await q`
+          UPDATE fav_items
+             SET file_path = ${toPath}::text || substr(file_path, ${from.length + 1}::int)
+           WHERE starts_with(file_path, ${from + '/'}::text)`;
       }
 
       await invalidateCounts();

@@ -119,6 +119,8 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     const rows = await q<{ id: number; username: string }>`
       DELETE FROM gallery_users WHERE id = ${id} RETURNING id, username`;
     if (!rows[0]) return fail('User not found', 404);
+    // their collections go with them, so a future user with the same name starts clean
+    await q`DELETE FROM fav_lists WHERE owner = ${rows[0].username}`;
     await logEvent({ actor: admin, action: 'user_delete', target: rows[0].username, ip: clientIp(req) });
     return NextResponse.json({ ok: true }, noStore);
   } catch (e) {

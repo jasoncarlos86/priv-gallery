@@ -51,7 +51,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   .top .btn { padding: 5px 10px; font-size: 12px; }
 }
 
-/* ================= folders ================= */
+/* ================= folders & collections ================= */
 .folders { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
 .chip {
   background: #1e1e1e; color: #ccc; border: 1px solid #3a3a3a;
@@ -60,6 +60,17 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 }
 .chip:hover { background: #2a2a2a; }
 .chip[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+.chip.fav { border-color: #8a6d1f; color: #e3b341; }
+.chip.fav[aria-pressed="true"] { background: #b8860b; border-color: #b8860b; color: #fff; }
+.chip .cnt { opacity: .6; margin-left: 3px; font-size: 11px; }
+
+.colbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 8px 12px;
+  background: #b8860b14; border: 1px solid #b8860b40; border-radius: 10px;
+}
+.colbar .cb-name { font-weight: 600; color: #e3b341; }
+.colbar .btn { padding: 4px 10px; font-size: 12px; }
 
 .folder-pick { display: none; }
 @media (max-width: 640px) {
@@ -161,6 +172,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   min-width: 38px; height: 38px; font-size: 16px; cursor: pointer; line-height: 1;
 }
 .lb-icon:hover { background: #ffffff33; }
+.lb-star-on { color: #f5c542; background: #b8860b40; }
 .lb-del { background: #8b3a3a99; }
 .lb-del:hover { background: #a84444; }
 
@@ -267,6 +279,27 @@ input[type="radio"], input[type="checkbox"] {
 .progress { display: grid; gap: 6px; margin: 4px 0 2px; }
 .progress-bar { height: 6px; background: #ffffff14; border-radius: 3px; overflow: hidden; }
 .progress-bar i { display: block; height: 100%; background: #1f6feb; transition: width .25s; }
+
+/* ================= save to collection ================= */
+.savelist { display: grid; gap: 6px; max-height: 40dvh; overflow: auto; }
+.saverow {
+  display: flex; gap: 10px; align-items: center; padding: 9px 12px;
+  border: 1px solid #333; border-radius: 9px; cursor: pointer; font-size: 13px;
+}
+.saverow.on { border-color: #b8860b; background: #b8860b18; }
+.saverow .sv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saverow input { accent-color: #d4a017; }
+
+/* ================= file name preview ================= */
+.renames { display: grid; gap: 4px; margin: 4px 0 8px; max-height: 32dvh; overflow: auto; }
+.rn {
+  display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 6px 8px; background: #141414; border-radius: 6px;
+}
+.rn .from { opacity: .55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rn .arrow { opacity: .4; }
+.rn .to { color: #56d364; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ================= upload ================= */
 .drop {

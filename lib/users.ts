@@ -23,7 +23,6 @@ export type Viewer = {
   id?: number;
   expiresAt?: string | null;
   restricted?: boolean;
-  /** null = every folder */
   folders?: string[] | null;
 };
 
@@ -41,7 +40,6 @@ export function parseFolders(v: unknown): string[] | null {
   }
 }
 
-/** A folder grant covers that folder and everything inside it. */
 export function canSee(folders: string[] | null | undefined, path: string): boolean {
   if (!folders) return true;
   const p = path || '/';
@@ -71,6 +69,7 @@ export const isEnvAdmin = (name: string) =>
 export async function settle(row: UserRow): Promise<UserRow | null> {
   if (!row.expires_at || new Date(row.expires_at).getTime() > Date.now()) return row;
   if (row.expire_action === 'delete') {
+    await q`DELETE FROM fav_lists WHERE owner = ${row.username}`;
     await q`DELETE FROM gallery_users WHERE id = ${row.id}`;
     return null;
   }
@@ -83,6 +82,9 @@ export async function settle(row: UserRow): Promise<UserRow | null> {
 }
 
 export async function sweep(): Promise<void> {
+  await q`DELETE FROM fav_lists WHERE owner IN (
+            SELECT username FROM gallery_users
+             WHERE expires_at IS NOT NULL AND expires_at <= now() AND expire_action = 'delete')`;
   await q`DELETE FROM gallery_users
            WHERE expires_at IS NOT NULL AND expires_at <= now() AND expire_action = 'delete'`;
   await q`UPDATE gallery_users
@@ -106,7 +108,7 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
 
   const live = await settle(rows[0]);
   if (!live || live.status !== 'active') return null;
-  if (live.session_version !== s.v) return null; // password reset / suspend kills old sessions
+  if (live.session_version !== s.v) return null;
 
   return {
     username: live.username,

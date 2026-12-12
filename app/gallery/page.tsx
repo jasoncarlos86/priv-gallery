@@ -16,6 +16,7 @@ type Item = {
   original: string;
 };
 type Folder = { name: string; path: string };
+type Collection = { id: string; name: string; n: number; thumb: string };
 type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
@@ -28,7 +29,6 @@ const RESTORE_CAP = 3000;
 const HEARTBEAT = 30_000;
 const MIN_CHECK_GAP = 10_000;
 const UPLOAD_CONCURRENCY = 3;
-// ImageKit free plan upload limits
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 const MAX_OTHER_BYTES = 25 * 1024 * 1024;
 
@@ -62,6 +62,7 @@ const REASONS: { key: string; label: string }[] = [
 
 const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as string[]).includes(v);
 const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
+const favIdOf = (f: string | null): string | null => (f && f.startsWith('fav:') ? f.slice(4) : null);
 
 const fmtSize = (b: number | null) =>
   b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
@@ -143,7 +144,7 @@ type Up = {
   progress: number;
   state: 'queued' | 'uploading' | 'done' | 'error';
   error?: string;
-  blocked?: boolean; // too big: never retried
+  blocked?: boolean;
 };
 
 function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<void> {
@@ -281,9 +282,7 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
             <option value="__new">+ New folder…</option>
           </select>
           {hasUnwritable && (
-            <span className="muted">
-              Folders with spaces or commas can't receive uploads — rename them in Settings → Folders.
-            </span>
+            <span className="muted">Folders with spaces or commas can't receive uploads — rename them in Settings → Folders.</span>
           )}
         </div>
 
@@ -291,9 +290,7 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
           <div className="field">
             <label>New folder name</label>
             <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. 13 Dec 2026" disabled={running} />
-            {newName && (
-              <span className="muted">Will be created as “{newSafe || '…'}”</span>
-            )}
+            {newName && <span className="muted">Will be created as “{newSafe || '…'}”</span>}
           </div>
         )}
 
@@ -430,12 +427,141 @@ function ReportSheet({ item, onClose }: { item: Item; onClose: () => void }) {
 }
 
 /* ================================================================== */
+/*  save to collection (everyone)                                      */
+/* ================================================================== */
+
+type SaveResult = { itemId: string; removedFrom: string[]; starred: boolean };
+
+function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => void }) {
+  const [lists, setLists] = useState<{ id: string; name: string; n: number; has: boolean }[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [err, setErr] = useState('');
+  const removed = useRef<Set<string>>(new Set());
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/favorites?fileId=${encodeURIComponent(item.id)}`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d as { error?: string }).error || 'Could not load collections');
+      const ls = (d as { lists?: { id: string; name: string; n: number; has: boolean }[] }).lists || [];
+      setLists(ls);
+      if (!ls.length) setName('Favourites');
+    } catch (e) {
+      setErr((e as Error).message);
+      setLists([]);
+    }
+  }, [item.id]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const finish = useCallback(() => {
+    onClose({
+      itemId: item.id,
+      removedFrom: [...removed.current],
+      starred: !!lists?.some(l => l.has)
+    });
+  }, [item.id, lists, onClose]);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) finish(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [busy, finish]);
+
+  async function post(body: Record<string, unknown>) {
+    const r = await fetch('/api/favorites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((d as { error?: string }).error || 'Request failed');
+    return d as Record<string, unknown>;
+  }
+
+  async function toggle(l: { id: string; has: boolean }) {
+    setBusy(l.id); setErr('');
+    try {
+      await post({ op: l.has ? 'remove' : 'add', listId: l.id, fileId: item.id });
+      if (l.has) removed.current.add(l.id); else removed.current.delete(l.id);
+      setLists(prev => prev?.map(x => (x.id === l.id ? { ...x, has: !x.has, n: x.n + (x.has ? -1 : 1) } : x)) ?? prev);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function create() {
+    const nm = name.trim();
+    if (!nm) return;
+    setBusy('new'); setErr('');
+    try {
+      const d = await post({ op: 'create', name: nm });
+      const list = d.list as { id: string; name: string };
+      await post({ op: 'add', listId: list.id, fileId: item.id });
+      setLists(prev => [...(prev || []), { id: list.id, name: list.name, n: 1, has: true }]);
+      setName('');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="gm" onClick={() => { if (!busy) finish(); }}>
+      <div className="gm-sheet" onClick={e => e.stopPropagation()}>
+        <h3>Save to collection</h3>
+        <p className="muted" style={{ margin: '-6px 0 12px' }}>Your collections are private — only you see them.</p>
+
+        {lists === null ? (
+          <p className="muted">Loading…</p>
+        ) : (
+          <div className="savelist">
+            {lists.map(l => (
+              <label key={l.id} className={`saverow${l.has ? ' on' : ''}`}>
+                <input type="checkbox" checked={l.has} disabled={busy !== null} onChange={() => void toggle(l)} />
+                <span className="sv-name">★ {l.name}</span>
+                <span className="muted">{l.n}</span>
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div className="field" style={{ marginTop: 12 }}>
+          <label>New collection</label>
+          <div className="field-row">
+            <input
+              value={name}
+              onChange={e => setName(e.target.value.slice(0, 60))}
+              placeholder="e.g. Best of 2026"
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void create(); } }}
+            />
+            <button className="btn btn-primary" onClick={() => void create()} disabled={!name.trim() || busy !== null}>
+              {busy === 'new' ? '…' : 'Create & add'}
+            </button>
+          </div>
+        </div>
+
+        {err && <p className="gm-err">{err}</p>}
+        <div className="gm-acts">
+          <button className="btn" onClick={finish} disabled={busy !== null}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
 /*  page                                                               */
 /* ================================================================== */
 
 export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>('all');
   const [sort, setSort] = useState<Sort>('newest');
@@ -460,10 +586,15 @@ export default function GalleryPage() {
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reportFor, setReportFor] = useState<Item | null>(null);
+  const [saveFor, setSaveFor] = useState<Item | null>(null);
+  const [starred, setStarred] = useState(false);
   const [openReports, setOpenReports] = useState(0);
 
   const isAdmin = me?.role === 'admin';
   const restricted = !!me && me.role !== 'admin' && me.restricted === true;
+  const favId = favIdOf(folder);
+  const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
+  const currentId = open !== null ? items[open]?.id : undefined;
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -509,6 +640,7 @@ export default function GalleryPage() {
     setOpen(null);
     setConfirm(null);
     setReportFor(null);
+    setSaveFor(null);
     setUploadOpen(false);
     setItems([]);
     setEnded(true);
@@ -667,38 +799,60 @@ export default function GalleryPage() {
   useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
 
-  /* ---------------- folders ---------------- */
+  /* ---------------- folders + collections ---------------- */
+  const reloadLists = useCallback(async (): Promise<Collection[]> => {
+    try {
+      const r = await fetch('/api/favorites');
+      if (!r.ok) return [];
+      const d = (await r.json()) as { lists?: Collection[] };
+      const ls = d.lists || [];
+      setCollections(ls);
+      return ls;
+    } catch {
+      return [];
+    }
+  }, []);
+
   const reloadFolders = useCallback(async (prefer?: string) => {
     try {
-      const r = await fetch('/api/images?folders=1');
+      const [r, cols] = await Promise.all([fetch('/api/images?folders=1'), reloadLists()]);
       if (r.status === 401) { kick(); return; }
       const d: { folders?: Folder[] } = r.ok ? await r.json() : { folders: [] };
       const list = d.folders || [];
       setFolders(list);
+      const valid = new Set([...list.map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
       setFolder(cur => {
         const want = prefer ?? cur;
-        if (want !== null && list.some(f => f.path === want)) return want;
-        return list.length ? list[0].path : '';
+        if (want !== null && valid.has(want)) return want;
+        return list.length ? list[0].path : cols.length ? `fav:${cols[0].id}` : '';
       });
     } catch {}
-  }, [kick]);
+  }, [kick, reloadLists]);
 
   useEffect(() => {
-    fetch('/api/images?folders=1')
-      .then(r => {
+    Promise.all([
+      fetch('/api/images?folders=1').then(r => {
         if (r.status === 401) { kick(); return { folders: [] }; }
         return r.ok ? r.json() : { folders: [] };
-      })
-      .then((d: { folders?: Folder[] }) => {
+      }),
+      fetch('/api/favorites').then(r => (r.ok ? r.json() : { lists: [] })).catch(() => ({ lists: [] }))
+    ])
+      .then(([d, f]: [{ folders?: Folder[] }, { lists?: Collection[] }]) => {
         if (endedRef.current) return;
         const list = d.folders || [];
+        const cols = f.lists || [];
         setFolders(list);
+        setCollections(cols);
         let want = new URLSearchParams(window.location.search).get('f');
         if (want === null) {
           try { want = localStorage.getItem('g.folder'); } catch {}
         }
-        const ok = want !== null && list.some(f => f.path === want);
-        setFolder(ok ? (want as string) : list.length ? list[0].path : '');
+        const valid = new Set([...list.map(x => x.path), ...cols.map(c => `fav:${c.id}`)]);
+        setFolder(
+          want !== null && valid.has(want)
+            ? want
+            : list.length ? list[0].path : cols.length ? `fav:${cols[0].id}` : ''
+        );
       })
       .catch(() => setFolder(''));
   }, [kick]);
@@ -712,14 +866,16 @@ export default function GalleryPage() {
 
     const key = keyRef.current;
     const from = skipRef.current;
+    const fid = favIdOf(q.folder);
 
     try {
       const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort });
-      if (q.folder) qs.set('folder', q.folder);
-      const res = await fetch(`/api/images?${qs}`);
+      if (fid) qs.set('list', fid);
+      else if (q.folder) qs.set('folder', q.folder);
+      const res = await fetch(fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`);
 
       if (res.status === 401) { kick(); return; }
-      if (res.status === 403) {
+      if (res.status === 403 || res.status === 404) {
         skipRef.current = null;
         void reloadFolders();
         return;
@@ -798,9 +954,11 @@ export default function GalleryPage() {
     try { localStorage.setItem('g.folder', folder); } catch {}
 
     setTotal(null);
+    const fid = favIdOf(folder);
     const qs = new URLSearchParams({ count: '1', kind });
-    if (folder) qs.set('folder', folder);
-    fetch(`/api/images?${qs}`)
+    if (fid) qs.set('list', fid);
+    else if (folder) qs.set('folder', folder);
+    fetch(fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`)
       .then(r2 => {
         if (r2.status === 401) { kick(); return { total: null }; }
         return r2.ok ? r2.json() : { total: null };
@@ -908,6 +1066,19 @@ export default function GalleryPage() {
     void checkAccess();
   }, [open, items, checkAccess]);
 
+  // is the open item in any of my collections?
+  useEffect(() => {
+    if (!currentId || !collections.length) { setStarred(false); return; }
+    let alive = true;
+    fetch(`/api/favorites?fileId=${encodeURIComponent(currentId)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { lists?: { has: boolean }[] } | null) => {
+        if (alive && d) setStarred((d.lists || []).some(l => l.has));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [currentId, collections.length]);
+
   const step = useCallback((d: number) => {
     setOpen(cur => {
       if (cur === null) return cur;
@@ -917,6 +1088,29 @@ export default function GalleryPage() {
       return next;
     });
   }, [items.length]);
+
+  /* ---------------- remove items from the visible list ---------------- */
+  const dropItems = useCallback((gone: Set<string>) => {
+    if (!gone.size) return;
+    gone.forEach(id => idsRef.current.delete(id));
+    // removed items sat before the cursor, so the list shifted left by that many
+    if (skipRef.current !== null) skipRef.current = Math.max(0, skipRef.current - gone.size);
+    setItems(prev => {
+      const remaining = prev.filter(i => !gone.has(i.id));
+      setOpen(o => {
+        if (o === null) return o;
+        if (!remaining.length) { setTimeout(() => close(), 0); return o; }
+        return Math.min(o, remaining.length - 1);
+      });
+      return remaining;
+    });
+    setTotal(t => (t === null ? t : Math.max(0, t - gone.size)));
+    setSelected(prev => {
+      const n = new Set(prev);
+      gone.forEach(id => n.delete(id));
+      return n;
+    });
+  }, [close]);
 
   /* ---------------- trash (admin) ---------------- */
   const toggle = (id: string) =>
@@ -949,24 +1143,7 @@ export default function GalleryPage() {
       if (res.status === 401) { kick(); return; }
       if (!res.ok) throw new Error(d.error || 'Delete failed');
 
-      const gone = new Set(d.deleted || []);
-      if (gone.size) {
-        gone.forEach(id => idsRef.current.delete(id));
-        if (skipRef.current !== null) skipRef.current = Math.max(0, skipRef.current - gone.size);
-
-        const remaining = items.filter(i => !gone.has(i.id));
-        setItems(remaining);
-        setTotal(t => (t === null ? t : Math.max(0, t - gone.size)));
-        setSelected(prev => {
-          const n = new Set(prev);
-          gone.forEach(id => n.delete(id));
-          return n;
-        });
-        if (open !== null) {
-          if (!remaining.length) close();
-          else setOpen(Math.min(open, remaining.length - 1));
-        }
-      }
+      dropItems(new Set(d.deleted || []));
 
       if (d.failed?.length) setDelErr(`${d.failed.length} of ${ids.length} could not be moved`);
       else setConfirm(null);
@@ -975,6 +1152,43 @@ export default function GalleryPage() {
     } finally {
       setDeleting(false);
     }
+  }
+
+  /* ---------------- collections ---------------- */
+  function onSaveClosed(r: SaveResult) {
+    setSaveFor(null);
+    setStarred(r.starred);
+    void reloadLists();
+    if (favId && r.removedFrom.includes(favId)) dropItems(new Set([r.itemId]));
+  }
+
+  async function renameCollection() {
+    if (!currentCol) return;
+    const name = window.prompt('Rename collection', currentCol.name);
+    if (!name || !name.trim() || name.trim() === currentCol.name) return;
+    const r = await fetch('/api/favorites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'rename', listId: currentCol.id, name })
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      window.alert((d as { error?: string }).error || 'Could not rename');
+      return;
+    }
+    void reloadLists();
+  }
+
+  async function deleteCollection() {
+    if (!currentCol) return;
+    if (!window.confirm(`Delete the collection “${currentCol.name}”? The files themselves stay in the gallery.`)) return;
+    const r = await fetch('/api/favorites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'delete', listId: currentCol.id })
+    });
+    if (!r.ok) { window.alert('Could not delete'); return; }
+    await reloadFolders();
   }
 
   /* ---------------- upload finished ---------------- */
@@ -987,7 +1201,7 @@ export default function GalleryPage() {
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm || reportFor) return;
+      if (confirm || reportFor || saveFor) return;
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
@@ -1003,7 +1217,7 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, step, confirm, reportFor, isAdmin, items]);
+  }, [open, close, step, confirm, reportFor, saveFor, isAdmin, items]);
 
   useEffect(() => {
     if (!confirm) return;
@@ -1070,7 +1284,7 @@ export default function GalleryPage() {
     ? (confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[])
     : [];
   const canCopy = !restricted && !!current?.original;
-  const noFolders = folder === '' && folders.length === 0 && !isAdmin;
+  const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
 
   return (
     <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
@@ -1089,7 +1303,7 @@ export default function GalleryPage() {
         <button className="btn" onClick={signOut}>Sign out</button>
       </div>
 
-      {folders.length > 0 && (
+      {(folders.length > 0 || collections.length > 0) && (
         <>
           <div className="folders">
             {folders.map(f => (
@@ -1097,14 +1311,43 @@ export default function GalleryPage() {
                 {f.name}
               </button>
             ))}
+            {collections.map(c => (
+              <button
+                key={c.id}
+                className="chip fav"
+                aria-pressed={folder === `fav:${c.id}`}
+                onClick={() => setFolder(`fav:${c.id}`)}
+              >
+                ★ {c.name} <span className="cnt">{c.n}</span>
+              </button>
+            ))}
           </div>
           <label className="folder-pick">
-            <span className="muted">Folder</span>
+            <span className="muted">Show</span>
             <select value={folder ?? ''} onChange={e => setFolder(e.target.value)}>
-              {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+              {folders.length > 0 && (
+                <optgroup label="Folders">
+                  {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+                </optgroup>
+              )}
+              {collections.length > 0 && (
+                <optgroup label="My collections">
+                  {collections.map(c => <option key={c.id} value={`fav:${c.id}`}>★ {c.name} ({c.n})</option>)}
+                </optgroup>
+              )}
             </select>
           </label>
         </>
+      )}
+
+      {currentCol && (
+        <div className="colbar">
+          <span className="cb-name">★ {currentCol.name}</span>
+          <span className="muted">your private collection</span>
+          <span style={{ marginLeft: 'auto' }} />
+          <button className="btn" onClick={() => void renameCollection()}>Rename</button>
+          <button className="btn btn-danger" onClick={() => void deleteCollection()}>Delete</button>
+        </div>
       )}
 
       <div className="tools">
@@ -1114,11 +1357,13 @@ export default function GalleryPage() {
           ))}
         </div>
         <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
-          {SORT_KEYS.map(s => <option key={s} value={s}>{SORT_LABELS[s]}</option>)}
+          {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
+            <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
+          ))}
         </select>
         {isAdmin && !selecting && (
           <>
-            <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>⬆ Upload</button>
+            {!favId && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>⬆ Upload</button>}
             <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
           </>
         )}
@@ -1151,7 +1396,9 @@ export default function GalleryPage() {
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
       {!busy && done && !items.length && !err && !noFolders && (
-        <p className="muted" style={{ marginTop: 24 }}>No {noun} in this folder.</p>
+        <p className="muted" style={{ marginTop: 24 }}>
+          {favId ? 'This collection is empty — open any image and tap ☆ to add it.' : `No ${noun} in this folder.`}
+        </p>
       )}
       {(busy || restoring) && (
         <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>
@@ -1199,6 +1446,13 @@ export default function GalleryPage() {
                 {copied ? '✓ Copied' : 'Copy link'}
               </button>
             )}
+            <button
+              className={`lb-icon${starred ? ' lb-star-on' : ''}`}
+              onClick={() => setSaveFor(current)}
+              title="Save to collection"
+            >
+              {starred ? '★' : '☆'}
+            </button>
             {!isAdmin && (
               <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(current); }} title="Report">⚑</button>
             )}
@@ -1300,6 +1554,7 @@ export default function GalleryPage() {
       )}
 
       {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}
+      {saveFor && <SaveSheet item={saveFor} onClose={onSaveClosed} />}
     </main>
   );
 }

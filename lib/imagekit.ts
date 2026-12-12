@@ -31,6 +31,7 @@ export function ikClient(): ImageKit | null {
 export type IKExtra = {
   getFileDetails(fileId: string): Promise<unknown>;
   moveFile(opts: { sourceFilePath: string; destinationPath: string }): Promise<unknown>;
+  renameFile(opts: { filePath: string; newFileName: string; purgeCache?: boolean }): Promise<unknown>;
   createFolder(opts: { folderName: string; parentFolderPath: string }): Promise<unknown>;
   deleteFolder(folderPath: string): Promise<unknown>;
   deleteFile(fileId: string): Promise<unknown>;

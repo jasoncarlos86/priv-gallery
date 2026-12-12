@@ -98,13 +98,34 @@ export function ensureSchema(): Promise<void> {
       await q`CREATE UNIQUE INDEX IF NOT EXISTS reports_one_open ON reports (file_id, reporter) WHERE status = 'open'`;
       await q`CREATE INDEX IF NOT EXISTS reports_status_at ON reports (status, created_at DESC)`;
 
-      /* folder counts, so big folders aren't re-counted on every visit */
+      /* folder counts */
       await q`
         CREATE TABLE IF NOT EXISTS count_cache (
           key   TEXT PRIMARY KEY,
           total INT  NOT NULL,
           at    TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
+
+      /* personal collections (favourites) — pointers only, files stay in ImageKit */
+      await q`
+        CREATE TABLE IF NOT EXISTS fav_lists (
+          id         BIGSERIAL PRIMARY KEY,
+          owner      TEXT NOT NULL,
+          name       TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (owner, name)
+        )`;
+      await q`
+        CREATE TABLE IF NOT EXISTS fav_items (
+          list_id   BIGINT NOT NULL REFERENCES fav_lists(id) ON DELETE CASCADE,
+          file_id   TEXT NOT NULL,
+          file_name TEXT,
+          file_path TEXT NOT NULL,
+          media     TEXT,
+          added_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+          PRIMARY KEY (list_id, file_id)
+        )`;
+      await q`CREATE INDEX IF NOT EXISTS fav_items_file ON fav_items (file_id)`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;
