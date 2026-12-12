@@ -1,0 +1,59 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { getViewer } from '@/lib/users';
+import { ikClient, ikx, cleanPath } from '@/lib/imagekit';
+import { logEvent } from '@/lib/log';
+import { clientIp } from '@/lib/ip';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+async function adminName(req: NextRequest): Promise<string | null> {
+  const v = await getViewer(req);
+  return v?.role === 'admin' ? v.username : null;
+}
+
+/** Short-lived signatures so the browser can upload straight to ImageKit. */
+export async function GET(req: NextRequest) {
+  try {
+    if (!(await adminName(req))) return fail('forbidden', 403);
+    const ik = ikClient();
+    if (!ik) return fail('ImageKit keys are not configured', 500);
+
+    const n = Math.min(20, Math.max(1, parseInt(new URL(req.url).searchParams.get('n') || '1', 10) || 1));
+    const x = ikx(ik);
+    const auth = Array.from({ length: n }, () => x.getAuthenticationParameters());
+
+    return NextResponse.json({ auth, publicKey: process.env.IMAGEKIT_PUBLIC_KEY }, noStore);
+  } catch (e) {
+    console.error('[upload auth]', e);
+    return fail('Could not authorize upload', 500);
+  }
+}
+
+/** The browser reports back once a batch finishes, for the activity log. */
+export async function POST(req: NextRequest) {
+  try {
+    const admin = await adminName(req);
+    if (!admin) return fail('forbidden', 403);
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const count = Math.max(0, Math.min(10000, Number(body?.count) || 0));
+    const failed = Math.max(0, Math.min(10000, Number(body?.failed) || 0));
+    const folder = cleanPath(String(body?.folder ?? '')) || '/';
+
+    if (count > 0) {
+      await logEvent({
+        actor: admin,
+        action: 'file_upload',
+        target: `${count} file${count === 1 ? '' : 's'}`,
+        ip: clientIp(req),
+        detail: `to ${folder}${failed ? ` · ${failed} failed` : ''}`
+      });
+    }
+    return NextResponse.json({ ok: true }, noStore);
+  } catch {
+    return NextResponse.json({ ok: true }, noStore);
+  }
+}

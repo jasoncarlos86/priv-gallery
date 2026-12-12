@@ -19,12 +19,14 @@ type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
+type Auth = { token: string; expire: number; signature: string };
 
 const PAGE = 40;
 const AHEAD = 1200;
 const RESTORE_CAP = 3000;
 const HEARTBEAT = 30_000;
 const MIN_CHECK_GAP = 10_000;
+const UPLOAD_CONCURRENCY = 3;
 
 const KINDS: { key: Kind; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -45,6 +47,14 @@ const SORT_LABELS: Record<Sort, string> = {
 const SORT_KEYS = Object.keys(SORT_LABELS) as Sort[];
 
 const NOUN: Record<Kind, string> = { all: 'items', image: 'images', video: 'videos', audio: 'audio files' };
+
+const REASONS: { key: string; label: string }[] = [
+  { key: 'broken', label: "Won't load or play" },
+  { key: 'duplicate', label: 'Duplicate' },
+  { key: 'wrong_folder', label: 'In the wrong folder' },
+  { key: 'remove', label: 'Please remove this' },
+  { key: 'other', label: 'Something else' }
+];
 
 const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as string[]).includes(v);
 const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
@@ -70,7 +80,6 @@ function writeUrl(patch: Record<string, string | null>, push = false) {
   else window.history.replaceState(null, '', u);
 }
 
-/** a tiled, rotated name stamp; anything screenshotted carries it */
 function watermark(text: string): string {
   const safe = text.replace(/[<>&"']/g, '');
   const svg =
@@ -80,7 +89,6 @@ function watermark(text: string): string {
   return `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`;
 }
 
-// media attributes that strip download / PiP / casting from native players
 const LOCKED_MEDIA = {
   controlsList: 'nodownload noplaybackrate noremoteplayback',
   disablePictureInPicture: true,
@@ -121,6 +129,271 @@ function Thumb({ it }: { it: Item }) {
   return <img src={it.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
 }
 
+/* ================================================================== */
+/*  upload (admin)                                                     */
+/* ================================================================== */
+
+type Up = {
+  key: string;
+  file: File;
+  progress: number;
+  state: 'queued' | 'uploading' | 'done' | 'error';
+  error?: string;
+};
+
+function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('fileName', file.name);
+    fd.append('publicKey', publicKey);
+    fd.append('signature', auth.signature);
+    fd.append('expire', String(auth.expire));
+    fd.append('token', auth.token);
+    fd.append('folder', folder || '/');
+    fd.append('useUniqueFileName', 'true');
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload');
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      let msg = `Upload failed (${xhr.status})`;
+      try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
+      reject(new Error(msg));
+    };
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send(fd);
+  });
+}
+
+function UploadSheet({ folders, current, onClose, onUploaded }: {
+  folders: Folder[];
+  current: string | null;
+  onClose: () => void;
+  onUploaded: (folder: string, isNew: boolean) => void;
+}) {
+  const [target, setTarget] = useState<string>(current ?? folders[0]?.path ?? '');
+  const [newName, setNewName] = useState('');
+  const [list, setList] = useState<Up[]>([]);
+  const [running, setRunning] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<Up[]>([]);
+  useEffect(() => { listRef.current = list; }, [list]);
+
+  const creatingNew = target === '__new';
+  const cleanNew = newName.trim().replace(/[\\/]+/g, '-').slice(0, 60);
+  const folderPath = creatingNew ? (cleanNew ? `/${cleanNew}` : '') : target;
+
+  const add = (files: FileList | File[]) => {
+    const arr: Up[] = Array.from(files).map(f => ({
+      key: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
+      file: f,
+      progress: 0,
+      state: 'queued'
+    }));
+    setList(prev => [...prev, ...arr]);
+  };
+
+  const patch = (key: string, p: Partial<Up>) =>
+    setList(prev => prev.map(u => (u.key === key ? { ...u, ...p } : u)));
+
+  async function start() {
+    if (creatingNew && !folderPath) return;
+    const queue = listRef.current.filter(u => u.state === 'queued' || u.state === 'error');
+    if (!queue.length) return;
+    setRunning(true);
+    queue.forEach(u => patch(u.key, { state: 'queued', progress: 0, error: undefined }));
+
+    let ok = 0;
+    let bad = 0;
+    let i = 0;
+    const worker = async () => {
+      while (i < queue.length) {
+        const u = queue[i++];
+        patch(u.key, { state: 'uploading', progress: 0 });
+        try {
+          const a = await fetch('/api/admin/upload?n=1');
+          const d = await a.json().catch(() => ({}));
+          if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
+          const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
+          await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
+          patch(u.key, { state: 'done', progress: 1 });
+          ok++;
+        } catch (e) {
+          patch(u.key, { state: 'error', error: (e as Error).message });
+          bad++;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
+    setRunning(false);
+
+    fetch('/api/admin/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder: folderPath || '/', count: ok, failed: bad })
+    }).catch(() => {});
+
+    if (ok) onUploaded(folderPath, creatingNew);
+  }
+
+  const pending = list.filter(u => u.state === 'queued' || u.state === 'error').length;
+  const doneCount = list.filter(u => u.state === 'done').length;
+  const failedCount = list.filter(u => u.state === 'error').length;
+
+  return (
+    <div className="gm" onClick={() => { if (!running) onClose(); }}>
+      <div className="gm-sheet wide" onClick={e => e.stopPropagation()}>
+        <h3>Upload</h3>
+
+        <div className="field">
+          <label>Into folder</label>
+          <select value={target} onChange={e => setTarget(e.target.value)} disabled={running}>
+            {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+            <option value="__new">+ New folder…</option>
+          </select>
+        </div>
+        {creatingNew && (
+          <div className="field">
+            <label>New folder name</label>
+            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. 13 Dec 2026" disabled={running} />
+          </div>
+        )}
+
+        <div
+          className={`drop${drag ? ' on' : ''}`}
+          onClick={() => !running && inputRef.current?.click()}
+          onDragOver={e => { e.preventDefault(); setDrag(true); }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={e => { e.preventDefault(); setDrag(false); if (!running && e.dataTransfer.files.length) add(e.dataTransfer.files); }}
+        >
+          Drop images, videos or audio here — or tap to choose
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept="image/*,video/*,audio/*"
+            style={{ display: 'none' }}
+            onChange={e => { if (e.target.files) add(e.target.files); e.target.value = ''; }}
+          />
+        </div>
+
+        {list.length > 0 && (
+          <div className="uplist">
+            {list.map(u => (
+              <div className={`upitem${u.state === 'done' ? ' done' : ''}`} key={u.key}>
+                <span className="nm" title={u.file.name}>{u.file.name}</span>
+                <span className={`st${u.state === 'done' ? ' ok' : u.state === 'error' ? ' bad' : ''}`}>
+                  {u.state === 'done' ? '✓' : u.state === 'error' ? 'failed'
+                    : u.state === 'uploading' ? `${Math.round(u.progress * 100)}%` : fmtSize(u.file.size)}
+                </span>
+                <span className="bar"><i style={{ width: `${Math.round(u.progress * 100)}%` }} /></span>
+                {u.error && <span className="err">{u.error}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {list.length > 0 && (
+          <p className="muted" style={{ margin: '4px 0 0' }}>
+            {doneCount} uploaded{failedCount ? ` · ${failedCount} failed` : ''}{pending ? ` · ${pending} waiting` : ''}
+            {running && ' — keep this window open'}
+          </p>
+        )}
+
+        <div className="gm-acts">
+          <button className="btn" onClick={onClose} disabled={running}>{doneCount && !pending ? 'Done' : 'Close'}</button>
+          <button
+            className="btn btn-primary"
+            disabled={running || !pending || (creatingNew && !folderPath)}
+            onClick={() => void start()}
+          >
+            {running ? 'Uploading…' : failedCount && pending === failedCount ? `Retry ${failedCount}` : `Upload ${pending || ''}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  report (users)                                                     */
+/* ================================================================== */
+
+function ReportSheet({ item, onClose }: { item: Item; onClose: () => void }) {
+  const [reason, setReason] = useState('broken');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [busy, onClose]);
+
+  async function submit() {
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch('/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileId: item.id, reason, note })
+      });
+      const d = (await r.json().catch(() => ({}))) as { error?: string; already?: boolean };
+      if (!r.ok) throw new Error(d.error || 'Could not send report');
+      setMsg(d.already ? 'You already reported this one — the admin has it.' : 'Thanks — the admin will take a look.');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="gm" onClick={() => { if (!busy) onClose(); }}>
+      <div className="gm-sheet" onClick={e => e.stopPropagation()}>
+        <h3>Report this {item.media === 'video' ? 'video' : item.media === 'audio' ? 'audio' : 'file'}</h3>
+        {msg ? (
+          <>
+            <p className="okmsg">{msg}</p>
+            <div className="gm-acts"><button className="btn btn-primary" onClick={onClose}>Close</button></div>
+          </>
+        ) : (
+          <>
+            <div className="ropts">
+              {REASONS.map(r => (
+                <label key={r.key} className={`ropt${reason === r.key ? ' on' : ''}`}>
+                  <input type="radio" name="reason" checked={reason === r.key} onChange={() => setReason(r.key)} />
+                  {r.label}
+                </label>
+              ))}
+            </div>
+            <div className="field">
+              <label>Anything to add? (optional)</label>
+              <textarea value={note} onChange={e => setNote(e.target.value.slice(0, 300))} maxLength={300} />
+            </div>
+            {err && <p className="gm-err">{err}</p>}
+            <div className="gm-acts">
+              <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+              <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
+                {busy ? 'Sending…' : 'Send report'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  page                                                               */
+/* ================================================================== */
+
 export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -135,6 +408,7 @@ export default function GalleryPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [pageTick, setPageTick] = useState(0);
+  const [reloadTick, setReloadTick] = useState(0);
   const [restoring, setRestoring] = useState(false);
   const [ended, setEnded] = useState(false);
   const [shield, setShield] = useState(false);
@@ -144,6 +418,10 @@ export default function GalleryPage() {
   const [confirm, setConfirm] = useState<{ ids: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [delErr, setDelErr] = useState('');
+
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [reportFor, setReportFor] = useState<Item | null>(null);
+  const [openReports, setOpenReports] = useState(0);
 
   const isAdmin = me?.role === 'admin';
   const restricted = !!me && me.role !== 'admin' && me.restricted === true;
@@ -191,6 +469,8 @@ export default function GalleryPage() {
     restoringRef.current = false;
     setOpen(null);
     setConfirm(null);
+    setReportFor(null);
+    setUploadOpen(false);
     setItems([]);
     setEnded(true);
 
@@ -246,6 +526,19 @@ export default function GalleryPage() {
     return () => clearTimeout(t);
   }, [me?.expiresAt, checkAccess]);
 
+  /* ================= admin: open report count ================= */
+  useEffect(() => {
+    if (!isAdmin) return;
+    const load = () =>
+      fetch('/api/admin/reports?count=1')
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: { open?: number } | null) => { if (d && typeof d.open === 'number') setOpenReports(d.open); })
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    return () => clearInterval(t);
+  }, [isAdmin]);
+
   /* ================= view-only protections ================= */
 
   useEffect(() => {
@@ -255,17 +548,18 @@ export default function GalleryPage() {
 
   useEffect(() => {
     if (!restricted) return;
-
-    const block = (e: Event) => { e.preventDefault(); };
+    const block = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest && t.closest('textarea, input')) return; // let them type a report
+      e.preventDefault();
+    };
     const keys = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault();
     };
-    // Windows' PrintScreen key copies the screen to the clipboard; overwrite it
     const prtsc = (e: KeyboardEvent) => {
       if (e.key === 'PrintScreen') navigator.clipboard?.writeText(' ').catch(() => {});
     };
-
     document.addEventListener('contextmenu', block, true);
     document.addEventListener('dragstart', block, true);
     document.addEventListener('copy', block, true);
@@ -280,7 +574,6 @@ export default function GalleryPage() {
     };
   }, [restricted]);
 
-  // blur when the page loses focus: app switcher previews, desktop snipping tools, etc.
   useEffect(() => {
     if (!restricted) { setShield(false); return; }
     const on = () => { setShield(true); pauseAll(); };
@@ -336,6 +629,21 @@ export default function GalleryPage() {
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
 
   /* ---------------- folders ---------------- */
+  const reloadFolders = useCallback(async (prefer?: string) => {
+    try {
+      const r = await fetch('/api/images?folders=1');
+      if (r.status === 401) { kick(); return; }
+      const d: { folders?: Folder[] } = r.ok ? await r.json() : { folders: [] };
+      const list = d.folders || [];
+      setFolders(list);
+      setFolder(cur => {
+        const want = prefer ?? cur;
+        if (want !== null && list.some(f => f.path === want)) return want;
+        return list.length ? list[0].path : '';
+      });
+    } catch {}
+  }, [kick]);
+
   useEffect(() => {
     fetch('/api/images?folders=1')
       .then(r => {
@@ -372,6 +680,12 @@ export default function GalleryPage() {
       const res = await fetch(`/api/images?${qs}`);
 
       if (res.status === 401) { kick(); return; }
+      if (res.status === 403) {
+        // access to this folder was taken away; fall back to one still allowed
+        skipRef.current = null;
+        void reloadFolders();
+        return;
+      }
       if (keyRef.current !== key) return;
 
       if (!res.ok) {
@@ -400,11 +714,11 @@ export default function GalleryPage() {
         requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
       }
     }
-  }, [kick]);
+  }, [kick, reloadFolders]);
 
   loadRef.current = loadMore;
 
-  /* ---------------- reset on folder / kind / sort ---------------- */
+  /* ---------------- reset on folder / kind / sort / reload ---------------- */
   useEffect(() => {
     if (folder === null || endedRef.current) return;
     queryRef.current = { folder, kind, sort };
@@ -457,7 +771,7 @@ export default function GalleryPage() {
       .catch(() => {});
 
     void loadMore();
-  }, [folder, kind, sort, loadMore, kick]);
+  }, [folder, kind, sort, reloadTick, loadMore, kick]);
 
   /* ---------------- restore ---------------- */
   useEffect(() => {
@@ -566,7 +880,7 @@ export default function GalleryPage() {
     });
   }, [items.length]);
 
-  /* ---------------- delete (admin) ---------------- */
+  /* ---------------- trash (admin) ---------------- */
   const toggle = (id: string) =>
     setSelected(prev => {
       const n = new Set(prev);
@@ -616,7 +930,7 @@ export default function GalleryPage() {
         }
       }
 
-      if (d.failed?.length) setDelErr(`${d.failed.length} of ${ids.length} could not be deleted`);
+      if (d.failed?.length) setDelErr(`${d.failed.length} of ${ids.length} could not be moved`);
       else setConfirm(null);
     } catch (e) {
       setDelErr((e as Error).message);
@@ -625,11 +939,20 @@ export default function GalleryPage() {
     }
   }
 
+  /* ---------------- upload finished ---------------- */
+  function onUploaded(target: string, isNew: boolean) {
+    if (isNew || target !== folder) {
+      void reloadFolders(target);
+    } else {
+      setReloadTick(t => t + 1);
+    }
+  }
+
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm) return;
+      if (confirm || reportFor) return; // dialogs own the keyboard
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
@@ -645,7 +968,7 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, step, confirm, isAdmin, items]);
+  }, [open, close, step, confirm, reportFor, isAdmin, items]);
 
   useEffect(() => {
     if (!confirm) return;
@@ -658,7 +981,7 @@ export default function GalleryPage() {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.target as HTMLElement;
-    if (t.closest('video, audio, button, a, input, select')) { touch.current = null; return; }
+    if (t.closest('video, audio, button, a, input, select, textarea')) { touch.current = null; return; }
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
   const onTouchEnd = (e: React.TouchEvent) => {
@@ -712,6 +1035,7 @@ export default function GalleryPage() {
     ? (confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[])
     : [];
   const canCopy = !restricted && !!current?.original;
+  const noFolders = folder === '' && folders.length === 0 && !isAdmin;
 
   return (
     <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
@@ -722,7 +1046,11 @@ export default function GalleryPage() {
         <span className="muted">{countLabel}</span>
         <span style={{ marginLeft: 'auto' }} />
         {me && <span className="muted who">{me.username}</span>}
-        {isAdmin && <Link href="/admin" className="btn">⚙ Settings</Link>}
+        {isAdmin && (
+          <Link href={openReports > 0 ? '/admin?tab=reports' : '/admin'} className="btn">
+            ⚙ Settings{openReports > 0 && <span className="dot">{openReports}</span>}
+          </Link>
+        )}
         <button className="btn" onClick={signOut}>Sign out</button>
       </div>
 
@@ -754,33 +1082,40 @@ export default function GalleryPage() {
           {SORT_KEYS.map(s => <option key={s} value={s}>{SORT_LABELS[s]}</option>)}
         </select>
         {isAdmin && !selecting && (
-          <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
+          <>
+            <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>⬆ Upload</button>
+            <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
+          </>
         )}
       </div>
 
-      <div className="grid">
-        {items.map((it, i) => {
-          const sel = selected.has(it.id);
-          return (
-            <button
-              key={it.id}
-              className={`cell${sel ? ' sel' : ''}`}
-              onClick={() => (selecting ? toggle(it.id) : openAt(i))}
-              title={it.name}
-              aria-label={it.name}
-              aria-pressed={selecting ? sel : undefined}
-            >
-              <Thumb it={it} />
-              {it.media === 'video' && <span className="badge">▶</span>}
-              {it.media === 'audio' && <span className="badge">♪</span>}
-              {selecting && <span className="check">{sel ? '✓' : ''}</span>}
-            </button>
-          );
-        })}
-      </div>
+      {noFolders ? (
+        <p className="muted" style={{ marginTop: 24 }}>No folders have been shared with you yet.</p>
+      ) : (
+        <div className="grid">
+          {items.map((it, i) => {
+            const sel = selected.has(it.id);
+            return (
+              <button
+                key={it.id}
+                className={`cell${sel ? ' sel' : ''}`}
+                onClick={() => (selecting ? toggle(it.id) : openAt(i))}
+                title={it.name}
+                aria-label={it.name}
+                aria-pressed={selecting ? sel : undefined}
+              >
+                <Thumb it={it} />
+                {it.media === 'video' && <span className="badge">▶</span>}
+                {it.media === 'audio' && <span className="badge">♪</span>}
+                {selecting && <span className="check">{sel ? '✓' : ''}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
-      {!busy && done && !items.length && !err && (
+      {!busy && done && !items.length && !err && !noFolders && (
         <p className="muted" style={{ marginTop: 24 }}>No {noun} in this folder.</p>
       )}
       {(busy || restoring) && (
@@ -805,7 +1140,7 @@ export default function GalleryPage() {
             disabled={!selected.size}
             onClick={() => { setDelErr(''); setConfirm({ ids: [...selected] }); }}
           >
-            Delete {selected.size || ''}
+            Trash {selected.size || ''}
           </button>
           <button className="btn" onClick={exitSelect}>Done</button>
         </div>
@@ -829,11 +1164,16 @@ export default function GalleryPage() {
                 {copied ? '✓ Copied' : 'Copy link'}
               </button>
             )}
+            {!isAdmin && (
+              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(current); }} title="Report">
+                ⚑
+              </button>
+            )}
             {isAdmin && (
               <button
                 className="lb-icon lb-del"
                 onClick={() => { setDelErr(''); setConfirm({ ids: [current.id] }); }}
-                title="Delete (Del)"
+                title="Move to Trash (Del)"
               >
                 🗑
               </button>
@@ -897,9 +1237,9 @@ export default function GalleryPage() {
       {confirm && (
         <div className="gm" onClick={() => { if (!deleting) setConfirm(null); }}>
           <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-            <h3>Delete {confirm.ids.length} {confirm.ids.length === 1 ? 'file' : 'files'}?</h3>
+            <h3>Move {confirm.ids.length} {confirm.ids.length === 1 ? 'file' : 'files'} to Trash?</h3>
             <p className="muted" style={{ margin: 0 }}>
-              They are removed from ImageKit permanently. This cannot be undone.
+              They leave the gallery now. You can restore them from Settings → Trash for 30 days.
             </p>
             <div className="thumbs-preview">
               {confirmItems.slice(0, 8).map(it =>
@@ -915,12 +1255,23 @@ export default function GalleryPage() {
             <div className="gm-acts">
               <button className="btn" onClick={() => setConfirm(null)} disabled={deleting}>Cancel</button>
               <button className="btn btn-danger" onClick={() => void doDelete(confirm.ids)} disabled={deleting}>
-                {deleting ? 'Deleting…' : `Delete ${confirm.ids.length}`}
+                {deleting ? 'Moving…' : 'Move to Trash'}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {uploadOpen && (
+        <UploadSheet
+          folders={folders}
+          current={folder}
+          onClose={() => setUploadOpen(false)}
+          onUploaded={onUploaded}
+        />
+      )}
+
+      {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}
     </main>
   );
 }

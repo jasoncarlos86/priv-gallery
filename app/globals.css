@@ -19,10 +19,16 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: #f
 }
 .btn:hover:not(:disabled) { background: #3a3a3a; }
 .btn:disabled { opacity: .5; cursor: default; }
-a.btn { text-decoration: none; display: inline-block; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .btn-primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #2b78f0; }
 .btn-danger { border-color: #8b3a3a; color: #ff9b93; }
+
+.dot {
+  display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px;
+  margin-left: 6px; border-radius: 9px; background: #da3633; color: #fff;
+  font: 700 10px/1 system-ui; vertical-align: middle;
+}
 
 /* ================= sticky header ================= */
 .top {
@@ -212,9 +218,11 @@ a.btn { text-decoration: none; display: inline-block; }
   width: min(420px, 100%); max-height: 90dvh; overflow: auto;
   background: #1c1c1c; border: 1px solid #3a3a3a; border-radius: 12px; padding: 18px;
 }
+.gm-sheet.wide { width: min(560px, 100%); }
 .gm-sheet h3 { margin: 0 0 14px; font-size: 16px; }
 .gm-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
 .gm-err { color: #ff7b72; font-size: 13px; margin: 6px 0 0; }
+.okmsg { color: #56d364; font-size: 14px; margin: 4px 0 0; }
 .thumbs-preview { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 2px; }
 .thumbs-preview img, .thumbs-preview .tp {
   width: 52px; height: 52px; object-fit: cover; border-radius: 6px;
@@ -223,10 +231,11 @@ a.btn { text-decoration: none; display: inline-block; }
 
 .field { display: grid; gap: 5px; margin-bottom: 12px; }
 .field label { font-size: 12px; opacity: .7; }
-.field input, .field select {
+.field input, .field select, .field textarea {
   padding: 8px 10px; border-radius: 8px; border: 1px solid #444;
   background: #121212; color: #eee; font: 14px system-ui; width: 100%;
 }
+.field textarea { resize: vertical; min-height: 70px; }
 .field select:disabled { opacity: .45; }
 .field-row { display: flex; gap: 6px; }
 .field-row input { flex: 1; min-width: 0; }
@@ -239,6 +248,35 @@ a.btn { text-decoration: none; display: inline-block; }
   margin: 0 0 12px; cursor: pointer; line-height: 1.4;
 }
 .check-row input { margin-top: 2px; }
+
+/* ================= upload ================= */
+.drop {
+  border: 2px dashed #3a3a3a; border-radius: 12px; padding: 24px 14px; text-align: center;
+  cursor: pointer; color: #aaa; font-size: 13px; margin-bottom: 12px;
+}
+.drop:hover { border-color: #555; }
+.drop.on { border-color: #1f6feb; background: #1f6feb14; color: #fff; }
+.uplist { display: grid; gap: 6px; max-height: 38dvh; overflow: auto; margin-bottom: 6px; }
+.upitem {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center;
+  font-size: 12px; padding: 7px 9px; background: #141414; border-radius: 8px;
+}
+.upitem .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upitem .st { opacity: .6; font-variant-numeric: tabular-nums; }
+.upitem .st.ok { color: #56d364; opacity: 1; }
+.upitem .st.bad { color: #ff7b72; opacity: 1; }
+.upitem .bar { grid-column: 1 / -1; height: 3px; background: #ffffff14; border-radius: 2px; overflow: hidden; }
+.upitem .bar i { display: block; height: 100%; width: 0; background: #1f6feb; transition: width .15s; }
+.upitem.done .bar i { background: #2ea043; }
+.upitem .err { grid-column: 1 / -1; color: #ff7b72; font-size: 11px; }
+
+/* ================= report sheet ================= */
+.ropts { display: grid; gap: 6px; margin-bottom: 12px; }
+.ropt {
+  display: flex; gap: 9px; align-items: center; padding: 10px 12px;
+  border: 1px solid #333; border-radius: 9px; cursor: pointer; font-size: 13px;
+}
+.ropt.on { border-color: #1f6feb; background: #1f6feb14; }
 
 /* ================= settings: tabs ================= */
 .tabs {
@@ -268,6 +306,35 @@ a.btn { text-decoration: none; display: inline-block; }
 .pill-active { background: #2ea04326; color: #56d364; }
 .pill-suspended { background: #d2992226; color: #e3b341; }
 .pill-vo { background: #1f6feb26; color: #79b8ff; }
+
+.fpick {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px;
+  padding: 10px 12px; background: #141414; border: 1px solid #333; border-radius: 8px;
+  max-height: 34dvh; overflow: auto;
+}
+.fopt { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; padding: 4px 0; }
+.fpick-acts { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 6px; }
+.fpick-acts .btn { padding: 4px 10px; font-size: 12px; }
+
+/* ================= settings: reports ================= */
+.rlist { display: grid; gap: 10px; }
+.rcard {
+  display: grid; grid-template-columns: 104px 1fr; gap: 12px;
+  background: #1a1a1a; border: 1px solid #2c2c2c; border-radius: 10px; padding: 10px;
+}
+.rcard .rmedia { width: 104px; height: 104px; border-radius: 8px; overflow: hidden; background: #111; }
+.rcard .rmedia img, .rcard .rmedia video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rcard .rbody { min-width: 0; display: grid; gap: 6px; align-content: start; }
+.rcard .rname { font-weight: 600; font-size: 13px; word-break: break-all; }
+.reasons { display: grid; gap: 4px; font-size: 12px; }
+.reasons .r { background: #141414; border-radius: 6px; padding: 6px 9px; }
+.reasons .r b { color: #e3b341; font-weight: 600; }
+.racts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.racts .btn { padding: 5px 10px; font-size: 12px; }
+@media (max-width: 480px) {
+  .rcard { grid-template-columns: 76px 1fr; }
+  .rcard .rmedia { width: 76px; height: 76px; }
+}
 
 /* ================= settings: activity ================= */
 .lockbox {
@@ -314,6 +381,7 @@ body.vo img, body.vo video {
   -webkit-touch-callout: none; -webkit-user-drag: none;
 }
 body.vo .lb-media img { pointer-events: none; }
+body.vo textarea, body.vo input { -webkit-user-select: text; user-select: text; }
 
 .wm { position: absolute; inset: 0; pointer-events: none; z-index: 1; background-repeat: repeat; }
 .wm-page { position: fixed; z-index: 40; }

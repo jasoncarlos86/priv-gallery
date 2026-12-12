@@ -35,6 +35,7 @@ export type IKExtra = {
   deleteFolder(folderPath: string): Promise<unknown>;
   deleteFile(fileId: string): Promise<unknown>;
   purgeCache(url: string): Promise<unknown>;
+  getAuthenticationParameters(): { token: string; expire: number; signature: string };
 };
 export const ikx = (ik: ImageKit) => ik as unknown as IKExtra;
 
@@ -63,6 +64,11 @@ export const cleanPath = (p: string): string => {
 
 export const isTrashPath = (p: string | undefined | null): boolean =>
   !!p && (p === TRASH || p.startsWith(TRASH + '/'));
+
+export const folderOf = (filePath: string): string => {
+  const cut = filePath.lastIndexOf('/');
+  return cut > 0 ? filePath.slice(0, cut) : '/';
+};
 
 export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
   return {

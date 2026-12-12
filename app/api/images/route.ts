@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getViewer } from '@/lib/users';
+import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, type IKFile } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
@@ -18,16 +18,17 @@ const SORTS: Record<string, string> = {
 
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
-// never show anything that's in the trash
 const matches = (f: IKFile, kind: Kind) =>
   f.type !== 'folder' && !isTrashPath(f.filePath) && (kind === 'all' || mediaOf(f) === kind);
 
 export async function GET(req: NextRequest) {
   let restricted = false;
+  let folders: string[] | null = null;
   try {
     const viewer = await getViewer(req);
     if (!viewer) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     restricted = !!viewer.restricted;
+    folders = viewer.folders ?? null;
   } catch (e) {
     console.error('[images auth]', e);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
@@ -39,17 +40,17 @@ export async function GET(req: NextRequest) {
   const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
 
-  /* ---- folder list ---- */
+  /* ---- folder list: only what this viewer may see ---- */
   if (searchParams.get('folders') === '1') {
     try {
       const raw = (await ik.listFiles({
         path: root || '/', type: 'folder', limit: 100, sort: 'ASC_NAME'
       } as never)) as unknown as IKFile[];
-      const folders = raw
+      const list = raw
         .filter(f => f.type === 'folder')
         .map(f => ({ name: f.name, path: cleanPath(f.folderPath || `${root}/${f.name}`) }))
-        .filter(f => !isTrashPath(f.path));
-      return NextResponse.json({ folders }, noStore);
+        .filter(f => !isTrashPath(f.path) && canSee(folders, f.path));
+      return NextResponse.json({ folders: list }, noStore);
     } catch (e) {
       console.error('[imagekit folders]', e instanceof Error ? e.message : e);
       return NextResponse.json({ folders: [] });
@@ -58,6 +59,12 @@ export async function GET(req: NextRequest) {
 
   const asked = cleanPath(searchParams.get('folder') || '');
   const folder = asked && asked.startsWith(root) && !isTrashPath(asked) ? asked : root;
+
+  // enforced here, not just hidden in the UI
+  if (!canSee(folders, folder || '/')) {
+    return NextResponse.json({ error: 'no_access' }, { status: 403 });
+  }
+
   const k = searchParams.get('kind');
   const kind: Kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
   const base = { type: 'file', includeFolder: true, path: folder || '/' };

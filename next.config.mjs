@@ -1,6 +1,5 @@
 /** @type {import('next').NextConfig} */
 
-// allow media only from this site and your own ImageKit endpoint
 const ikOrigin = (() => {
   try { return new URL(process.env.IMAGEKIT_URL_ENDPOINT || '').origin; }
   catch { return 'https://ik.imagekit.io'; }
@@ -14,7 +13,8 @@ const csp = [
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  // uploads go straight from the browser to ImageKit
+  "connect-src 'self' https://upload.imagekit.io",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

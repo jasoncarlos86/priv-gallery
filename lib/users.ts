@@ -14,6 +14,7 @@ export type UserRow = {
   created_at: string | Date;
   last_login: string | Date | null;
   restricted: boolean;
+  allowed_folders: string | null;
 };
 
 export type Viewer = {
@@ -22,10 +23,30 @@ export type Viewer = {
   id?: number;
   expiresAt?: string | null;
   restricted?: boolean;
+  /** null = every folder */
+  folders?: string[] | null;
 };
 
 const toIso = (v: unknown): string | null =>
   v == null ? null : new Date(v as string).toISOString();
+
+/* ---------- folder access ---------- */
+export function parseFolders(v: unknown): string[] | null {
+  if (v == null || v === '') return null;
+  try {
+    const a = JSON.parse(String(v));
+    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A folder grant covers that folder and everything inside it. */
+export function canSee(folders: string[] | null | undefined, path: string): boolean {
+  if (!folders) return true;
+  const p = path || '/';
+  return folders.some(f => p === f || p.startsWith(f + '/'));
+}
 
 /* ---------- the admin lives in the USERS env var, never in the DB ---------- */
 type EnvUser = { username: string; salt: string; hash: string };
@@ -75,7 +96,7 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   if (!s) return null;
 
   if (s.r === 'admin') {
-    return isEnvAdmin(s.u) ? { username: s.u, role: 'admin', restricted: false } : null;
+    return isEnvAdmin(s.u) ? { username: s.u, role: 'admin', restricted: false, folders: null } : null;
   }
 
   if (typeof s.id !== 'number') return null;
@@ -92,7 +113,8 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
     role: 'user',
     id: live.id,
     expiresAt: toIso(live.expires_at),
-    restricted: !!live.restricted
+    restricted: !!live.restricted,
+    folders: parseFolders(live.allowed_folders)
   };
 }
 
@@ -110,6 +132,7 @@ export function publicUser(r: UserRow) {
     expireAction: r.expire_action,
     createdAt: toIso(r.created_at),
     lastLogin: toIso(r.last_login),
-    restricted: !!r.restricted
+    restricted: !!r.restricted,
+    folders: parseFolders(r.allowed_folders)
   };
 }

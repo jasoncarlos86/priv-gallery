@@ -40,6 +40,8 @@ export function ensureSchema(): Promise<void> {
           last_login      TIMESTAMPTZ
         )`;
       await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS restricted BOOLEAN NOT NULL DEFAULT false`;
+      // JSON array of folder paths; NULL means "every folder"
+      await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS allowed_folders TEXT`;
 
       /* brute-force protection */
       await q`
@@ -77,6 +79,26 @@ export function ensureSchema(): Promise<void> {
           deleted_by    TEXT,
           deleted_at    TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
+
+      /* user reports */
+      await q`
+        CREATE TABLE IF NOT EXISTS reports (
+          id          BIGSERIAL PRIMARY KEY,
+          file_id     TEXT NOT NULL,
+          file_name   TEXT,
+          file_path   TEXT,
+          media       TEXT,
+          reporter    TEXT NOT NULL,
+          reason      TEXT NOT NULL,
+          note        TEXT,
+          status      TEXT NOT NULL DEFAULT 'open',
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+          resolved_at TIMESTAMPTZ,
+          resolved_by TEXT
+        )`;
+      // one open report per person per file
+      await q`CREATE UNIQUE INDEX IF NOT EXISTS reports_one_open ON reports (file_id, reporter) WHERE status = 'open'`;
+      await q`CREATE INDEX IF NOT EXISTS reports_status_at ON reports (status, created_at DESC)`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

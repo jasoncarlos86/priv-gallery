@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
-import { ikClient, ikx, mediaOf, isTrashPath, errMsg, TRASH, type IKFile } from '@/lib/imagekit';
+import { ikClient, ikx, errMsg } from '@/lib/imagekit';
+import { moveToTrash } from '@/lib/trash';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +35,6 @@ export async function POST(req: NextRequest) {
   }
   const ik = ikClient();
   if (!ik) return NextResponse.json({ error: 'ImageKit keys are not configured' }, { status: 500 });
-  const x = ikx(ik);
 
   const body = (await req.json().catch(() => null)) as { files?: unknown } | null;
   const raw: unknown[] = Array.isArray(body?.files) ? body.files : [];
@@ -55,33 +54,12 @@ export async function POST(req: NextRequest) {
 
   if (!files.length) return NextResponse.json({ error: 'Nothing to delete' }, { status: 400 });
 
-  await ensureSchema();
-  await x.createFolder({ folderName: TRASH.slice(1), parentFolderPath: '/' }).catch(() => {});
-
   const deleted: string[] = [];
   const failed: { id: string; error: string }[] = [];
 
   await pool(files, 4, async f => {
     try {
-      const d = (await x.getFileDetails(f.id)) as IKFile;
-      if (!d?.filePath) throw new Error('file not found');
-      if (isTrashPath(d.filePath)) throw new Error('already in trash');
-
-      const cut = d.filePath.lastIndexOf('/');
-      const from = cut > 0 ? d.filePath.slice(0, cut) : '/';
-      // one folder per file, so two files with the same name never collide
-      const dest = `${TRASH}/${f.id}`;
-
-      await x.createFolder({ folderName: f.id, parentFolderPath: TRASH }).catch(() => {});
-      await x.moveFile({ sourceFilePath: d.filePath, destinationPath: dest });
-
-      await q`
-        INSERT INTO trash (file_id, name, original_path, trash_path, media, deleted_by)
-        VALUES (${f.id}, ${d.name}, ${from}, ${`${dest}/${d.name}`}, ${mediaOf(d)}, ${actor})
-        ON CONFLICT (file_id) DO UPDATE
-           SET name = EXCLUDED.name, original_path = EXCLUDED.original_path,
-               trash_path = EXCLUDED.trash_path, media = EXCLUDED.media,
-               deleted_by = EXCLUDED.deleted_by, deleted_at = now()`;
+      await moveToTrash(ik, f.id, actor);
       deleted.push(f.id);
     } catch (e) {
       failed.push({ id: f.id, error: errMsg(e) });
@@ -90,6 +68,7 @@ export async function POST(req: NextRequest) {
 
   // old URLs should stop serving from the CDN
   const gone = new Set(deleted);
+  const x = ikx(ik);
   const urls = files.filter(f => gone.has(f.id)).flatMap(f => f.urls);
   await Promise.allSettled(urls.map(u => x.purgeCache(u)));
 
@@ -102,6 +81,5 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // the gallery reads `deleted`; the name stays for compatibility
   return NextResponse.json({ deleted, failed }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

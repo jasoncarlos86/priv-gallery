@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { DURATIONS, type ExpireAction } from '@/lib/durations';
 
-type Tab = 'users' | 'activity' | 'trash';
+type Tab = 'users' | 'reports' | 'activity' | 'trash';
 type Media = 'image' | 'video' | 'audio' | 'other';
+type Folder = { name: string; path: string };
 
 type U = {
   id: number;
@@ -16,29 +17,21 @@ type U = {
   createdAt: string | null;
   lastLogin: string | null;
   restricted: boolean;
+  folders: string[] | null;
 };
 
-type Ev = {
-  id: number;
-  at: string;
-  actor: string | null;
-  action: string;
-  target: string | null;
-  ip: string | null;
-  detail: string | null;
-};
+type Ev = { id: number; at: string; actor: string | null; action: string; target: string | null; ip: string | null; detail: string | null };
 type Lock = { username: string; ip: string; n: number; until: string };
 
 type TItem = {
-  id: string;
-  name: string;
-  from: string;
-  media: Media;
-  thumb: string;
-  view: string;
-  deletedAt: string;
-  deletedBy: string | null;
-  daysLeft: number;
+  id: string; name: string; from: string; media: Media; thumb: string; view: string;
+  deletedAt: string; deletedBy: string | null; daysLeft: number;
+};
+
+type Rep = {
+  fileId: string; name: string; path: string; media: Media; thumb: string; view: string;
+  n: number; last: string;
+  items: { by: string; reason: string; note: string | null; at: string }[];
 };
 
 type Modal =
@@ -46,6 +39,7 @@ type Modal =
   | { kind: 'password'; user: U }
   | { kind: 'unsuspend'; user: U }
   | { kind: 'expiry'; user: U }
+  | { kind: 'folders'; user: U }
   | { kind: 'delete'; user: U }
   | { kind: 'shown'; username: string; password: string; title: string }
   | null;
@@ -74,6 +68,7 @@ function left(iso: string | null, now: number): string | null {
 }
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '');
+const folderName = (p: string) => (p === '/' || !p ? 'root' : p.split('/').filter(Boolean).pop() || p);
 
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); }
@@ -88,7 +83,9 @@ async function copy(text: string) {
 /*  shared bits                                                        */
 /* ================================================================== */
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Sheet({ title, onClose, children, wide }: {
+  title: string; onClose: () => void; children: React.ReactNode; wide?: boolean;
+}) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', k);
@@ -96,7 +93,7 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
   }, [onClose]);
   return (
     <div className="gm" onClick={onClose}>
-      <div className="gm-sheet" onClick={e => e.stopPropagation()}>
+      <div className={`gm-sheet${wide ? ' wide' : ''}`} onClick={e => e.stopPropagation()}>
         <h3>{title}</h3>
         {children}
       </div>
@@ -141,17 +138,96 @@ function PasswordField({ value, setValue }: { value: string; setValue: (v: strin
   );
 }
 
+function FolderPicker({ all, value, onChange }: {
+  all: Folder[]; value: string[] | null; onChange: (v: string[] | null) => void;
+}) {
+  const everything = value === null;
+  const chosen = value ?? [];
+  return (
+    <div className="field">
+      <label>Folders this user can see</label>
+      <label className="check-row" style={{ marginBottom: 6 }}>
+        <input type="radio" checked={everything} onChange={() => onChange(null)} />
+        <span>All folders, including ones added later</span>
+      </label>
+      <label className="check-row" style={{ marginBottom: 8 }}>
+        <input type="radio" checked={!everything} onChange={() => onChange(chosen)} />
+        <span>Only the folders I pick</span>
+      </label>
+      {!everything && (
+        <div className="fpick">
+          {all.length === 0 && <span className="muted">No folders found.</span>}
+          {all.map(f => (
+            <label key={f.path} className="fopt">
+              <input
+                type="checkbox"
+                checked={chosen.includes(f.path)}
+                onChange={e => onChange(e.target.checked ? [...chosen, f.path] : chosen.filter(p => p !== f.path))}
+              />
+              {f.name}
+            </label>
+          ))}
+          <div className="fpick-acts">
+            <button type="button" className="btn" onClick={() => onChange(all.map(f => f.path))}>Select all</button>
+            <button type="button" className="btn" onClick={() => onChange([])}>None</button>
+          </div>
+          {chosen.length === 0 && (
+            <span className="gm-err" style={{ gridColumn: '1 / -1' }}>With no folders, this user will see nothing.</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MiniThumb({ media, thumb, view }: { media: Media; thumb: string; view: string }) {
+  const [failed, setFailed] = useState(false);
+  if (media === 'audio' || media === 'other' || (!thumb && media !== 'video')) {
+    return (
+      <div className={`ph${media === 'audio' ? ' ph-audio' : ''}`}>
+        <span className="ph-ico">{media === 'audio' ? '♪' : '📄'}</span>
+      </div>
+    );
+  }
+  if (media === 'video' && (failed || !thumb)) {
+    return <video src={`${view}#t=0.5`} preload="metadata" muted playsInline />;
+  }
+  if (failed) return <div className="ph"><span className="ph-ico">⚠</span></div>;
+  return <img src={thumb} alt="" loading="lazy" onError={() => setFailed(true)} />;
+}
+
 /* ================================================================== */
-/*  page shell with tabs                                               */
+/*  page shell                                                         */
 /* ================================================================== */
 
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>('users');
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [openReports, setOpenReports] = useState(0);
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'activity' || t === 'trash') setTab(t);
+    if (t === 'reports' || t === 'activity' || t === 'trash') setTab(t);
   }, []);
+
+  useEffect(() => {
+    fetch('/api/images?folders=1')
+      .then(r => (r.ok ? r.json() : { folders: [] }))
+      .then((d: { folders?: Folder[] }) => setFolders(d.folders || []))
+      .catch(() => {});
+  }, []);
+
+  const loadCount = useCallback(() => {
+    fetch('/api/admin/reports?count=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { open?: number } | null) => { if (d && typeof d.open === 'number') setOpenReports(d.open); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    loadCount();
+    const t = setInterval(loadCount, 60000);
+    return () => clearInterval(t);
+  }, [loadCount]);
 
   const switchTab = (t: Tab) => {
     setTab(t);
@@ -159,6 +235,13 @@ export default function AdminPage() {
     if (t === 'users') u.searchParams.delete('tab'); else u.searchParams.set('tab', t);
     window.history.replaceState(null, '', u);
   };
+
+  const TABS: { key: Tab; label: string }[] = [
+    { key: 'users', label: 'Users' },
+    { key: 'reports', label: 'Reports' },
+    { key: 'activity', label: 'Activity' },
+    { key: 'trash', label: 'Trash' }
+  ];
 
   return (
     <main className="wrap">
@@ -168,14 +251,16 @@ export default function AdminPage() {
       </div>
 
       <div className="tabs" role="tablist">
-        {(['users', 'activity', 'trash'] as Tab[]).map(t => (
-          <button key={t} className="tab" role="tab" aria-selected={tab === t} onClick={() => switchTab(t)}>
-            {t === 'users' ? 'Users' : t === 'activity' ? 'Activity' : 'Trash'}
+        {TABS.map(t => (
+          <button key={t.key} className="tab" role="tab" aria-selected={tab === t.key} onClick={() => switchTab(t.key)}>
+            {t.label}
+            {t.key === 'reports' && openReports > 0 && <span className="dot">{openReports}</span>}
           </button>
         ))}
       </div>
 
-      {tab === 'users' && <UsersPanel />}
+      {tab === 'users' && <UsersPanel folders={folders} />}
+      {tab === 'reports' && <ReportsPanel onChange={loadCount} />}
       {tab === 'activity' && <ActivityPanel />}
       {tab === 'trash' && <TrashPanel />}
     </main>
@@ -186,7 +271,7 @@ export default function AdminPage() {
 /*  USERS                                                              */
 /* ================================================================== */
 
-function UsersPanel() {
+function UsersPanel({ folders }: { folders: Folder[] }) {
   const [users, setUsers] = useState<U[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -220,13 +305,13 @@ function UsersPanel() {
 
   async function setViewOnly(u: U, value: boolean) {
     try {
-      await api(`/api/admin/users/${u.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ op: 'restrict', restricted: value })
-      });
+      await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ op: 'restrict', restricted: value }) });
       await refresh();
     } catch (e) { setErr((e as Error).message); }
   }
+
+  const folderLabel = (f: string[] | null) =>
+    f === null ? 'all folders' : f.length === 0 ? 'no folders' : f.length <= 2 ? f.map(folderName).join(', ') : `${f.length} folders`;
 
   return (
     <>
@@ -259,12 +344,13 @@ function UsersPanel() {
                     {u.status === 'active'
                       ? l ? `${u.expireAction === 'delete' ? 'Deleted' : 'Suspended'} in ${l}` : 'No expiry'
                       : 'Cannot sign in'}
-                    {' · '}
-                    {u.lastLogin ? `last login ${when(u.lastLogin)}` : 'never signed in'}
+                    {' · '}{folderLabel(u.folders)}
+                    {' · '}{u.lastLogin ? `last login ${when(u.lastLogin)}` : 'never signed in'}
                   </div>
                 </div>
                 <div className="uacts">
                   <button className="btn" onClick={() => setModal({ kind: 'password', user: u })}>Reset password</button>
+                  <button className="btn" onClick={() => setModal({ kind: 'folders', user: u })}>Folders</button>
                   {u.status === 'active' ? (
                     <>
                       <button className="btn" onClick={() => setModal({ kind: 'expiry', user: u })}>Expiry</button>
@@ -286,6 +372,7 @@ function UsersPanel() {
 
       {modal?.kind === 'create' && (
         <CreateUser
+          folders={folders}
           onClose={close}
           onDone={async (username, password) => {
             await refresh();
@@ -304,12 +391,10 @@ function UsersPanel() {
         />
       )}
       {(modal?.kind === 'unsuspend' || modal?.kind === 'expiry') && (
-        <SetExpiry
-          user={modal.user}
-          mode={modal.kind}
-          onClose={close}
-          onDone={async () => { await refresh(); close(); }}
-        />
+        <SetExpiry user={modal.user} mode={modal.kind} onClose={close} onDone={async () => { await refresh(); close(); }} />
+      )}
+      {modal?.kind === 'folders' && (
+        <EditFolders user={modal.user} all={folders} onClose={close} onDone={async () => { await refresh(); close(); }} />
       )}
       {modal?.kind === 'delete' && (
         <DeleteUser user={modal.user} onClose={close} onDone={async () => { await refresh(); close(); }} />
@@ -321,12 +406,15 @@ function UsersPanel() {
   );
 }
 
-function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: string, p: string) => Promise<void> }) {
+function CreateUser({ folders, onClose, onDone }: {
+  folders: Folder[]; onClose: () => void; onDone: (u: string, p: string) => Promise<void>;
+}) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState(genPassword);
   const [duration, setDuration] = useState('never');
   const [action, setAction] = useState<ExpireAction>('suspend');
   const [viewOnly, setViewOnly] = useState(false);
+  const [access, setAccess] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -336,7 +424,7 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
     try {
       await api('/api/admin/users', {
         method: 'POST',
-        body: JSON.stringify({ username, password, duration, action, restricted: viewOnly })
+        body: JSON.stringify({ username, password, duration, action, restricted: viewOnly, folders: access })
       });
       await onDone(username.trim().toLowerCase(), password);
     } catch (x) {
@@ -346,7 +434,7 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
   }
 
   return (
-    <Sheet title="New user" onClose={onClose}>
+    <Sheet title="New user" onClose={onClose} wide>
       <form onSubmit={submit}>
         <div className="field">
           <label>Username</label>
@@ -358,6 +446,7 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
           <input type="checkbox" checked={viewOnly} onChange={e => setViewOnly(e.target.checked)} />
           <span>View-only — no copy link, no download, no right-click save, watermarked</span>
         </label>
+        <FolderPicker all={folders} value={access} onChange={setAccess} />
         <ExpiryFields duration={duration} setDuration={setDuration} action={action} setAction={setAction} />
         {err && <p className="gm-err">{err}</p>}
         <div className="gm-acts">
@@ -365,6 +454,37 @@ function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: stri
           <button className="btn btn-primary" disabled={busy}>{busy ? 'Creating…' : 'Create'}</button>
         </div>
       </form>
+    </Sheet>
+  );
+}
+
+function EditFolders({ user, all, onClose, onDone }: {
+  user: U; all: Folder[]; onClose: () => void; onDone: () => Promise<void>;
+}) {
+  const [value, setValue] = useState<string[] | null>(user.folders);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  async function save() {
+    setBusy(true); setErr('');
+    try {
+      await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ op: 'folders', folders: value }) });
+      await onDone();
+    } catch (x) {
+      setErr((x as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title={`Folders — ${user.username}`} onClose={onClose} wide>
+      <FolderPicker all={all} value={value} onChange={setValue} />
+      <p className="muted" style={{ margin: 0 }}>Takes effect on their next page load or folder switch.</p>
+      {err && <p className="gm-err">{err}</p>}
+      <div className="gm-acts">
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
     </Sheet>
   );
 }
@@ -413,10 +533,7 @@ function SetExpiry({ user, mode, onClose, onDone }: {
     e.preventDefault();
     setBusy(true); setErr('');
     try {
-      await api(`/api/admin/users/${user.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ op: mode, duration, action })
-      });
+      await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ op: mode, duration, action }) });
       await onDone();
     } catch (x) {
       setErr((x as Error).message);
@@ -483,6 +600,115 @@ function Shown({ username, password, title, onClose }: { username: string; passw
 }
 
 /* ================================================================== */
+/*  REPORTS                                                            */
+/* ================================================================== */
+
+const REASON_LABEL: Record<string, string> = {
+  broken: "Won't load / broken",
+  duplicate: 'Duplicate',
+  wrong_folder: 'Wrong folder',
+  remove: 'Please remove this',
+  other: 'Other'
+};
+
+function ReportsPanel({ onChange }: { onChange: () => void }) {
+  const [reports, setReports] = useState<Rep[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  const [confirm, setConfirm] = useState<Rep | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const d = await api<{ reports: Rep[] }>('/api/admin/reports');
+      setReports(d.reports);
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  async function act(op: 'dismiss' | 'trash', r: Rep) {
+    setBusy(r.fileId);
+    try {
+      await api('/api/admin/reports', { method: 'POST', body: JSON.stringify({ op, fileId: r.fileId }) });
+      await refresh();
+      onChange();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+      setConfirm(null);
+    }
+  }
+
+  return (
+    <>
+      <div className="tools">
+        <span className="muted">{reports.length} file{reports.length === 1 ? '' : 's'} reported</span>
+        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
+      </div>
+
+      {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
+
+      {loading ? (
+        <p className="muted">Loading…</p>
+      ) : reports.length === 0 ? (
+        <p className="muted">No open reports. 🎉</p>
+      ) : (
+        <div className="rlist">
+          {reports.map(r => (
+            <div className="rcard" key={r.fileId}>
+              <div className="rmedia"><MiniThumb media={r.media} thumb={r.thumb} view={r.view} /></div>
+              <div className="rbody">
+                <span className="rname">
+                  {r.name} {r.n > 1 && <span className="dot">{r.n}</span>}
+                </span>
+                <span className="muted">in {folderName(r.path.slice(0, r.path.lastIndexOf('/')) || '/')}</span>
+                <div className="reasons">
+                  {r.items.map((i, k) => (
+                    <div className="r" key={k}>
+                      <b>{REASON_LABEL[i.reason] || i.reason}</b> — {i.by}
+                      <span className="muted"> · {when(i.at)}</span>
+                      {i.note && <div style={{ marginTop: 3, opacity: .85 }}>“{i.note}”</div>}
+                    </div>
+                  ))}
+                </div>
+                <div className="racts">
+                  {r.view && (
+                    <a className="btn" href={r.view} target="_blank" rel="noopener noreferrer">Open</a>
+                  )}
+                  <button className="btn" disabled={busy === r.fileId} onClick={() => void act('dismiss', r)}>Dismiss</button>
+                  <button className="btn btn-danger" disabled={busy === r.fileId} onClick={() => setConfirm(r)}>Move to Trash</button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {confirm && (
+        <Sheet title="Move this file to Trash?" onClose={() => { if (!busy) setConfirm(null); }}>
+          <p className="muted" style={{ margin: 0 }}>
+            “{confirm.name}” leaves the gallery. You can restore it from the Trash tab for 30 days.
+          </p>
+          <div className="gm-acts">
+            <button className="btn" onClick={() => setConfirm(null)} disabled={!!busy}>Cancel</button>
+            <button className="btn btn-danger" disabled={!!busy} onClick={() => void act('trash', confirm)}>
+              {busy ? 'Moving…' : 'Move to Trash'}
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+/* ================================================================== */
 /*  ACTIVITY                                                           */
 /* ================================================================== */
 
@@ -497,10 +723,15 @@ const LABEL: Record<string, string> = {
   user_unsuspend: 'unsuspended',
   user_expiry: 'changed the expiry of',
   user_restrict: 'changed view-only for',
+  user_folders: 'changed folder access for',
   file_trash: 'moved to trash',
   file_restore: 'restored from trash',
   file_purge: 'permanently deleted',
+  file_upload: 'uploaded',
   trash_empty: 'emptied the trash —',
+  report_create: 'reported',
+  report_dismiss: 'dismissed reports on',
+  report_trash: 'trashed reported file',
   unlock: 'cleared the lockout for'
 };
 
@@ -509,11 +740,13 @@ const FILTERS: { key: string; label: string; match: (a: string) => boolean }[] =
   { key: 'logins', label: 'Sign-ins', match: a => a === 'login' || a === 'logout' || a === 'login_failed' },
   { key: 'failed', label: 'Failed', match: a => a === 'login_failed' },
   { key: 'users', label: 'Users', match: a => a.startsWith('user_') || a === 'unlock' },
-  { key: 'files', label: 'Files', match: a => a.startsWith('file_') || a === 'trash_empty' }
+  { key: 'files', label: 'Files', match: a => a.startsWith('file_') || a === 'trash_empty' },
+  { key: 'reports', label: 'Reports', match: a => a.startsWith('report_') }
 ];
 
 const isAdminAction = (a: string) =>
-  a.startsWith('user_') || a.startsWith('file_') || a === 'trash_empty' || a === 'unlock';
+  a.startsWith('user_') || a.startsWith('file_') || a === 'trash_empty' || a === 'unlock' ||
+  a === 'report_dismiss' || a === 'report_trash';
 
 function ActivityPanel() {
   const [events, setEvents] = useState<Ev[]>([]);
@@ -543,10 +776,7 @@ function ActivityPanel() {
 
   async function unlock(l: Lock) {
     try {
-      await api('/api/admin/activity', {
-        method: 'POST',
-        body: JSON.stringify({ op: 'unlock', username: l.username, ip: l.ip })
-      });
+      await api('/api/admin/activity', { method: 'POST', body: JSON.stringify({ op: 'unlock', username: l.username, ip: l.ip }) });
       await refresh();
     } catch (e) { setErr((e as Error).message); }
   }
@@ -591,10 +821,7 @@ function ActivityPanel() {
       ) : (
         <div className="alist">
           {shown.map(e => (
-            <div
-              key={e.id}
-              className={`arow${e.action === 'login_failed' ? ' bad' : ''}${isAdminAction(e.action) ? ' admin' : ''}`}
-            >
+            <div key={e.id} className={`arow${e.action === 'login_failed' ? ' bad' : ''}${isAdminAction(e.action) ? ' admin' : ''}`}>
               <span className="t">{when(e.at)}</span>
               <span>
                 <b>{e.actor || '—'}</b>{' '}
@@ -615,24 +842,6 @@ function ActivityPanel() {
 /* ================================================================== */
 /*  TRASH                                                              */
 /* ================================================================== */
-
-function TrashThumb({ t }: { t: TItem }) {
-  const [failed, setFailed] = useState(false);
-  if (t.media === 'audio' || t.media === 'other' || (!t.thumb && t.media !== 'video')) {
-    return (
-      <div className={`ph${t.media === 'audio' ? ' ph-audio' : ''}`}>
-        <span className="ph-ico">{t.media === 'audio' ? '♪' : '📄'}</span>
-      </div>
-    );
-  }
-  if (t.media === 'video' && (failed || !t.thumb)) {
-    return <video src={`${t.view}#t=0.5`} preload="metadata" muted playsInline />;
-  }
-  if (failed) {
-    return <div className="ph"><span className="ph-ico">⚠</span></div>;
-  }
-  return <img src={t.thumb} alt="" loading="lazy" onError={() => setFailed(true)} />;
-}
 
 function TrashPanel() {
   const [items, setItems] = useState<TItem[]>([]);
@@ -681,9 +890,7 @@ function TrashPanel() {
   return (
     <>
       <div className="tools">
-        <span className="muted">
-          {items.length} in trash · removed for good after {days} days
-        </span>
+        <span className="muted">{items.length} in trash · removed for good after {days} days</span>
         <span style={{ marginLeft: 'auto' }} />
         <button className="btn" disabled={!items.length || busy} onClick={() => void act('restore', items.map(i => i.id))}>
           Restore all
@@ -703,20 +910,17 @@ function TrashPanel() {
         <div className="tgrid">
           {items.map(t => (
             <div className="titem" key={t.id}>
-              <div className="tmedia"><TrashThumb t={t} /></div>
+              <div className="tmedia"><MiniThumb media={t.media} thumb={t.thumb} view={t.view} /></div>
               <div className="tbody">
                 <span className="tname" title={t.name}>{t.name}</span>
-                <span className="muted">from {t.from === '/' ? 'root' : t.from}</span>
+                <span className="muted">from {folderName(t.from)}</span>
                 <span className="muted">
-                  {t.daysLeft} day{t.daysLeft === 1 ? '' : 's'} left
-                  {t.deletedBy ? ` · by ${t.deletedBy}` : ''}
+                  {t.daysLeft} day{t.daysLeft === 1 ? '' : 's'} left{t.deletedBy ? ` · by ${t.deletedBy}` : ''}
                 </span>
               </div>
               <div className="tacts">
                 <button className="btn" disabled={busy} onClick={() => void act('restore', [t.id])}>Restore</button>
-                <button className="btn btn-danger" disabled={busy} onClick={() => setConfirm({ op: 'purge', ids: [t.id] })}>
-                  Delete
-                </button>
+                <button className="btn btn-danger" disabled={busy} onClick={() => setConfirm({ op: 'purge', ids: [t.id] })}>Delete</button>
               </div>
             </div>
           ))}
@@ -728,9 +932,7 @@ function TrashPanel() {
           title={confirm.op === 'empty' ? `Empty the trash (${items.length})?` : 'Delete this file forever?'}
           onClose={() => { if (!busy) setConfirm(null); }}
         >
-          <p className="muted" style={{ margin: 0 }}>
-            This removes the files from ImageKit for good. It cannot be undone.
-          </p>
+          <p className="muted" style={{ margin: 0 }}>This removes the files from ImageKit for good. It cannot be undone.</p>
           <div className="gm-acts">
             <button className="btn" onClick={() => setConfirm(null)} disabled={busy}>Cancel</button>
             <button className="btn btn-danger" disabled={busy} onClick={() => void act(confirm.op, confirm.ids)}>

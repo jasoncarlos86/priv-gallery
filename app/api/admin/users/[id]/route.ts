@@ -3,6 +3,7 @@ import { q, ensureSchema } from '@/lib/db';
 import { getViewer, publicUser, type UserRow } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
 import { expiryFrom, DURATIONS } from '@/lib/durations';
+import { cleanPath } from '@/lib/imagekit';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -21,6 +22,13 @@ async function adminName(req: NextRequest): Promise<string | null> {
 async function idFrom(ctx: Ctx): Promise<number | null> {
   const n = Number((await ctx.params).id);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function normFolders(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  return [...new Set(
+    v.filter((x): x is string => typeof x === 'string').map(cleanPath).filter(Boolean)
+  )].slice(0, 200);
 }
 
 export async function PATCH(req: NextRequest, ctx: Ctx) {
@@ -76,6 +84,18 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         RETURNING *`;
       logAction = 'user_restrict';
       logDetail = restricted ? 'view-only on' : 'view-only off';
+    } else if (op === 'folders') {
+      const folders = normFolders(body?.folders);
+      rows = await q<UserRow>`
+        UPDATE gallery_users SET allowed_folders = ${folders === null ? null : JSON.stringify(folders)}
+         WHERE id = ${id}
+        RETURNING *`;
+      logAction = 'user_folders';
+      logDetail = folders === null
+        ? 'all folders'
+        : folders.length === 0
+          ? 'no folders'
+          : folders.map(f => f.split('/').pop()).join(', ').slice(0, 200);
     } else {
       return fail('Unknown operation');
     }

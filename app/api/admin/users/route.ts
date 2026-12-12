@@ -3,6 +3,7 @@ import { q, ensureSchema } from '@/lib/db';
 import { getViewer, sweep, publicUser, isEnvAdmin, type UserRow } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
 import { expiryFrom, DURATIONS } from '@/lib/durations';
+import { cleanPath } from '@/lib/imagekit';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -16,6 +17,14 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 async function adminName(req: NextRequest): Promise<string | null> {
   const v = await getViewer(req);
   return v?.role === 'admin' ? v.username : null;
+}
+
+/** null = every folder; otherwise a clean, de-duplicated list */
+function normFolders(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  return [...new Set(
+    v.filter((x): x is string => typeof x === 'string').map(cleanPath).filter(Boolean)
+  )].slice(0, 200);
 }
 
 export async function GET(req: NextRequest) {
@@ -41,6 +50,7 @@ export async function POST(req: NextRequest) {
     const password = String(body?.password ?? '');
     const action = body?.action === 'delete' ? 'delete' : 'suspend';
     const restricted = body?.restricted === true;
+    const folders = normFolders(body?.folders);
     const durationKey = String(body?.duration ?? 'never');
     const exp = expiryFrom(durationKey);
 
@@ -52,8 +62,9 @@ export async function POST(req: NextRequest) {
     await ensureSchema();
     const { salt, hash } = await hashPassword(password);
     const rows = await q<UserRow>`
-      INSERT INTO gallery_users (username, salt, hash, expires_at, expire_action, restricted)
-      VALUES (${username}, ${salt}, ${hash}, ${exp.at}, ${action}, ${restricted})
+      INSERT INTO gallery_users (username, salt, hash, expires_at, expire_action, restricted, allowed_folders)
+      VALUES (${username}, ${salt}, ${hash}, ${exp.at}, ${action}, ${restricted},
+              ${folders === null ? null : JSON.stringify(folders)})
       RETURNING *`;
 
     const label = DURATIONS.find(d => d.key === durationKey)?.label ?? durationKey;
@@ -62,8 +73,11 @@ export async function POST(req: NextRequest) {
       action: 'user_create',
       target: username,
       ip: clientIp(req),
-      detail: [label === 'Unlimited' ? 'no expiry' : `${label}, then ${action}`, restricted ? 'view-only' : '']
-        .filter(Boolean).join(' · ')
+      detail: [
+        label === 'Unlimited' ? 'no expiry' : `${label}, then ${action}`,
+        restricted ? 'view-only' : '',
+        folders === null ? 'all folders' : `${folders.length} folder${folders.length === 1 ? '' : 's'}`
+      ].filter(Boolean).join(' · ')
     });
 
     return NextResponse.json({ user: publicUser(rows[0]) }, noStore);
