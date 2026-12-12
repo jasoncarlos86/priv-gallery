@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
-import { ikClient, urlsFor, folderOf, type Media } from '@/lib/imagekit';
+import { ikClient, urlsFor, folderOf, dim, type Media } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,7 +9,14 @@ export const dynamic = 'force-dynamic';
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-type Row = { file_id: string; file_name: string | null; file_path: string; media: string | null };
+type Row = {
+  file_id: string;
+  file_name: string | null;
+  file_path: string;
+  media: string | null;
+  width: number | null;
+  height: number | null;
+};
 
 export async function GET(req: NextRequest) {
   try {
@@ -47,7 +54,7 @@ export async function GET(req: NextRequest) {
     const sort = sp.get('sort') || 'newest';
 
     const rows = await q<Row>`
-      SELECT i.file_id, i.file_name, i.file_path, i.media
+      SELECT i.file_id, i.file_name, i.file_path, i.media, i.width, i.height
         FROM fav_items i
         LEFT JOIN trash t ON t.file_id = i.file_id
        WHERE i.list_id = ${listId}::bigint AND t.file_id IS NULL
@@ -74,6 +81,8 @@ export async function GET(req: NextRequest) {
           media,
           size: null,
           created: null,
+          width: dim(r.width),
+          height: dim(r.height),
           thumb: u.thumb,
           view: u.view,
           original: restricted ? '' : u.original

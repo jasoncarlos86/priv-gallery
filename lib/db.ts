@@ -106,7 +106,7 @@ export function ensureSchema(): Promise<void> {
           at    TIMESTAMPTZ NOT NULL DEFAULT now()
         )`;
 
-      /* personal collections (favourites) — pointers only, files stay in ImageKit */
+      /* personal collections */
       await q`
         CREATE TABLE IF NOT EXISTS fav_lists (
           id         BIGSERIAL PRIMARY KEY,
@@ -126,6 +126,9 @@ export function ensureSchema(): Promise<void> {
           PRIMARY KEY (list_id, file_id)
         )`;
       await q`CREATE INDEX IF NOT EXISTS fav_items_file ON fav_items (file_id)`;
+      // dimensions, so the masonry layout can size tiles before images load
+      await q`ALTER TABLE fav_items ADD COLUMN IF NOT EXISTS width INT`;
+      await q`ALTER TABLE fav_items ADD COLUMN IF NOT EXISTS height INT`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

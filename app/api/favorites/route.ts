@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
-import { ikClient, ikx, mediaOf, isTrashPath, folderOf, urlsFor, errMsg, type IKFile, type Media } from '@/lib/imagekit';
+import { ikClient, ikx, mediaOf, isTrashPath, folderOf, urlsFor, dim, errMsg, type IKFile, type Media } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -125,14 +125,14 @@ export async function POST(req: NextRequest) {
       } catch (e) {
         return fail(`File not found (${errMsg(e)})`, 404);
       }
-      // only files this person is allowed to see
       if (!d?.filePath || isTrashPath(d.filePath) || !canSee(v.folders ?? null, folderOf(d.filePath))) {
         return fail('File not found', 404);
       }
 
       await q`
-        INSERT INTO fav_items (list_id, file_id, file_name, file_path, media)
-        VALUES (${listId}::bigint, ${fileId}, ${d.name}, ${d.filePath}, ${mediaOf(d)})
+        INSERT INTO fav_items (list_id, file_id, file_name, file_path, media, width, height)
+        VALUES (${listId}::bigint, ${fileId}, ${d.name}, ${d.filePath}, ${mediaOf(d)},
+                ${dim(d.width)}, ${dim(d.height)})
         ON CONFLICT (list_id, file_id) DO NOTHING`;
       return NextResponse.json({ ok: true }, noStore);
     }

@@ -12,6 +12,8 @@ export type IKFile = {
   type?: string;
   folderPath?: string;
   size?: number;
+  width?: number;
+  height?: number;
   createdAt?: string;
 };
 
@@ -70,6 +72,10 @@ export const folderOf = (filePath: string): string => {
   const cut = filePath.lastIndexOf('/');
   return cut > 0 ? filePath.slice(0, cut) : '/';
 };
+
+/** positive integer or null — ImageKit omits dimensions for audio and some files */
+export const dim = (n: unknown): number | null =>
+  typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
 
 export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
   return {

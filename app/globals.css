@@ -103,13 +103,26 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   margin-left: auto; background: #1e1e1e; color: #ddd; border: 1px solid #3a3a3a;
   border-radius: 999px; padding: 6px 12px; font: 12px system-ui; cursor: pointer;
 }
+
+/* layout toggle */
+.viewtog {
+  display: inline-flex; background: #1e1e1e; border: 1px solid #3a3a3a; border-radius: 999px; padding: 2px;
+}
+.viewtog button {
+  display: grid; place-items: center; width: 32px; height: 26px;
+  background: transparent; border: 0; border-radius: 999px; color: #999; cursor: pointer;
+}
+.viewtog button:hover { color: #ddd; }
+.viewtog button[aria-pressed="true"] { background: #1f6feb; color: #fff; }
+
 @media (max-width: 640px) {
   .seg { flex: 1 1 100%; justify-content: space-between; }
   .seg button { flex: 1; padding: 7px 8px; font-size: 13px; }
   .sort { margin-left: 0; flex: 1; padding: 8px 12px; font-size: 13px; }
+  .viewtog button { width: 38px; height: 32px; }
 }
 
-/* ================= grid ================= */
+/* ================= square grid ================= */
 .grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 @media (min-width: 700px) { .grid { gap: 10px; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); } }
 @media (max-width: 420px) { .grid { gap: 5px; grid-template-columns: repeat(3, 1fr); } }
@@ -118,9 +131,22 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   position: relative; display: block; border: 0; padding: 0; color: inherit;
   background: #1b1b1b; border-radius: 8px; overflow: hidden; cursor: pointer;
   aspect-ratio: 1 / 1;
+  width: 100%;
 }
 .cell img, .cell video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .cell.sel { outline: 3px solid #1f6feb; outline-offset: -3px; }
+
+/* ================= masonry ================= */
+/* each column is a stack; the tile's shape comes from an inline aspect-ratio */
+.masonry { display: flex; gap: 8px; align-items: flex-start; }
+.mcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 700px) {
+  .masonry, .mcol { gap: 10px; }
+}
+@media (max-width: 420px) {
+  .masonry, .mcol { gap: 5px; }
+}
+.masonry .cell { border-radius: 10px; }
 
 .badge {
   position: absolute; right: 5px; bottom: 5px;
@@ -454,6 +480,7 @@ body.vo textarea, body.vo input { -webkit-user-select: text; user-select: text; 
 .lb .wm { position: fixed; z-index: 1; }
 
 .shielded .grid,
+.shielded .masonry,
 .shielded .lb-media { filter: blur(28px) brightness(.55); }
 
 @media print {

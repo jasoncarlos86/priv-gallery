@@ -11,6 +11,8 @@ type Item = {
   media: Media;
   size: number | null;
   created: string | null;
+  width: number | null;
+  height: number | null;
   thumb: string;
   view: string;
   original: string;
@@ -19,6 +21,7 @@ type Folder = { name: string; path: string };
 type Collection = { id: string; name: string; n: number; thumb: string };
 type Kind = 'all' | 'image' | 'video' | 'audio';
 type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
+type View = 'masonry' | 'grid';
 type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 type Auth = { token: string; expire: number; signature: string };
@@ -100,6 +103,13 @@ const LOCKED_MEDIA = {
   disableRemotePlayback: true
 } as unknown as React.VideoHTMLAttributes<HTMLVideoElement>;
 
+/* ---------- tile shape for masonry: height ÷ width ---------- */
+function tileRatio(it: Item): number {
+  if (it.media === 'audio' || it.media === 'other') return 1;
+  if (it.width && it.height) return Math.min(2.2, Math.max(0.45, it.height / it.width));
+  return 1.25; // unknown size: a gentle portrait crop
+}
+
 /* ---------- one grid tile ---------- */
 function Thumb({ it }: { it: Item }) {
   const [failed, setFailed] = useState(false);
@@ -132,6 +142,62 @@ function Thumb({ it }: { it: Item }) {
     );
   }
   return <img src={it.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
+}
+
+/* ================================================================== */
+/*  masonry: shortest column wins, placements never move               */
+/* ================================================================== */
+
+function columnsFor(width: number): number {
+  if (width < 420) return 2;
+  if (width < 700) return 3;
+  return Math.max(3, Math.min(7, Math.round(width / 240)));
+}
+
+function Masonry({ items, render }: { items: Item[]; render: (it: Item, i: number, ratio: number) => React.ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [cols, setCols] = useState(() =>
+    typeof window === 'undefined' ? 3 : columnsFor(window.innerWidth - 32)
+  );
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(entries => {
+      const w = entries[0]?.contentRect.width || 0;
+      if (w) setCols(c => {
+        const n = columnsFor(w);
+        return n === c ? c : n;
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // greedy shortest-column placement: appending more items never moves earlier ones
+  const columns = useMemo(() => {
+    const heights = new Array<number>(cols).fill(0);
+    const out: { it: Item; i: number; r: number }[][] = Array.from({ length: cols }, () => []);
+    const GAP = 0.04; // gap relative to column width
+    items.forEach((it, i) => {
+      const r = tileRatio(it);
+      let c = 0;
+      for (let k = 1; k < cols; k++) if (heights[k] < heights[c] - 1e-6) c = k;
+      out[c].push({ it, i, r });
+      heights[c] += r + GAP;
+    });
+    return out;
+  }, [items, cols]);
+
+  return (
+    <div ref={ref} className="masonry">
+      {columns.map((col, c) => (
+        <div key={c} className="mcol">
+          {col.map(({ it, i, r }) => render(it, i, r))}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /* ================================================================== */
@@ -456,11 +522,7 @@ function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => 
   useEffect(() => { void load(); }, [load]);
 
   const finish = useCallback(() => {
-    onClose({
-      itemId: item.id,
-      removedFrom: [...removed.current],
-      starred: !!lists?.some(l => l.has)
-    });
+    onClose({ itemId: item.id, removedFrom: [...removed.current], starred: !!lists?.some(l => l.has) });
   }, [item.id, lists, onClose]);
 
   useEffect(() => {
@@ -565,6 +627,7 @@ export default function GalleryPage() {
   const [folder, setFolder] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>('all');
   const [sort, setSort] = useState<Sort>('newest');
+  const [view, setView] = useState<View>('masonry');
   const [items, setItems] = useState<Item[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -784,6 +847,7 @@ export default function GalleryPage() {
     const s = p.get('s');
     setKind(isKind(k) ? k : remember<Kind>('g.kind', 'all', KIND_KEYS));
     setSort(isSort(s) ? s : remember<Sort>('g.sort', 'newest', SORT_KEYS));
+    setView(remember<View>('g.view', 'masonry', ['masonry', 'grid']));
 
     let saved: { key?: string; y?: number; n?: number } | null = null;
     try { saved = JSON.parse(sessionStorage.getItem('g.scroll') || 'null'); } catch {}
@@ -798,6 +862,7 @@ export default function GalleryPage() {
 
   useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
+  useEffect(() => { try { localStorage.setItem('g.view', view); } catch {} }, [view]);
 
   /* ---------------- folders + collections ---------------- */
   const reloadLists = useCallback(async (): Promise<Collection[]> => {
@@ -1066,7 +1131,6 @@ export default function GalleryPage() {
     void checkAccess();
   }, [open, items, checkAccess]);
 
-  // is the open item in any of my collections?
   useEffect(() => {
     if (!currentId || !collections.length) { setStarred(false); return; }
     let alive = true;
@@ -1093,7 +1157,6 @@ export default function GalleryPage() {
   const dropItems = useCallback((gone: Set<string>) => {
     if (!gone.size) return;
     gone.forEach(id => idsRef.current.delete(id));
-    // removed items sat before the cursor, so the list shifted left by that many
     if (skipRef.current !== null) skipRef.current = Math.max(0, skipRef.current - gone.size);
     setItems(prev => {
       const remaining = prev.filter(i => !gone.has(i.id));
@@ -1286,6 +1349,27 @@ export default function GalleryPage() {
   const canCopy = !restricted && !!current?.original;
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
 
+  // one tile, shared by both layouts
+  const renderCell = (it: Item, i: number, ratio?: number) => {
+    const sel = selected.has(it.id);
+    return (
+      <button
+        key={it.id}
+        className={`cell${sel ? ' sel' : ''}`}
+        style={ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined}
+        onClick={() => (selecting ? toggle(it.id) : openAt(i))}
+        title={it.name}
+        aria-label={it.name}
+        aria-pressed={selecting ? sel : undefined}
+      >
+        <Thumb it={it} />
+        {it.media === 'video' && <span className="badge">▶</span>}
+        {it.media === 'audio' && <span className="badge">♪</span>}
+        {selecting && <span className="check">{sel ? '✓' : ''}</span>}
+      </button>
+    );
+  };
+
   return (
     <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
       {restricted && <div className="wm wm-page" style={{ backgroundImage: wmUrl }} />}
@@ -1361,6 +1445,24 @@ export default function GalleryPage() {
             <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
           ))}
         </select>
+        <div className="viewtog" role="group" aria-label="Layout">
+          <button aria-pressed={view === 'masonry'} onClick={() => setView('masonry')} title="Masonry" aria-label="Masonry layout">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <rect x="1" y="1" width="6" height="8" rx="1.2" />
+              <rect x="1" y="10.5" width="6" height="4.5" rx="1.2" />
+              <rect x="9" y="1" width="6" height="4.5" rx="1.2" />
+              <rect x="9" y="7" width="6" height="8" rx="1.2" />
+            </svg>
+          </button>
+          <button aria-pressed={view === 'grid'} onClick={() => setView('grid')} title="Grid" aria-label="Grid layout">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <rect x="1" y="1" width="6" height="6" rx="1.2" />
+              <rect x="9" y="1" width="6" height="6" rx="1.2" />
+              <rect x="1" y="9" width="6" height="6" rx="1.2" />
+              <rect x="9" y="9" width="6" height="6" rx="1.2" />
+            </svg>
+          </button>
+        </div>
         {isAdmin && !selecting && (
           <>
             {!favId && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>⬆ Upload</button>}
@@ -1371,26 +1473,11 @@ export default function GalleryPage() {
 
       {noFolders ? (
         <p className="muted" style={{ marginTop: 24 }}>No folders have been shared with you yet.</p>
+      ) : view === 'masonry' ? (
+        <Masonry items={items} render={(it, i, r) => renderCell(it, i, r)} />
       ) : (
         <div className="grid">
-          {items.map((it, i) => {
-            const sel = selected.has(it.id);
-            return (
-              <button
-                key={it.id}
-                className={`cell${sel ? ' sel' : ''}`}
-                onClick={() => (selecting ? toggle(it.id) : openAt(i))}
-                title={it.name}
-                aria-label={it.name}
-                aria-pressed={selecting ? sel : undefined}
-              >
-                <Thumb it={it} />
-                {it.media === 'video' && <span className="badge">▶</span>}
-                {it.media === 'audio' && <span className="badge">♪</span>}
-                {selecting && <span className="check">{sel ? '✓' : ''}</span>}
-              </button>
-            );
-          })}
+          {items.map((it, i) => renderCell(it, i))}
         </div>
       )}
 

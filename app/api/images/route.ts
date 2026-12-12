@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer, canSee } from '@/lib/users';
-import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, type IKFile } from '@/lib/imagekit';
+import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
 
 export const runtime = 'nodejs';
@@ -127,6 +127,8 @@ export async function GET(req: NextRequest) {
         media,
         size: f.size ?? null,
         created: f.createdAt ?? null,
+        width: dim(f.width),
+        height: dim(f.height),
         thumb: u.thumb,
         view: u.view,
         original: restricted ? '' : u.original
