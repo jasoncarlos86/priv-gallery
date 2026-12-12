@@ -33,6 +33,7 @@ type View = 'masonry' | 'grid';
 type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 type Auth = { token: string; expire: number; signature: string };
+type BellState = { loading: boolean; err: string; items: Item[]; count: number; capped: boolean };
 
 const NEW = 'new';
 const PAGE = 40;
@@ -666,6 +667,8 @@ export default function GalleryPage() {
   // new uploads since this person last marked them seen
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
 
   // versions of the open item
   const [vItems, setVItems] = useState<VItem[]>([]);
@@ -732,6 +735,7 @@ export default function GalleryPage() {
     setConfirm(null);
     setReportFor(null);
     setSaveFor(null);
+    setBellOpen(false);
     setUploadOpen(false);
     setItems([]);
     setEnded(true);
@@ -1006,7 +1010,7 @@ export default function GalleryPage() {
 
       if (!res.ok) {
         const d = await res.json().catch(() => ({} as { error?: string }));
-        setErr(d.error || 'Could not load images');
+        setErr(d.error || `Could not load (${res.status})`);
         skipRef.current = null;
         return;
       }
@@ -1196,6 +1200,50 @@ export default function GalleryPage() {
     void checkAccess();
   }, [open, items, checkAccess]);
 
+  /* ---------------- bell panel ---------------- */
+  const openBell = useCallback(async () => {
+    if (bellOpen) { setBellOpen(false); return; }
+    setBellOpen(true);
+    setBell(b => ({ ...b, loading: true, err: '' }));
+    try {
+      const r = await fetch('/api/whatsnew?preview=12');
+      const d = (await r.json().catch(() => ({}))) as {
+        count?: number; capped?: boolean; since?: string; items?: Item[]; error?: string;
+      };
+      if (r.status === 401) { kick(); return; }
+      if (!r.ok) throw new Error(d.error || `Could not check (${r.status})`);
+      setBell({ loading: false, err: '', items: d.items || [], count: d.count ?? 0, capped: !!d.capped });
+      setNewCount(d.count ?? 0);
+      if (d.since) setNewSince(d.since);
+    } catch (e) {
+      setBell(b => ({ ...b, loading: false, err: (e as Error).message }));
+    }
+  }, [bellOpen, kick]);
+
+  useEffect(() => {
+    if (!bellOpen) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setBellOpen(false); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [bellOpen]);
+
+  /** Go to the New view, optionally opening one item straight away. */
+  function viewNew(openId?: string) {
+    setBellOpen(false);
+    window.scrollTo({ top: 0 });
+    if (openId) {
+      if (folder === NEW) {
+        const idx = items.findIndex(i => i.id === openId);
+        if (idx >= 0) { openAt(idx); return; }
+      }
+      restoreRef.current = { initial: true, key: '', y: 0, n: 0, openId };
+      restoringRef.current = true;
+      setRestoring(true);
+    }
+    if (folder === NEW) setReloadTick(t => t + 1);
+    else setFolder(NEW);
+  }
+
   /* ---------------- versions of the open item ---------------- */
   useEffect(() => {
     setAlt(null);
@@ -1371,6 +1419,7 @@ export default function GalleryPage() {
       const d = (await r.json().catch(() => ({}))) as { since?: string };
       if (!r.ok) throw new Error();
       setNewCount(0);
+      setBell({ loading: false, err: '', items: [], count: 0, capped: false });
       if (d.since) setNewSince(d.since);
       if (isNewView) {
         const first = folders[0]?.path ?? (collections[0] ? `fav:${collections[0].id}` : '');
@@ -1488,6 +1537,7 @@ export default function GalleryPage() {
   const canCopy = !restricted && !!shown?.original;
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
   const isNewItem = (it: Item) => isNewView || (!!newSinceMs && !!it.created && Date.parse(it.created) > newSinceMs);
+  const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
 
   const renderCell = (it: Item, i: number, ratio?: number) => {
     const sel = selected.has(it.id);
@@ -1541,7 +1591,9 @@ export default function GalleryPage() {
         {me && <span className="muted who">{me.username}</span>}
         <button
           className="icon-btn"
-          onClick={() => setFolder(NEW)}
+          onClick={() => void openBell()}
+          aria-expanded={bellOpen}
+          aria-haspopup="dialog"
           title={newCount ? `${newCount} new` : 'Nothing new'}
           aria-label="New uploads"
         >
@@ -1559,11 +1611,56 @@ export default function GalleryPage() {
         </button>
       </div>
 
+      {bellOpen && (
+        <>
+          <div className="bell-shade" onClick={() => setBellOpen(false)} />
+          <div className="bell-panel" role="dialog" aria-label="New uploads">
+            <div className="bp-head">
+              <b><Sparkles size={15} /> New uploads</b>
+              {!bell.loading && !bell.err && bell.count > 0 && (
+                <span className="muted">
+                  {bell.count}{bell.capped ? '+' : ''} since {sinceLabel}
+                </span>
+              )}
+              <button className="bp-close" onClick={() => setBellOpen(false)} aria-label="Close"><X size={16} /></button>
+            </div>
+
+            {bell.loading ? (
+              <p className="bp-empty">Checking every folder…</p>
+            ) : bell.err ? (
+              <p className="gm-err" style={{ margin: 0 }}>{bell.err}</p>
+            ) : bell.items.length === 0 ? (
+              <p className="bp-empty">You're all caught up.</p>
+            ) : (
+              <div className="bp-grid">
+                {bell.items.map(it => (
+                  <button key={it.id} className="bp-tile" onClick={() => viewNew(it.id)} title={it.name}>
+                    {it.thumb
+                      ? <img src={it.thumb} alt="" loading="lazy" draggable={false} />
+                      : it.media === 'audio' ? <Music size={20} /> : <FileText size={20} />}
+                    {it.media === 'video' && <span className="bp-play"><Play size={12} fill="currentColor" /></span>}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="bp-acts">
+              <button className="btn btn-ic" disabled={bell.loading || !bell.count} onClick={() => void markAllSeen()}>
+                <Check size={14} /> Mark all as seen
+              </button>
+              <button className="btn btn-primary" disabled={bell.loading || !bell.count} onClick={() => viewNew()}>
+                See all {bell.count > 0 ? bell.count : ''}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
       {(folders.length > 0 || collections.length > 0 || newCount > 0) && (
         <>
           <div className="folders">
             {(newCount > 0 || isNewView) && (
-              <button className="chip new" aria-pressed={isNewView} onClick={() => setFolder(NEW)}>
+              <button className="chip new" aria-pressed={isNewView} onClick={() => viewNew()}>
                 <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
               </button>
             )}
@@ -1605,7 +1702,7 @@ export default function GalleryPage() {
 
       {isNewView && (
         <div className="newbar">
-          <span className="nb-title"><Sparkles size={15} /> New since {newSince ? new Date(newSince).toLocaleDateString() : 'your last visit'}</span>
+          <span className="nb-title"><Sparkles size={15} /> New since {sinceLabel || 'your last visit'}</span>
           <span className="muted">from every folder you can see</span>
           <span style={{ marginLeft: 'auto' }} />
           <button className="btn btn-ic" onClick={() => void markAllSeen()}><Check size={14} /> Mark all as seen</button>
@@ -1674,7 +1771,7 @@ export default function GalleryPage() {
       )}
       {(busy || restoring) && (
         <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>
-          {restoring ? `Restoring your place… ${items.length}` : 'Loading…'}
+          {restoring ? `Restoring your place… ${items.length}` : isNewView && !items.length ? 'Checking every folder…' : 'Loading…'}
         </p>
       )}
       {done && items.length > 0 && !busy && !restoring && (

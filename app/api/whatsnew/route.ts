@@ -3,19 +3,20 @@ import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, cleanPath, folderOf, dim, type IKFile } from '@/lib/imagekit';
 import { allFolders, filesIn, pool } from '@/lib/walk';
-import { versionInfo } from '@/lib/versions';
+import { versionInfo, type VersionInfo } from '@/lib/versions';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const PER_FOLDER_MAX = 1000;  // never walk further back than this in one folder
+const PER_FOLDER_MAX = 1000;
 const TOTAL_MAX = 2000;
 const FIRST_VISIT_DAYS = 7;
 const CACHE_MS = 60_000;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-// short-lived per-instance cache so paging the "New" view doesn't re-walk every folder
+type IK = NonNullable<ReturnType<typeof ikClient>>;
+
 const cache = new Map<string, { at: number; files: IKFile[]; capped: boolean }>();
 
 async function sinceFor(username: string): Promise<Date> {
@@ -30,17 +31,8 @@ async function sinceFor(username: string): Promise<Date> {
   return fallback;
 }
 
-/**
- * New files across every folder this viewer can see, newest first.
- * Each folder is read newest-first and stops at the first file older than the mark.
- */
-async function newFiles(
-  ik: NonNullable<ReturnType<typeof ikClient>>,
-  root: string,
-  folders: string[] | null,
-  sinceMs: number,
-  key: string
-): Promise<{ files: IKFile[]; capped: boolean }> {
+/** New files across every folder this viewer can see, newest first. */
+async function newFiles(ik: IK, root: string, folders: string[] | null, sinceMs: number, key: string) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
 
@@ -71,6 +63,24 @@ async function newFiles(
   return entry;
 }
 
+function toItem(ik: IK, f: IKFile, vinfo: VersionInfo, restricted: boolean) {
+  const media = mediaOf(f);
+  const u = urlsFor(ik, f.filePath, media);
+  return {
+    id: f.fileId,
+    name: f.name,
+    media,
+    size: f.size ?? null,
+    created: f.createdAt ?? null,
+    width: dim(f.width),
+    height: dim(f.height),
+    versions: vinfo.sizes.get(f.fileId) ?? null,
+    thumb: u.thumb,
+    view: u.view,
+    original: restricted ? '' : u.original
+  };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
@@ -83,6 +93,7 @@ export async function GET(req: NextRequest) {
     const kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const folders = v.folders ?? null;
+    const restricted = !!v.restricted;
     const since = await sinceFor(v.username);
     const vinfo = await versionInfo();
 
@@ -97,36 +108,21 @@ export async function GET(req: NextRequest) {
     if (sp.get('items') === '1') {
       const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
       const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
-      const page = visible.slice(skip, skip + limit);
-      const restricted = !!v.restricted;
-
-      const items = page.map(f => {
-        const media = mediaOf(f);
-        const u = urlsFor(ik, f.filePath, media);
-        return {
-          id: f.fileId,
-          name: f.name,
-          media,
-          size: f.size ?? null,
-          created: f.createdAt ?? null,
-          width: dim(f.width),
-          height: dim(f.height),
-          versions: vinfo.sizes.get(f.fileId) ?? null,
-          thumb: u.thumb,
-          view: u.view,
-          original: restricted ? '' : u.original
-        };
-      });
-
       return NextResponse.json({
-        items,
+        items: visible.slice(skip, skip + limit).map(f => toItem(ik, f, vinfo, restricted)),
         nextSkip: skip + limit < visible.length ? skip + limit : null,
         since: since.toISOString()
       }, noStore);
     }
 
-    /* the count, for the bell */
-    return NextResponse.json({ count: visible.length, capped, since: since.toISOString() }, noStore);
+    /* the count for the bell, plus a few of the newest for its panel */
+    const preview = Math.min(24, Math.max(0, parseInt(sp.get('preview') || '0', 10) || 0));
+    return NextResponse.json({
+      count: visible.length,
+      capped,
+      since: since.toISOString(),
+      items: preview ? visible.slice(0, preview).map(f => toItem(ik, f, vinfo, restricted)) : []
+    }, noStore);
   } catch (e) {
     console.error('[whatsnew]', e);
     return fail('Could not check for new uploads', 500);
