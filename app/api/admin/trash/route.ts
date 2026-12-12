@@ -5,6 +5,7 @@ import { getViewer } from '@/lib/users';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 import { ikClient, ikx, urlsFor, errMsg, TRASH, type Media } from '@/lib/imagekit';
+import { isValidFolderPath } from '@/lib/folder-names';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,8 +52,21 @@ async function purgeOne(ik: ImageKit, row: TrashRow): Promise<void> {
 
 async function restoreOne(ik: ImageKit, row: TrashRow): Promise<void> {
   const x = ikx(ik);
-  await x.moveFile({ sourceFilePath: row.trash_path, destinationPath: row.original_path || '/' });
-  await x.deleteFolder(`${TRASH}/${row.file_id}/`).catch(() => {}); // now-empty holder folder
+  const dest = row.original_path || '/';
+
+  if (dest !== '/' && !isValidFolderPath(dest)) {
+    const nm = dest.split('/').filter(Boolean).pop() || dest;
+    throw new Error(`"${nm}" has spaces or symbols ImageKit won't accept — rename it in Settings → Folders, then restore`);
+  }
+
+  // the original folder may have been removed since; make sure it exists
+  if (dest !== '/') {
+    const cut = dest.lastIndexOf('/');
+    await x.createFolder({ folderName: dest.slice(cut + 1), parentFolderPath: dest.slice(0, cut) || '/' }).catch(() => {});
+  }
+
+  await x.moveFile({ sourceFilePath: row.trash_path, destinationPath: dest });
+  await x.deleteFolder(`${TRASH}/${row.file_id}/`).catch(() => {});
   await q`DELETE FROM trash WHERE file_id = ${row.file_id}`;
 }
 
@@ -63,7 +77,6 @@ export async function GET(req: NextRequest) {
     if (!ik) return fail('ImageKit keys are not configured', 500);
     await ensureSchema();
 
-    // housekeeping: anything past retention is removed for good
     const expired = await q<TrashRow>`
       SELECT * FROM trash WHERE deleted_at < now() - make_interval(days => ${RETENTION_DAYS}::int)`;
     for (const r of expired) {
@@ -85,7 +98,8 @@ export async function GET(req: NextRequest) {
         view: u.view,
         deletedAt: new Date(r.deleted_at).toISOString(),
         deletedBy: r.deleted_by,
-        daysLeft: Math.max(0, Math.ceil(RETENTION_DAYS - ageDays))
+        daysLeft: Math.max(0, Math.ceil(RETENTION_DAYS - ageDays)),
+        restorable: (r.original_path || '/') === '/' || isValidFolderPath(r.original_path)
       };
     });
 
@@ -114,8 +128,7 @@ export async function POST(req: NextRequest) {
       rows = all;
     } else {
       const ids = new Set(
-        (Array.isArray(body?.ids) ? body.ids : [])
-          .filter((v): v is string => typeof v === 'string' && ID_RE.test(v))
+        (Array.isArray(body?.ids) ? body.ids : []).filter((v): v is string => typeof v === 'string' && ID_RE.test(v))
       );
       rows = all.filter(r => ids.has(r.file_id));
     }

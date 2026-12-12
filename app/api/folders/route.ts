@@ -1,0 +1,149 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { q, ensureSchema } from '@/lib/db';
+import { getViewer, parseFolders } from '@/lib/users';
+import { ikClient, ikx, cleanPath, isTrashPath, errMsg, type IKFile } from '@/lib/imagekit';
+import { isValidFolderName, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { logEvent } from '@/lib/log';
+import { clientIp } from '@/lib/ip';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const STEP = 15; // files moved per request, so each call stays short
+const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+async function adminName(req: NextRequest): Promise<string | null> {
+  const v = await getViewer(req);
+  return v?.role === 'admin' ? v.username : null;
+}
+
+async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) await fn(items[i++]);
+    })
+  );
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    if (!(await adminName(req))) return fail('forbidden', 403);
+    const ik = ikClient();
+    if (!ik) return fail('ImageKit keys are not configured', 500);
+
+    const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
+    const raw = (await ik.listFiles({
+      path: root || '/', type: 'folder', limit: 100, sort: 'ASC_NAME'
+    } as never)) as unknown as IKFile[];
+
+    const folders = raw
+      .filter(f => f.type === 'folder')
+      .map(f => {
+        const path = cleanPath(f.folderPath || `${root}/${f.name}`);
+        return { name: f.name, path, valid: isValidFolderPath(path), suggestion: safeFolderName(f.name) };
+      })
+      .filter(f => !isTrashPath(f.path));
+
+    return NextResponse.json({ folders }, noStore);
+  } catch (e) {
+    console.error('[folders list]', e);
+    return fail('Could not list folders', 500);
+  }
+}
+
+/**
+ * Rename = create the new folder, move the files across in small batches
+ * (the browser keeps calling "step"), then delete the old one and fix references.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const admin = await adminName(req);
+    if (!admin) return fail('forbidden', 403);
+    const ik = ikClient();
+    if (!ik) return fail('ImageKit keys are not configured', 500);
+    const x = ikx(ik);
+
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const op = String(body?.op ?? '');
+    const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
+
+    const from = cleanPath(String(body?.from ?? ''));
+    if (!from || !from.startsWith(root) || isTrashPath(from)) return fail('Bad folder');
+
+    const toName = String(body?.to ?? '').trim();
+    if (!isValidFolderName(toName)) return fail('New name may only use letters, numbers, "-" and "_"');
+
+    const parent = from.slice(0, from.lastIndexOf('/')); // '' for a top-level folder
+    const toPath = `${parent}/${toName}`;
+    if (toPath === from) return fail('That is already the name');
+
+    if (op === 'start') {
+      const subs = (await ik.listFiles({ path: from, type: 'folder', limit: 5 } as never)) as unknown as IKFile[];
+      if (subs.some(s => s.type === 'folder')) {
+        return fail('This folder has subfolders. Move them out in ImageKit first, then rename.');
+      }
+      await x.createFolder({ folderName: toName, parentFolderPath: parent || '/' }).catch(() => {});
+      return NextResponse.json({ ok: true, to: toPath }, noStore);
+    }
+
+    if (op === 'step') {
+      const batch = ((await ik.listFiles({ path: from, type: 'file', limit: STEP } as never)) as unknown as IKFile[])
+        .filter(f => f.type !== 'folder');
+      let moved = 0;
+      const failed: { name: string; error: string }[] = [];
+      await pool(batch, 5, async f => {
+        try {
+          await x.moveFile({ sourceFilePath: f.filePath, destinationPath: toPath });
+          moved++;
+        } catch (e) {
+          failed.push({ name: f.name, error: errMsg(e) });
+        }
+      });
+      return NextResponse.json({ moved, failed, more: batch.length === STEP }, noStore);
+    }
+
+    if (op === 'finish') {
+      const left = (await ik.listFiles({ path: from, limit: 1 } as never)) as unknown as IKFile[];
+      if (left.length) return fail('Some files are still in the old folder — try again', 409);
+
+      await x.deleteFolder(`${from}/`).catch(() => {});
+
+      if (process.env.DATABASE_URL) {
+        await ensureSchema();
+
+        // users who were granted the old folder keep access under the new name
+        const users = await q<{ id: number; allowed_folders: string | null }>`
+          SELECT id, allowed_folders FROM gallery_users WHERE allowed_folders IS NOT NULL`;
+        for (const u of users) {
+          const list = parseFolders(u.allowed_folders);
+          if (list && list.includes(from)) {
+            const next = [...new Set(list.map(p => (p === from ? toPath : p)))];
+            await q`UPDATE gallery_users SET allowed_folders = ${JSON.stringify(next)} WHERE id = ${u.id}`;
+          }
+        }
+
+        await q`UPDATE trash SET original_path = ${toPath} WHERE original_path = ${from}`;
+        await q`
+          UPDATE reports
+             SET file_path = ${toPath}::text || substr(file_path, ${from.length + 1}::int)
+           WHERE starts_with(file_path, ${from + '/'}::text)`;
+      }
+
+      await logEvent({
+        actor: admin,
+        action: 'folder_rename',
+        target: toName,
+        ip: clientIp(req),
+        detail: `was "${from.split('/').pop()}"`
+      });
+      return NextResponse.json({ ok: true, to: toPath }, noStore);
+    }
+
+    return fail('Unknown operation');
+  } catch (e) {
+    console.error('[folders action]', e);
+    return fail(errMsg(e), 500);
+  }
+}

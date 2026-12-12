@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 
 type Media = 'image' | 'video' | 'audio' | 'other';
 type Item = {
@@ -27,6 +28,9 @@ const RESTORE_CAP = 3000;
 const HEARTBEAT = 30_000;
 const MIN_CHECK_GAP = 10_000;
 const UPLOAD_CONCURRENCY = 3;
+// ImageKit free plan upload limits
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+const MAX_OTHER_BYTES = 25 * 1024 * 1024;
 
 const KINDS: { key: Kind; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -139,6 +143,7 @@ type Up = {
   progress: number;
   state: 'queued' | 'uploading' | 'done' | 'error';
   error?: string;
+  blocked?: boolean; // too big: never retried
 };
 
 function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<void> {
@@ -173,7 +178,13 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
   onClose: () => void;
   onUploaded: (folder: string, isNew: boolean) => void;
 }) {
-  const [target, setTarget] = useState<string>(current ?? folders[0]?.path ?? '');
+  const writable = folders.filter(f => isValidFolderPath(f.path));
+  const hasUnwritable = writable.length < folders.length;
+  const initial = current && isValidFolderPath(current) && folders.some(f => f.path === current)
+    ? current
+    : writable[0]?.path ?? '__new';
+
+  const [target, setTarget] = useState<string>(initial);
   const [newName, setNewName] = useState('');
   const [list, setList] = useState<Up[]>([]);
   const [running, setRunning] = useState(false);
@@ -183,16 +194,23 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
   useEffect(() => { listRef.current = list; }, [list]);
 
   const creatingNew = target === '__new';
-  const cleanNew = newName.trim().replace(/[\\/]+/g, '-').slice(0, 60);
-  const folderPath = creatingNew ? (cleanNew ? `/${cleanNew}` : '') : target;
+  const newSafe = safeFolderName(newName);
+  const folderPath = creatingNew ? (newSafe ? `/${newSafe}` : '') : target;
 
   const add = (files: FileList | File[]) => {
-    const arr: Up[] = Array.from(files).map(f => ({
-      key: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
-      file: f,
-      progress: 0,
-      state: 'queued'
-    }));
+    const arr: Up[] = Array.from(files).map(f => {
+      const isVideo = f.type.startsWith('video/');
+      const limit = isVideo ? MAX_VIDEO_BYTES : MAX_OTHER_BYTES;
+      const tooBig = f.size > limit;
+      return {
+        key: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
+        file: f,
+        progress: 0,
+        state: tooBig ? 'error' : 'queued',
+        error: tooBig ? `Too big — the free plan allows ${isVideo ? '100' : '25'} MB` : undefined,
+        blocked: tooBig
+      };
+    });
     setList(prev => [...prev, ...arr]);
   };
 
@@ -201,7 +219,7 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
 
   async function start() {
     if (creatingNew && !folderPath) return;
-    const queue = listRef.current.filter(u => u.state === 'queued' || u.state === 'error');
+    const queue = listRef.current.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error'));
     if (!queue.length) return;
     setRunning(true);
     queue.forEach(u => patch(u.key, { state: 'queued', progress: 0, error: undefined }));
@@ -239,9 +257,10 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
     if (ok) onUploaded(folderPath, creatingNew);
   }
 
-  const pending = list.filter(u => u.state === 'queued' || u.state === 'error').length;
+  const pending = list.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error')).length;
   const doneCount = list.filter(u => u.state === 'done').length;
-  const failedCount = list.filter(u => u.state === 'error').length;
+  const failedCount = list.filter(u => !u.blocked && u.state === 'error').length;
+  const blockedCount = list.filter(u => u.blocked).length;
 
   return (
     <div className="gm" onClick={() => { if (!running) onClose(); }}>
@@ -251,14 +270,30 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
         <div className="field">
           <label>Into folder</label>
           <select value={target} onChange={e => setTarget(e.target.value)} disabled={running}>
-            {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+            {folders.map(f => {
+              const ok = isValidFolderPath(f.path);
+              return (
+                <option key={f.path} value={f.path} disabled={!ok}>
+                  {f.name}{ok ? '' : ' — rename to upload'}
+                </option>
+              );
+            })}
             <option value="__new">+ New folder…</option>
           </select>
+          {hasUnwritable && (
+            <span className="muted">
+              Folders with spaces or commas can't receive uploads — rename them in Settings → Folders.
+            </span>
+          )}
         </div>
+
         {creatingNew && (
           <div className="field">
             <label>New folder name</label>
             <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. 13 Dec 2026" disabled={running} />
+            {newName && (
+              <span className="muted">Will be created as “{newSafe || '…'}”</span>
+            )}
           </div>
         )}
 
@@ -270,6 +305,7 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
           onDrop={e => { e.preventDefault(); setDrag(false); if (!running && e.dataTransfer.files.length) add(e.dataTransfer.files); }}
         >
           Drop images, videos or audio here — or tap to choose
+          <br /><span className="muted">Up to 25 MB per image or audio file, 100 MB per video</span>
           <input
             ref={inputRef}
             type="file"
@@ -286,7 +322,7 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
               <div className={`upitem${u.state === 'done' ? ' done' : ''}`} key={u.key}>
                 <span className="nm" title={u.file.name}>{u.file.name}</span>
                 <span className={`st${u.state === 'done' ? ' ok' : u.state === 'error' ? ' bad' : ''}`}>
-                  {u.state === 'done' ? '✓' : u.state === 'error' ? 'failed'
+                  {u.state === 'done' ? '✓' : u.state === 'error' ? (u.blocked ? 'too big' : 'failed')
                     : u.state === 'uploading' ? `${Math.round(u.progress * 100)}%` : fmtSize(u.file.size)}
                 </span>
                 <span className="bar"><i style={{ width: `${Math.round(u.progress * 100)}%` }} /></span>
@@ -298,7 +334,10 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
 
         {list.length > 0 && (
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            {doneCount} uploaded{failedCount ? ` · ${failedCount} failed` : ''}{pending ? ` · ${pending} waiting` : ''}
+            {doneCount} uploaded
+            {failedCount ? ` · ${failedCount} failed` : ''}
+            {blockedCount ? ` · ${blockedCount} too big` : ''}
+            {pending - failedCount > 0 ? ` · ${pending - failedCount} waiting` : ''}
             {running && ' — keep this window open'}
           </p>
         )}
@@ -368,7 +407,7 @@ function ReportSheet({ item, onClose }: { item: Item; onClose: () => void }) {
               {REASONS.map(r => (
                 <label key={r.key} className={`ropt${reason === r.key ? ' on' : ''}`}>
                   <input type="radio" name="reason" checked={reason === r.key} onChange={() => setReason(r.key)} />
-                  {r.label}
+                  <span>{r.label}</span>
                 </label>
               ))}
             </div>
@@ -550,7 +589,7 @@ export default function GalleryPage() {
     if (!restricted) return;
     const block = (e: Event) => {
       const t = e.target as HTMLElement | null;
-      if (t && t.closest && t.closest('textarea, input')) return; // let them type a report
+      if (t && t.closest && t.closest('textarea, input')) return;
       e.preventDefault();
     };
     const keys = (e: KeyboardEvent) => {
@@ -681,7 +720,6 @@ export default function GalleryPage() {
 
       if (res.status === 401) { kick(); return; }
       if (res.status === 403) {
-        // access to this folder was taken away; fall back to one still allowed
         skipRef.current = null;
         void reloadFolders();
         return;
@@ -941,18 +979,15 @@ export default function GalleryPage() {
 
   /* ---------------- upload finished ---------------- */
   function onUploaded(target: string, isNew: boolean) {
-    if (isNew || target !== folder) {
-      void reloadFolders(target);
-    } else {
-      setReloadTick(t => t + 1);
-    }
+    if (isNew || target !== folder) void reloadFolders(target);
+    else setReloadTick(t => t + 1);
   }
 
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm || reportFor) return; // dialogs own the keyboard
+      if (confirm || reportFor) return;
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
@@ -1165,9 +1200,7 @@ export default function GalleryPage() {
               </button>
             )}
             {!isAdmin && (
-              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(current); }} title="Report">
-                ⚑
-              </button>
+              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(current); }} title="Report">⚑</button>
             )}
             {isAdmin && (
               <button
@@ -1263,12 +1296,7 @@ export default function GalleryPage() {
       )}
 
       {uploadOpen && (
-        <UploadSheet
-          folders={folders}
-          current={folder}
-          onClose={() => setUploadOpen(false)}
-          onUploaded={onUploaded}
-        />
+        <UploadSheet folders={folders} current={folder} onClose={() => setUploadOpen(false)} onUploaded={onUploaded} />
       )}
 
       {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}

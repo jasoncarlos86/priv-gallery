@@ -11,6 +11,11 @@ body {
 .wrap { padding: 0 16px 16px; }
 .muted { opacity: .55; font-size: 12px; }
 code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: #ffffff12; padding: 1px 5px; border-radius: 4px; }
+.hint {
+  font-size: 13px; line-height: 1.5; margin: 0 0 14px; padding: 10px 12px;
+  background: #d2992214; border: 1px solid #d2992240; border-radius: 10px; color: #e8d29a;
+}
+.warn-text { color: #e3b341; font-size: 11px; }
 
 /* ================= buttons ================= */
 .btn {
@@ -229,9 +234,12 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 }
 .thumbs-preview .tp { display: grid; place-items: center; background: #2a2a2a; font-size: 20px; }
 
+/* text-like fields only: radios and checkboxes keep their native size */
 .field { display: grid; gap: 5px; margin-bottom: 12px; }
-.field label { font-size: 12px; opacity: .7; }
-.field input, .field select, .field textarea {
+.field > label { font-size: 12px; opacity: .7; }
+.field input:not([type="radio"]):not([type="checkbox"]),
+.field select,
+.field textarea {
   padding: 8px 10px; border-radius: 8px; border: 1px solid #444;
   background: #121212; color: #eee; font: 14px system-ui; width: 100%;
 }
@@ -239,20 +247,31 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .field select:disabled { opacity: .45; }
 .field-row { display: flex; gap: 6px; }
 .field-row input { flex: 1; min-width: 0; }
+
+input[type="radio"], input[type="checkbox"] {
+  width: 16px; height: 16px; margin: 0; flex: 0 0 auto; accent-color: #1f6feb; cursor: pointer;
+}
+
 .cred {
   background: #121212; border: 1px solid #333; border-radius: 8px; padding: 10px 12px;
   font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.7; word-break: break-all;
 }
 .check-row {
-  display: flex; gap: 8px; align-items: flex-start; font-size: 13px;
-  margin: 0 0 12px; cursor: pointer; line-height: 1.4;
+  display: flex; gap: 9px; align-items: flex-start; font-size: 13px;
+  margin: 0 0 12px; cursor: pointer; line-height: 1.4; opacity: 1;
 }
-.check-row input { margin-top: 2px; }
+.check-row input { margin-top: 1px; }
+.radios { display: grid; gap: 2px; }
+.radios .check-row { margin: 0 0 8px; }
+
+.progress { display: grid; gap: 6px; margin: 4px 0 2px; }
+.progress-bar { height: 6px; background: #ffffff14; border-radius: 3px; overflow: hidden; }
+.progress-bar i { display: block; height: 100%; background: #1f6feb; transition: width .25s; }
 
 /* ================= upload ================= */
 .drop {
-  border: 2px dashed #3a3a3a; border-radius: 12px; padding: 24px 14px; text-align: center;
-  cursor: pointer; color: #aaa; font-size: 13px; margin-bottom: 12px;
+  border: 2px dashed #3a3a3a; border-radius: 12px; padding: 22px 14px; text-align: center;
+  cursor: pointer; color: #aaa; font-size: 13px; margin-bottom: 12px; line-height: 1.7;
 }
 .drop:hover { border-color: #555; }
 .drop.on { border-color: #1f6feb; background: #1f6feb14; color: #fff; }
@@ -273,7 +292,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 /* ================= report sheet ================= */
 .ropts { display: grid; gap: 6px; margin-bottom: 12px; }
 .ropt {
-  display: flex; gap: 9px; align-items: center; padding: 10px 12px;
+  display: flex; gap: 10px; align-items: center; padding: 10px 12px;
   border: 1px solid #333; border-radius: 9px; cursor: pointer; font-size: 13px;
 }
 .ropt.on { border-color: #1f6feb; background: #1f6feb14; }
@@ -299,7 +318,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 }
 .umain { flex: 1 1 220px; min-width: 0; }
 .uname { font-weight: 600; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.umeta { font-size: 12px; opacity: .6; margin-top: 3px; }
+.umeta { font-size: 12px; opacity: .6; margin-top: 3px; word-break: break-all; }
 .uacts { display: flex; gap: 6px; flex-wrap: wrap; }
 .uacts .btn { padding: 5px 10px; font-size: 12px; }
 .pill { font: 600 10px/1 system-ui; padding: 4px 8px; border-radius: 999px; }
@@ -312,7 +331,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   padding: 10px 12px; background: #141414; border: 1px solid #333; border-radius: 8px;
   max-height: 34dvh; overflow: auto;
 }
-.fopt { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; padding: 4px 0; }
+.fopt { display: flex; gap: 9px; align-items: center; font-size: 13px; cursor: pointer; padding: 4px 0; }
 .fpick-acts { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 6px; }
 .fpick-acts .btn { padding: 4px 10px; font-size: 12px; }
 
