@@ -1,0 +1,81 @@
+import ImageKit from 'imagekit';
+
+export const TRASH = '/_trash';
+
+export type Media = 'image' | 'video' | 'audio' | 'other';
+export type IKFile = {
+  fileId: string;
+  name: string;
+  filePath: string;
+  fileType: string;
+  mime?: string;
+  type?: string;
+  folderPath?: string;
+  size?: number;
+  createdAt?: string;
+};
+
+let cached: ImageKit | null = null;
+
+export function ikClient(): ImageKit | null {
+  if (cached) return cached;
+  const publicKey = process.env.IMAGEKIT_PUBLIC_KEY;
+  const privateKey = process.env.IMAGEKIT_PRIVATE_KEY;
+  const urlEndpoint = process.env.IMAGEKIT_URL_ENDPOINT;
+  if (!publicKey || !privateKey || !urlEndpoint) return null;
+  cached = new ImageKit({ publicKey, privateKey, urlEndpoint });
+  return cached;
+}
+
+/** Loosely typed handle for calls whose SDK typings vary between versions. */
+export type IKExtra = {
+  getFileDetails(fileId: string): Promise<unknown>;
+  moveFile(opts: { sourceFilePath: string; destinationPath: string }): Promise<unknown>;
+  createFolder(opts: { folderName: string; parentFolderPath: string }): Promise<unknown>;
+  deleteFolder(folderPath: string): Promise<unknown>;
+  deleteFile(fileId: string): Promise<unknown>;
+  purgeCache(url: string): Promise<unknown>;
+};
+export const ikx = (ik: ImageKit) => ik as unknown as IKExtra;
+
+export const errMsg = (e: unknown): string =>
+  e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : 'failed';
+
+const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i;
+const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|ogv)$/i;
+
+export function mediaOf(f: { fileType?: string; mime?: string; name?: string; filePath?: string }): Media {
+  if (f.fileType === 'image') return 'image';
+  const mime = (f.mime || '').toLowerCase();
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime.startsWith('video/')) return 'video';
+  const n = f.name || f.filePath || '';
+  if (AUDIO_EXT.test(n)) return 'audio';
+  if (VIDEO_EXT.test(n)) return 'video';
+  return 'other';
+}
+
+export const cleanPath = (p: string): string => {
+  const t = (p || '').trim();
+  if (!t || t === '/') return '';
+  return '/' + t.replace(/^\/+|\/+$/g, '');
+};
+
+export const isTrashPath = (p: string | undefined | null): boolean =>
+  !!p && (p === TRASH || p.startsWith(TRASH + '/'));
+
+export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
+  return {
+    thumb:
+      media === 'image'
+        ? ik.url({ path: filePath, transformation: [{ width: '320', quality: '55' }] })
+        : media === 'video'
+          ? ik.url({ path: `${filePath}/ik-thumbnail.jpg`, transformation: [{ width: '320', quality: '55' }] })
+          : '',
+    view:
+      media === 'image'
+        ? ik.url({ path: filePath, transformation: [{ width: '1600', quality: '80' }] })
+        : ik.url({ path: filePath }),
+    original: ik.url({ path: filePath })
+  };
+}

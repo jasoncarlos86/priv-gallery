@@ -25,6 +25,7 @@ let ready: Promise<void> | null = null;
 export function ensureSchema(): Promise<void> {
   if (!ready) {
     ready = (async () => {
+      /* users */
       await q`
         CREATE TABLE IF NOT EXISTS gallery_users (
           id              SERIAL PRIMARY KEY,
@@ -38,8 +39,44 @@ export function ensureSchema(): Promise<void> {
           created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
           last_login      TIMESTAMPTZ
         )`;
-      // added later: view-only users
       await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS restricted BOOLEAN NOT NULL DEFAULT false`;
+
+      /* brute-force protection */
+      await q`
+        CREATE TABLE IF NOT EXISTS login_attempts (
+          id       BIGSERIAL PRIMARY KEY,
+          username TEXT NOT NULL,
+          ip       TEXT NOT NULL,
+          ok       BOOLEAN NOT NULL,
+          at       TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
+      await q`CREATE INDEX IF NOT EXISTS login_attempts_user_ip_at ON login_attempts (username, ip, at)`;
+      await q`CREATE INDEX IF NOT EXISTS login_attempts_ip_at ON login_attempts (ip, at)`;
+
+      /* audit trail */
+      await q`
+        CREATE TABLE IF NOT EXISTS activity_log (
+          id     BIGSERIAL PRIMARY KEY,
+          at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+          actor  TEXT,
+          action TEXT NOT NULL,
+          target TEXT,
+          ip     TEXT,
+          detail TEXT
+        )`;
+      await q`CREATE INDEX IF NOT EXISTS activity_log_at ON activity_log (at DESC)`;
+
+      /* trash bookkeeping (files themselves live in ImageKit /_trash) */
+      await q`
+        CREATE TABLE IF NOT EXISTS trash (
+          file_id       TEXT PRIMARY KEY,
+          name          TEXT NOT NULL,
+          original_path TEXT NOT NULL,
+          trash_path    TEXT NOT NULL,
+          media         TEXT,
+          deleted_by    TEXT,
+          deleted_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

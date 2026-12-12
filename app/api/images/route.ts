@@ -1,23 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import ImageKit from 'imagekit';
 import { getViewer } from '@/lib/users';
+import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, type IKFile } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type IKFile = {
-  fileId: string;
-  name: string;
-  filePath: string;
-  fileType: string;
-  mime?: string;
-  type?: string;
-  folderPath?: string;
-  size?: number;
-  createdAt?: string;
-};
 type Kind = 'all' | 'image' | 'video' | 'audio';
-type Media = 'image' | 'video' | 'audio' | 'other';
 
 const SORTS: Record<string, string> = {
   newest: 'DESC_CREATED',
@@ -28,39 +16,11 @@ const SORTS: Record<string, string> = {
   smallest: 'ASC_SIZE'
 };
 
-const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i;
-const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|ogv)$/i;
-
-// ImageKit calls everything that isn't an image "non-image", so we tell them apart ourselves
-function mediaOf(f: IKFile): Media {
-  if (f.fileType === 'image') return 'image';
-  const mime = (f.mime || '').toLowerCase();
-  if (mime.startsWith('audio/')) return 'audio';
-  if (mime.startsWith('video/')) return 'video';
-  const n = f.name || f.filePath || '';
-  if (AUDIO_EXT.test(n)) return 'audio';
-  if (VIDEO_EXT.test(n)) return 'video';
-  return 'other';
-}
-
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
-function client() {
-  const publicKey = process.env.IMAGEKIT_PUBLIC_KEY;
-  const privateKey = process.env.IMAGEKIT_PRIVATE_KEY;
-  const urlEndpoint = process.env.IMAGEKIT_URL_ENDPOINT;
-  if (!publicKey || !privateKey || !urlEndpoint) return null;
-  return new ImageKit({ publicKey, privateKey, urlEndpoint });
-}
-
-const clean = (p: string) => {
-  const t = (p || '').trim();
-  if (!t || t === '/') return '';
-  return '/' + t.replace(/^\/+|\/+$/g, '');
-};
-
+// never show anything that's in the trash
 const matches = (f: IKFile, kind: Kind) =>
-  f.type !== 'folder' && (kind === 'all' || mediaOf(f) === kind);
+  f.type !== 'folder' && !isTrashPath(f.filePath) && (kind === 'all' || mediaOf(f) === kind);
 
 export async function GET(req: NextRequest) {
   let restricted = false;
@@ -73,10 +33,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 
-  const ik = client();
+  const ik = ikClient();
   if (!ik) return NextResponse.json({ error: 'ImageKit keys are not configured' }, { status: 500 });
 
-  const root = clean(process.env.IMAGEKIT_FOLDER || '/');
+  const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
 
   /* ---- folder list ---- */
@@ -87,7 +47,8 @@ export async function GET(req: NextRequest) {
       } as never)) as unknown as IKFile[];
       const folders = raw
         .filter(f => f.type === 'folder')
-        .map(f => ({ name: f.name, path: clean(f.folderPath || `${root}/${f.name}`) }));
+        .map(f => ({ name: f.name, path: cleanPath(f.folderPath || `${root}/${f.name}`) }))
+        .filter(f => !isTrashPath(f.path));
       return NextResponse.json({ folders }, noStore);
     } catch (e) {
       console.error('[imagekit folders]', e instanceof Error ? e.message : e);
@@ -95,8 +56,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const asked = clean(searchParams.get('folder') || '');
-  const folder = asked && asked.startsWith(root) ? asked : root;
+  const asked = cleanPath(searchParams.get('folder') || '');
+  const folder = asked && asked.startsWith(root) && !isTrashPath(asked) ? asked : root;
   const k = searchParams.get('kind');
   const kind: Kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
   const base = { type: 'file', includeFolder: true, path: folder || '/' };
@@ -147,24 +108,16 @@ export async function GET(req: NextRequest) {
 
     const items = out.map(f => {
       const media = mediaOf(f);
+      const u = urlsFor(ik, f.filePath, media);
       return {
         id: f.fileId,
         name: f.name,
         media,
         size: f.size ?? null,
         created: f.createdAt ?? null,
-        thumb:
-          media === 'image'
-            ? ik.url({ path: f.filePath, transformation: [{ width: '320', quality: '55' }] })
-            : media === 'video'
-              ? ik.url({ path: `${f.filePath}/ik-thumbnail.jpg`, transformation: [{ width: '320', quality: '55' }] })
-              : '',
-        view:
-          media === 'image'
-            ? ik.url({ path: f.filePath, transformation: [{ width: '1600', quality: '80' }] })
-            : ik.url({ path: f.filePath }),
-        // view-only users never receive the full-size original
-        original: restricted ? '' : ik.url({ path: f.filePath })
+        thumb: u.thumb,
+        view: u.view,
+        original: restricted ? '' : u.original
       };
     });
 

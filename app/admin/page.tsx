@@ -1,8 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { DURATIONS, type ExpireAction } from '@/lib/durations';
+
+type Tab = 'users' | 'activity' | 'trash';
+type Media = 'image' | 'video' | 'audio' | 'other';
 
 type U = {
   id: number;
@@ -13,6 +16,29 @@ type U = {
   createdAt: string | null;
   lastLogin: string | null;
   restricted: boolean;
+};
+
+type Ev = {
+  id: number;
+  at: string;
+  actor: string | null;
+  action: string;
+  target: string | null;
+  ip: string | null;
+  detail: string | null;
+};
+type Lock = { username: string; ip: string; n: number; until: string };
+
+type TItem = {
+  id: string;
+  name: string;
+  from: string;
+  media: Media;
+  thumb: string;
+  view: string;
+  deletedAt: string;
+  deletedBy: string | null;
+  daysLeft: number;
 };
 
 type Modal =
@@ -58,7 +84,9 @@ async function copy(text: string) {
   }
 }
 
-/* ------------------------------------------------------------------ */
+/* ================================================================== */
+/*  shared bits                                                        */
+/* ================================================================== */
 
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   useEffect(() => {
@@ -113,9 +141,52 @@ function PasswordField({ value, setValue }: { value: string; setValue: (v: strin
   );
 }
 
-/* ------------------------------------------------------------------ */
+/* ================================================================== */
+/*  page shell with tabs                                               */
+/* ================================================================== */
 
 export default function AdminPage() {
+  const [tab, setTab] = useState<Tab>('users');
+
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'activity' || t === 'trash') setTab(t);
+  }, []);
+
+  const switchTab = (t: Tab) => {
+    setTab(t);
+    const u = new URL(window.location.href);
+    if (t === 'users') u.searchParams.delete('tab'); else u.searchParams.set('tab', t);
+    window.history.replaceState(null, '', u);
+  };
+
+  return (
+    <main className="wrap">
+      <div className="top">
+        <h1>Settings</h1>
+        <Link href="/gallery" className="btn" style={{ marginLeft: 'auto' }}>← Gallery</Link>
+      </div>
+
+      <div className="tabs" role="tablist">
+        {(['users', 'activity', 'trash'] as Tab[]).map(t => (
+          <button key={t} className="tab" role="tab" aria-selected={tab === t} onClick={() => switchTab(t)}>
+            {t === 'users' ? 'Users' : t === 'activity' ? 'Activity' : 'Trash'}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'users' && <UsersPanel />}
+      {tab === 'activity' && <ActivityPanel />}
+      {tab === 'trash' && <TrashPanel />}
+    </main>
+  );
+}
+
+/* ================================================================== */
+/*  USERS                                                              */
+/* ================================================================== */
+
+function UsersPanel() {
   const [users, setUsers] = useState<U[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -158,12 +229,12 @@ export default function AdminPage() {
   }
 
   return (
-    <main className="wrap">
-      <div className="top">
-        <h1>Users</h1>
-        <span className="muted">{users.length}</span>
-        <Link href="/gallery" className="btn" style={{ marginLeft: 'auto' }}>← Gallery</Link>
-        <button className="btn btn-primary" onClick={() => setModal({ kind: 'create' })}>+ New user</button>
+    <>
+      <div className="tools">
+        <span className="muted">{users.length} user{users.length === 1 ? '' : 's'}</span>
+        <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={() => setModal({ kind: 'create' })}>
+          + New user
+        </button>
       </div>
 
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
@@ -246,11 +317,9 @@ export default function AdminPage() {
       {modal?.kind === 'shown' && (
         <Shown username={modal.username} password={modal.password} title={modal.title} onClose={close} />
       )}
-    </main>
+    </>
   );
 }
-
-/* ------------------------------------------------------------------ */
 
 function CreateUser({ onClose, onDone }: { onClose: () => void; onDone: (u: string, p: string) => Promise<void> }) {
   const [username, setUsername] = useState('');
@@ -410,5 +479,266 @@ function Shown({ username, password, title, onClose }: { username: string; passw
         <button className="btn btn-primary" onClick={onClose}>Done</button>
       </div>
     </Sheet>
+  );
+}
+
+/* ================================================================== */
+/*  ACTIVITY                                                           */
+/* ================================================================== */
+
+const LABEL: Record<string, string> = {
+  login: 'signed in',
+  login_failed: 'failed to sign in',
+  logout: 'signed out',
+  user_create: 'created user',
+  user_delete: 'deleted user',
+  user_password: 'reset the password of',
+  user_suspend: 'suspended',
+  user_unsuspend: 'unsuspended',
+  user_expiry: 'changed the expiry of',
+  user_restrict: 'changed view-only for',
+  file_trash: 'moved to trash',
+  file_restore: 'restored from trash',
+  file_purge: 'permanently deleted',
+  trash_empty: 'emptied the trash —',
+  unlock: 'cleared the lockout for'
+};
+
+const FILTERS: { key: string; label: string; match: (a: string) => boolean }[] = [
+  { key: 'all', label: 'All', match: () => true },
+  { key: 'logins', label: 'Sign-ins', match: a => a === 'login' || a === 'logout' || a === 'login_failed' },
+  { key: 'failed', label: 'Failed', match: a => a === 'login_failed' },
+  { key: 'users', label: 'Users', match: a => a.startsWith('user_') || a === 'unlock' },
+  { key: 'files', label: 'Files', match: a => a.startsWith('file_') || a === 'trash_empty' }
+];
+
+const isAdminAction = (a: string) =>
+  a.startsWith('user_') || a.startsWith('file_') || a === 'trash_empty' || a === 'unlock';
+
+function ActivityPanel() {
+  const [events, setEvents] = useState<Ev[]>([]);
+  const [locks, setLocks] = useState<Lock[]>([]);
+  const [filter, setFilter] = useState('all');
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const d = await api<{ events: Ev[]; locks: Lock[] }>('/api/admin/activity');
+      setEvents(d.events);
+      setLocks(d.locks);
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const t = setInterval(() => void refresh(), 30000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  async function unlock(l: Lock) {
+    try {
+      await api('/api/admin/activity', {
+        method: 'POST',
+        body: JSON.stringify({ op: 'unlock', username: l.username, ip: l.ip })
+      });
+      await refresh();
+    } catch (e) { setErr((e as Error).message); }
+  }
+
+  const shown = useMemo(() => {
+    const f = FILTERS.find(x => x.key === filter) ?? FILTERS[0];
+    return events.filter(e => f.match(e.action));
+  }, [events, filter]);
+
+  return (
+    <>
+      {locks.length > 0 && (
+        <div className="lockbox">
+          <b>Locked out right now</b>
+          {locks.map(l => (
+            <div className="row" key={l.username + l.ip}>
+              <span>
+                <b>{l.username}</b> from <code>{l.ip}</code> · {l.n} wrong tries · until{' '}
+                {new Date(l.until).toLocaleTimeString()}
+              </span>
+              <button className="btn" onClick={() => void unlock(l)}>Unlock</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="tools">
+        <div className="seg" role="group" aria-label="Filter">
+          {FILTERS.map(f => (
+            <button key={f.key} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>{f.label}</button>
+          ))}
+        </div>
+        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
+      </div>
+
+      {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
+
+      {loading ? (
+        <p className="muted">Loading…</p>
+      ) : shown.length === 0 ? (
+        <p className="muted">Nothing here yet.</p>
+      ) : (
+        <div className="alist">
+          {shown.map(e => (
+            <div
+              key={e.id}
+              className={`arow${e.action === 'login_failed' ? ' bad' : ''}${isAdminAction(e.action) ? ' admin' : ''}`}
+            >
+              <span className="t">{when(e.at)}</span>
+              <span>
+                <b>{e.actor || '—'}</b>{' '}
+                <span className="what">{LABEL[e.action] || e.action}</span>
+                {e.target ? <> <b>{e.target}</b></> : null}
+                {e.detail ? <span className="muted"> · {e.detail}</span> : null}
+              </span>
+              <span className="ip">{e.ip}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="muted" style={{ marginTop: 14 }}>Showing the latest 300 events. Older than 90 days are removed.</p>
+    </>
+  );
+}
+
+/* ================================================================== */
+/*  TRASH                                                              */
+/* ================================================================== */
+
+function TrashThumb({ t }: { t: TItem }) {
+  const [failed, setFailed] = useState(false);
+  if (t.media === 'audio' || t.media === 'other' || (!t.thumb && t.media !== 'video')) {
+    return (
+      <div className={`ph${t.media === 'audio' ? ' ph-audio' : ''}`}>
+        <span className="ph-ico">{t.media === 'audio' ? '♪' : '📄'}</span>
+      </div>
+    );
+  }
+  if (t.media === 'video' && (failed || !t.thumb)) {
+    return <video src={`${t.view}#t=0.5`} preload="metadata" muted playsInline />;
+  }
+  if (failed) {
+    return <div className="ph"><span className="ph-ico">⚠</span></div>;
+  }
+  return <img src={t.thumb} alt="" loading="lazy" onError={() => setFailed(true)} />;
+}
+
+function TrashPanel() {
+  const [items, setItems] = useState<TItem[]>([]);
+  const [days, setDays] = useState(30);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [confirm, setConfirm] = useState<{ op: 'purge' | 'empty'; ids: string[] } | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const d = await api<{ items: TItem[]; retentionDays: number }>('/api/admin/trash');
+      setItems(d.items);
+      setDays(d.retentionDays);
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  async function act(op: 'restore' | 'purge' | 'empty', ids: string[]) {
+    setBusy(true);
+    try {
+      const d = await api<{ done: string[]; failed: { id: string; error: string }[] }>('/api/admin/trash', {
+        method: 'POST',
+        body: JSON.stringify({ op, ids })
+      });
+      if (d.failed?.length) {
+        setErr(`${d.failed.length} could not be ${op === 'restore' ? 'restored' : 'deleted'}: ${d.failed[0].error}`);
+      } else {
+        setErr('');
+      }
+      await refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
+  }
+
+  return (
+    <>
+      <div className="tools">
+        <span className="muted">
+          {items.length} in trash · removed for good after {days} days
+        </span>
+        <span style={{ marginLeft: 'auto' }} />
+        <button className="btn" disabled={!items.length || busy} onClick={() => void act('restore', items.map(i => i.id))}>
+          Restore all
+        </button>
+        <button className="btn btn-danger" disabled={!items.length || busy} onClick={() => setConfirm({ op: 'empty', ids: [] })}>
+          Empty trash
+        </button>
+      </div>
+
+      {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
+
+      {loading ? (
+        <p className="muted">Loading…</p>
+      ) : items.length === 0 ? (
+        <p className="muted">Trash is empty.</p>
+      ) : (
+        <div className="tgrid">
+          {items.map(t => (
+            <div className="titem" key={t.id}>
+              <div className="tmedia"><TrashThumb t={t} /></div>
+              <div className="tbody">
+                <span className="tname" title={t.name}>{t.name}</span>
+                <span className="muted">from {t.from === '/' ? 'root' : t.from}</span>
+                <span className="muted">
+                  {t.daysLeft} day{t.daysLeft === 1 ? '' : 's'} left
+                  {t.deletedBy ? ` · by ${t.deletedBy}` : ''}
+                </span>
+              </div>
+              <div className="tacts">
+                <button className="btn" disabled={busy} onClick={() => void act('restore', [t.id])}>Restore</button>
+                <button className="btn btn-danger" disabled={busy} onClick={() => setConfirm({ op: 'purge', ids: [t.id] })}>
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {confirm && (
+        <Sheet
+          title={confirm.op === 'empty' ? `Empty the trash (${items.length})?` : 'Delete this file forever?'}
+          onClose={() => { if (!busy) setConfirm(null); }}
+        >
+          <p className="muted" style={{ margin: 0 }}>
+            This removes the files from ImageKit for good. It cannot be undone.
+          </p>
+          <div className="gm-acts">
+            <button className="btn" onClick={() => setConfirm(null)} disabled={busy}>Cancel</button>
+            <button className="btn btn-danger" disabled={busy} onClick={() => void act(confirm.op, confirm.ids)}>
+              {busy ? 'Deleting…' : 'Delete forever'}
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
   );
 }

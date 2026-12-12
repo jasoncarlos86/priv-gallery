@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
-import { isAdminRequest, sweep, publicUser, isEnvAdmin, type UserRow } from '@/lib/users';
+import { getViewer, sweep, publicUser, isEnvAdmin, type UserRow } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
-import { expiryFrom } from '@/lib/durations';
+import { expiryFrom, DURATIONS } from '@/lib/durations';
+import { logEvent } from '@/lib/log';
+import { clientIp } from '@/lib/ip';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,9 +13,14 @@ const NAME_RE = /^[a-z0-9._-]{3,32}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
+async function adminName(req: NextRequest): Promise<string | null> {
+  const v = await getViewer(req);
+  return v?.role === 'admin' ? v.username : null;
+}
+
 export async function GET(req: NextRequest) {
   try {
-    if (!(await isAdminRequest(req))) return fail('forbidden', 403);
+    if (!(await adminName(req))) return fail('forbidden', 403);
     await ensureSchema();
     await sweep();
     const rows = await q<UserRow>`SELECT * FROM gallery_users ORDER BY created_at DESC`;
@@ -26,14 +33,16 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!(await isAdminRequest(req))) return fail('forbidden', 403);
+    const admin = await adminName(req);
+    if (!admin) return fail('forbidden', 403);
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const username = String(body?.username ?? '').trim().toLowerCase();
     const password = String(body?.password ?? '');
     const action = body?.action === 'delete' ? 'delete' : 'suspend';
     const restricted = body?.restricted === true;
-    const exp = expiryFrom(String(body?.duration ?? 'never'));
+    const durationKey = String(body?.duration ?? 'never');
+    const exp = expiryFrom(durationKey);
 
     if (!NAME_RE.test(username)) return fail('Username: 3–32 characters, only a–z 0–9 . _ -');
     if (password.length < 6 || password.length > 128) return fail('Password must be at least 6 characters');
@@ -46,6 +55,17 @@ export async function POST(req: NextRequest) {
       INSERT INTO gallery_users (username, salt, hash, expires_at, expire_action, restricted)
       VALUES (${username}, ${salt}, ${hash}, ${exp.at}, ${action}, ${restricted})
       RETURNING *`;
+
+    const label = DURATIONS.find(d => d.key === durationKey)?.label ?? durationKey;
+    await logEvent({
+      actor: admin,
+      action: 'user_create',
+      target: username,
+      ip: clientIp(req),
+      detail: [label === 'Unlimited' ? 'no expiry' : `${label}, then ${action}`, restricted ? 'view-only' : '']
+        .filter(Boolean).join(' · ')
+    });
+
     return NextResponse.json({ user: publicUser(rows[0]) }, noStore);
   } catch (e) {
     if ((e as { code?: string }).code === '23505') return fail('That username already exists', 409);
