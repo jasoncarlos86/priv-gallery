@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, type IKFile } from '@/lib/imagekit';
+import { getCachedCount, setCachedCount } from '@/lib/counts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,7 +61,6 @@ export async function GET(req: NextRequest) {
   const asked = cleanPath(searchParams.get('folder') || '');
   const folder = asked && asked.startsWith(root) && !isTrashPath(asked) ? asked : root;
 
-  // enforced here, not just hidden in the UI
   if (!canSee(folders, folder || '/')) {
     return NextResponse.json({ error: 'no_access' }, { status: 403 });
   }
@@ -69,8 +69,12 @@ export async function GET(req: NextRequest) {
   const kind: Kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
   const base = { type: 'file', includeFolder: true, path: folder || '/' };
 
-  /* ---- total count ---- */
+  /* ---- total count, cached ---- */
   if (searchParams.get('count') === '1') {
+    const cacheKey = `${folder || '/'}|${kind}`;
+    const hit = await getCachedCount(cacheKey);
+    if (hit !== null) return NextResponse.json({ total: hit, cached: true }, noStore);
+
     try {
       let total = 0;
       let skip = 0;
@@ -81,6 +85,7 @@ export async function GET(req: NextRequest) {
         if (batch.length < page) break;
         skip += page;
       }
+      await setCachedCount(cacheKey, total);
       return NextResponse.json({ total }, noStore);
     } catch (e) {
       console.error('[imagekit count]', e instanceof Error ? e.message : e);

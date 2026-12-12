@@ -3,13 +3,14 @@ import { q, ensureSchema } from '@/lib/db';
 import { getViewer, parseFolders } from '@/lib/users';
 import { ikClient, ikx, cleanPath, isTrashPath, errMsg, type IKFile } from '@/lib/imagekit';
 import { isValidFolderName, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const STEP = 15; // files moved per request, so each call stays short
+const STEP = 15;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
@@ -49,14 +50,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ folders }, noStore);
   } catch (e) {
     console.error('[folders list]', e);
-    return fail('Could not list folders', 500);
+    return fail(`Could not list folders: ${errMsg(e)}`, 500);
   }
 }
 
-/**
- * Rename = create the new folder, move the files across in small batches
- * (the browser keeps calling "step"), then delete the old one and fix references.
- */
 export async function POST(req: NextRequest) {
   try {
     const admin = await adminName(req);
@@ -75,7 +72,7 @@ export async function POST(req: NextRequest) {
     const toName = String(body?.to ?? '').trim();
     if (!isValidFolderName(toName)) return fail('New name may only use letters, numbers, "-" and "_"');
 
-    const parent = from.slice(0, from.lastIndexOf('/')); // '' for a top-level folder
+    const parent = from.slice(0, from.lastIndexOf('/'));
     const toPath = `${parent}/${toName}`;
     if (toPath === from) return fail('That is already the name');
 
@@ -112,8 +109,6 @@ export async function POST(req: NextRequest) {
 
       if (process.env.DATABASE_URL) {
         await ensureSchema();
-
-        // users who were granted the old folder keep access under the new name
         const users = await q<{ id: number; allowed_folders: string | null }>`
           SELECT id, allowed_folders FROM gallery_users WHERE allowed_folders IS NOT NULL`;
         for (const u of users) {
@@ -123,7 +118,6 @@ export async function POST(req: NextRequest) {
             await q`UPDATE gallery_users SET allowed_folders = ${JSON.stringify(next)} WHERE id = ${u.id}`;
           }
         }
-
         await q`UPDATE trash SET original_path = ${toPath} WHERE original_path = ${from}`;
         await q`
           UPDATE reports
@@ -131,6 +125,7 @@ export async function POST(req: NextRequest) {
            WHERE starts_with(file_path, ${from + '/'}::text)`;
       }
 
+      await invalidateCounts();
       await logEvent({
         actor: admin,
         action: 'folder_rename',

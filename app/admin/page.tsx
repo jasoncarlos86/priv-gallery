@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { DURATIONS, type ExpireAction } from '@/lib/durations';
 import { isValidFolderName } from '@/lib/folder-names';
 
-type Tab = 'users' | 'folders' | 'reports' | 'activity' | 'trash';
+type Tab = 'users' | 'folders' | 'reports' | 'activity' | 'trash' | 'usage';
 type Media = 'image' | 'video' | 'audio' | 'other';
 type Folder = { name: string; path: string };
 
@@ -37,6 +37,15 @@ type Rep = {
 
 type FRow = { name: string; path: string; valid: boolean; suggestion: string };
 
+type UsageResp = {
+  dbBytes: number | null;
+  dbLimitBytes: number;
+  counts: { users: number; trash: number; reports: number; activity: number } | null;
+  imagekit: Record<string, number> | null;
+  imagekitError: string | null;
+  period: { start: string; end: string };
+};
+
 type Modal =
   | { kind: 'create' }
   | { kind: 'password'; user: U }
@@ -47,11 +56,14 @@ type Modal =
   | { kind: 'shown'; username: string; password: string; title: string }
   | null;
 
+const USAGE_KEY = 'g.usageChecked';
+const USAGE_EVERY_DAYS = 30;
+
 async function api<T = Record<string, unknown>>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { ...init, headers: { 'Content-Type': 'application/json' } });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) { window.location.href = '/login'; throw new Error('Signed out'); }
-  if (!res.ok) throw new Error((data as { error?: string }).error || 'Request failed');
+  if (!res.ok) throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   return data as T;
 }
 
@@ -74,6 +86,20 @@ function left(iso: string | null, now: number): string | null {
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '');
 const folderName = (p: string) => (p === '/' || !p ? 'root' : p.split('/').filter(Boolean).pop() || p);
+
+const fmtBytes = (b: number) => {
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+};
+
+function usageDue(): boolean {
+  try {
+    const t = Number(localStorage.getItem(USAGE_KEY) || 0);
+    return !t || Date.now() - t > USAGE_EVERY_DAYS * 86_400_000;
+  } catch { return false; }
+}
 
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); }
@@ -211,10 +237,12 @@ export default function AdminPage() {
   const [tab, setTab] = useState<Tab>('users');
   const [folders, setFolders] = useState<Folder[]>([]);
   const [openReports, setOpenReports] = useState(0);
+  const [due, setDue] = useState(false);
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'folders' || t === 'reports' || t === 'activity' || t === 'trash') setTab(t);
+    if (t === 'folders' || t === 'reports' || t === 'activity' || t === 'trash' || t === 'usage') setTab(t);
+    setDue(usageDue());
   }, []);
 
   const loadFolders = useCallback(() => {
@@ -249,7 +277,8 @@ export default function AdminPage() {
     { key: 'folders', label: 'Folders' },
     { key: 'reports', label: 'Reports' },
     { key: 'activity', label: 'Activity' },
-    { key: 'trash', label: 'Trash' }
+    { key: 'trash', label: 'Trash' },
+    { key: 'usage', label: 'Usage' }
   ];
 
   return (
@@ -264,6 +293,7 @@ export default function AdminPage() {
           <button key={t.key} className="tab" role="tab" aria-selected={tab === t.key} onClick={() => switchTab(t.key)}>
             {t.label}
             {t.key === 'reports' && openReports > 0 && <span className="dot">{openReports}</span>}
+            {t.key === 'usage' && due && <span className="dot">!</span>}
           </button>
         ))}
       </div>
@@ -273,6 +303,7 @@ export default function AdminPage() {
       {tab === 'reports' && <ReportsPanel onChange={loadCount} />}
       {tab === 'activity' && <ActivityPanel />}
       {tab === 'trash' && <TrashPanel />}
+      {tab === 'usage' && <UsagePanel onChecked={() => setDue(false)} />}
     </main>
   );
 }
@@ -642,6 +673,7 @@ function FoldersPanel({ onChange }: { onChange: () => void }) {
           {rows.length} folder{rows.length === 1 ? '' : 's'}
           {bad > 0 && ` · ${bad} need${bad === 1 ? 's' : ''} renaming before uploads or restores work`}
         </span>
+        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
       </div>
 
       {bad > 0 && (
@@ -700,7 +732,6 @@ function RenameFolder({ row, onClose, onDone }: { row: FRow; onClose: () => void
   async function go() {
     setBusy(true); setErr(''); setMoved(0);
     try {
-      // for the progress bar
       fetch(`/api/images?count=1&folder=${encodeURIComponent(row.path)}`)
         .then(r => (r.ok ? r.json() : null))
         .then((d: { total?: number | null } | null) => { if (d && typeof d.total === 'number') setTotal(d.total); })
@@ -720,7 +751,7 @@ function RenameFolder({ row, onClose, onDone }: { row: FRow; onClose: () => void
         setMoved(count);
         if (d.failed.length) lastError = `${d.failed[0].name}: ${d.failed[0].error}`;
 
-        if (!d.more && !d.failed.length) break;               // emptied
+        if (!d.more && !d.failed.length) break;
         if (d.moved === 0) {
           if (++stalls >= 2) throw new Error(lastError || 'Some files could not be moved');
         } else {
@@ -1113,6 +1144,128 @@ function TrashPanel() {
           </div>
         </Sheet>
       )}
+    </>
+  );
+}
+
+/* ================================================================== */
+/*  USAGE                                                              */
+/* ================================================================== */
+
+const IK_LABEL: Record<string, string> = {
+  bandwidthBytes: 'Bandwidth used',
+  mediaLibraryStorageBytes: 'Media library storage',
+  originalCacheStorageBytes: 'Original cache storage',
+  videoProcessingUnitsCount: 'Video processing units',
+  extensionUnitsCount: 'Extension units'
+};
+
+function UsagePanel({ onChecked }: { onChecked: () => void }) {
+  const [data, setData] = useState<UsageResp | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [lastChecked, setLastChecked] = useState<number>(0);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await api<UsageResp>('/api/admin/usage'));
+      setErr('');
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    try { setLastChecked(Number(localStorage.getItem(USAGE_KEY) || 0)); } catch {}
+  }, [refresh]);
+
+  function markChecked() {
+    const t = Date.now();
+    try { localStorage.setItem(USAGE_KEY, String(t)); } catch {}
+    setLastChecked(t);
+    onChecked();
+  }
+
+  const dbPct = data?.dbBytes ? Math.min(100, (data.dbBytes / data.dbLimitBytes) * 100) : 0;
+  const daysAgo = lastChecked ? Math.floor((Date.now() - lastChecked) / 86_400_000) : null;
+  const overdue = daysAgo === null || daysAgo > USAGE_EVERY_DAYS;
+
+  return (
+    <>
+      <div className="tools">
+        <span className="muted">
+          {daysAgo === null ? 'Dashboards never reviewed here' : `Dashboards last reviewed ${daysAgo === 0 ? 'today' : `${daysAgo} day${daysAgo === 1 ? '' : 's'} ago`}`}
+        </span>
+        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
+      </div>
+
+      {overdue && (
+        <p className="hint">
+          All three services are on free plans. Once a month, open each dashboard below and check nothing is close to
+          its limit — ImageKit bandwidth usually fills first if videos get watched a lot.
+        </p>
+      )}
+
+      {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
+      {loading && !data && <p className="muted">Loading…</p>}
+
+      {data && (
+        <div className="ucards">
+          <div className="ucard">
+            <div className="uc-title">Database (Neon)</div>
+            {data.dbBytes !== null ? (
+              <>
+                <div className="uc-big">{fmtBytes(data.dbBytes)}</div>
+                <div className="progress-bar"><i style={{ width: `${Math.max(2, dbPct)}%` }} /></div>
+                <div className="muted">{dbPct.toFixed(1)}% of the 1 GB free storage</div>
+              </>
+            ) : (
+              <div className="muted">Not available</div>
+            )}
+            {data.counts && (
+              <div className="uc-list">
+                <span>{data.counts.users} users</span>
+                <span>{data.counts.activity} log entries</span>
+                <span>{data.counts.trash} in trash</span>
+                <span>{data.counts.reports} open reports</span>
+              </div>
+            )}
+          </div>
+
+          <div className="ucard">
+            <div className="uc-title">ImageKit · {data.period.start} → {data.period.end}</div>
+            {data.imagekit && Object.keys(data.imagekit).length > 0 ? (
+              <div className="uc-rows">
+                {Object.entries(data.imagekit).map(([k, v]) => (
+                  <div className="uc-row" key={k}>
+                    <span>{IK_LABEL[k] || k}</span>
+                    <b>{k.endsWith('Bytes') ? fmtBytes(v) : v.toLocaleString()}</b>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="muted">
+                Couldn't read usage from ImageKit{data.imagekitError ? ` (${data.imagekitError})` : ''}. Check the dashboard instead.
+              </div>
+            )}
+            <div className="muted" style={{ marginTop: 6 }}>Compare these with your plan's limits in the ImageKit dashboard.</div>
+          </div>
+        </div>
+      )}
+
+      <div className="ucard" style={{ marginTop: 10 }}>
+        <div className="uc-title">Dashboards</div>
+        <div className="uc-links">
+          <a className="btn" href="https://imagekit.io/dashboard" target="_blank" rel="noopener noreferrer">ImageKit ↗</a>
+          <a className="btn" href="https://console.neon.tech" target="_blank" rel="noopener noreferrer">Neon ↗</a>
+          <a className="btn" href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Vercel ↗</a>
+          <button className="btn btn-primary" onClick={markChecked} style={{ marginLeft: 'auto' }}>✓ I checked them</button>
+        </div>
+      </div>
     </>
   );
 }

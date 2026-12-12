@@ -1,6 +1,7 @@
 import type ImageKit from 'imagekit';
 import { q, ensureSchema } from './db';
 import { ikx, mediaOf, isTrashPath, folderOf, TRASH, type IKFile } from './imagekit';
+import { invalidateCounts } from './counts';
 
 let trashFolderReady = false;
 
@@ -24,7 +25,7 @@ export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): 
   if (isTrashPath(d.filePath)) throw new Error('already in trash');
 
   const from = folderOf(d.filePath);
-  const dest = `${TRASH}/${fileId}`; // one folder per file, so same names never collide
+  const dest = `${TRASH}/${fileId}`;
 
   await x.createFolder({ folderName: fileId, parentFolderPath: TRASH }).catch(() => {});
   await x.moveFile({ sourceFilePath: d.filePath, destinationPath: dest });
@@ -41,5 +42,6 @@ export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): 
     UPDATE reports SET status = 'resolved', resolved_at = now(), resolved_by = ${actor}
      WHERE file_id = ${fileId} AND status = 'open'`;
 
+  await invalidateCounts();
   return d;
 }

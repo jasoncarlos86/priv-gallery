@@ -40,7 +40,6 @@ export function ensureSchema(): Promise<void> {
           last_login      TIMESTAMPTZ
         )`;
       await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS restricted BOOLEAN NOT NULL DEFAULT false`;
-      // JSON array of folder paths; NULL means "every folder"
       await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS allowed_folders TEXT`;
 
       /* brute-force protection */
@@ -68,7 +67,7 @@ export function ensureSchema(): Promise<void> {
         )`;
       await q`CREATE INDEX IF NOT EXISTS activity_log_at ON activity_log (at DESC)`;
 
-      /* trash bookkeeping (files themselves live in ImageKit /_trash) */
+      /* trash bookkeeping */
       await q`
         CREATE TABLE IF NOT EXISTS trash (
           file_id       TEXT PRIMARY KEY,
@@ -96,9 +95,16 @@ export function ensureSchema(): Promise<void> {
           resolved_at TIMESTAMPTZ,
           resolved_by TEXT
         )`;
-      // one open report per person per file
       await q`CREATE UNIQUE INDEX IF NOT EXISTS reports_one_open ON reports (file_id, reporter) WHERE status = 'open'`;
       await q`CREATE INDEX IF NOT EXISTS reports_status_at ON reports (status, created_at DESC)`;
+
+      /* folder counts, so big folders aren't re-counted on every visit */
+      await q`
+        CREATE TABLE IF NOT EXISTS count_cache (
+          key   TEXT PRIMARY KEY,
+          total INT  NOT NULL,
+          at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer } from '@/lib/users';
 import { ikClient, ikx, cleanPath } from '@/lib/imagekit';
+import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** The browser reports back once a batch finishes, for the activity log. */
+/** The browser reports back once a batch finishes. */
 export async function POST(req: NextRequest) {
   try {
     const admin = await adminName(req);
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
     const folder = cleanPath(String(body?.folder ?? '')) || '/';
 
     if (count > 0) {
+      await invalidateCounts();
       await logEvent({
         actor: admin,
         action: 'file_upload',

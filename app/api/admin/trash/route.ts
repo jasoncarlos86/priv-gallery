@@ -6,6 +6,7 @@ import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 import { ikClient, ikx, urlsFor, errMsg, TRASH, type Media } from '@/lib/imagekit';
 import { isValidFolderPath } from '@/lib/folder-names';
+import { invalidateCounts } from '@/lib/counts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,7 +60,6 @@ async function restoreOne(ik: ImageKit, row: TrashRow): Promise<void> {
     throw new Error(`"${nm}" has spaces or symbols ImageKit won't accept — rename it in Settings → Folders, then restore`);
   }
 
-  // the original folder may have been removed since; make sure it exists
   if (dest !== '/') {
     const cut = dest.lastIndexOf('/');
     await x.createFolder({ folderName: dest.slice(cut + 1), parentFolderPath: dest.slice(0, cut) || '/' }).catch(() => {});
@@ -148,6 +148,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (done.length) {
+      if (op === 'restore') await invalidateCounts();
       await logEvent({
         actor: admin,
         action: op === 'restore' ? 'file_restore' : op === 'empty' ? 'trash_empty' : 'file_purge',
