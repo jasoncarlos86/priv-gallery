@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
+import { versionInfo } from '@/lib/versions';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,9 +19,6 @@ const SORTS: Record<string, string> = {
 };
 
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
-
-const matches = (f: IKFile, kind: Kind) =>
-  f.type !== 'folder' && !isTrashPath(f.filePath) && (kind === 'all' || mediaOf(f) === kind);
 
 export async function GET(req: NextRequest) {
   let restricted = false;
@@ -69,6 +67,14 @@ export async function GET(req: NextRequest) {
   const kind: Kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
   const base = { type: 'file', includeFolder: true, path: folder || '/' };
 
+  // secondary versions live behind their main image
+  const vinfo = await versionInfo();
+  const matches = (f: IKFile) =>
+    f.type !== 'folder' &&
+    !isTrashPath(f.filePath) &&
+    !vinfo.hidden.has(f.fileId) &&
+    (kind === 'all' || mediaOf(f) === kind);
+
   /* ---- total count, cached ---- */
   if (searchParams.get('count') === '1') {
     const cacheKey = `${folder || '/'}|${kind}`;
@@ -81,7 +87,7 @@ export async function GET(req: NextRequest) {
       const page = 1000;
       for (let i = 0; i < 50; i++) {
         const batch = (await ik.listFiles({ ...base, skip, limit: page } as never)) as unknown as IKFile[];
-        total += batch.filter(f => matches(f, kind)).length;
+        total += batch.filter(matches).length;
         if (batch.length < page) break;
         skip += page;
       }
@@ -109,7 +115,7 @@ export async function GET(req: NextRequest) {
       let used = 0;
       for (const f of batch) {
         used++;
-        if (matches(f, kind)) {
+        if (matches(f)) {
           out.push(f);
           if (out.length === limit) break;
         }
@@ -129,6 +135,7 @@ export async function GET(req: NextRequest) {
         created: f.createdAt ?? null,
         width: dim(f.width),
         height: dim(f.height),
+        versions: vinfo.sizes.get(f.fileId) ?? null,
         thumb: u.thumb,
         view: u.view,
         original: restricted ? '' : u.original

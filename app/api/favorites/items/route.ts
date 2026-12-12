@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, urlsFor, folderOf, dim, type Media } from '@/lib/imagekit';
+import { versionInfo } from '@/lib/versions';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,6 @@ export async function GET(req: NextRequest) {
     const kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
     const folders = v.folders ?? null;
 
-    /* count */
     if (sp.get('count') === '1') {
       const rows = await q<{ file_path: string }>`
         SELECT i.file_path
@@ -48,7 +48,6 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ total }, noStore);
     }
 
-    /* one page */
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
     const sort = sp.get('sort') || 'newest';
@@ -69,6 +68,7 @@ export async function GET(req: NextRequest) {
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
     const restricted = !!v.restricted;
+    const vinfo = await versionInfo();
 
     const items = rows
       .filter(r => canSee(folders, folderOf(r.file_path)))
@@ -83,6 +83,7 @@ export async function GET(req: NextRequest) {
           created: null,
           width: dim(r.width),
           height: dim(r.height),
+          versions: vinfo.sizes.get(r.file_id) ?? null,
           thumb: u.thumb,
           view: u.view,
           original: restricted ? '' : u.original

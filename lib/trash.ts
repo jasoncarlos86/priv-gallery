@@ -2,6 +2,7 @@ import type ImageKit from 'imagekit';
 import { q, ensureSchema } from './db';
 import { ikx, mediaOf, isTrashPath, folderOf, TRASH, type IKFile } from './imagekit';
 import { invalidateCounts } from './counts';
+import { detachVersion } from './versions';
 
 let trashFolderReady = false;
 
@@ -13,7 +14,7 @@ async function ensureTrashFolder(ik: ImageKit) {
 
 /**
  * Moves one file into /_trash/<fileId>/ and records it so it can be restored.
- * Any open reports on the file are closed at the same time.
+ * Open reports on the file are closed, and it leaves any version group.
  */
 export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): Promise<IKFile> {
   const x = ikx(ik);
@@ -41,6 +42,9 @@ export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): 
   await q`
     UPDATE reports SET status = 'resolved', resolved_at = now(), resolved_by = ${actor}
      WHERE file_id = ${fileId} AND status = 'open'`;
+
+  await detachVersion(fileId).catch(() => {});
+  await q`DELETE FROM image_hashes WHERE file_id = ${fileId}`;
 
   await invalidateCounts();
   return d;

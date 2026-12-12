@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import '../features.css';
 
 type Media = 'image' | 'video' | 'audio' | 'other';
 type Item = {
@@ -13,10 +14,12 @@ type Item = {
   created: string | null;
   width: number | null;
   height: number | null;
+  versions?: number | null;
   thumb: string;
   view: string;
   original: string;
 };
+type VItem = Item & { primary: boolean };
 type Folder = { name: string; path: string };
 type Collection = { id: string; name: string; n: number; thumb: string };
 type Kind = 'all' | 'image' | 'video' | 'audio';
@@ -103,11 +106,10 @@ const LOCKED_MEDIA = {
   disableRemotePlayback: true
 } as unknown as React.VideoHTMLAttributes<HTMLVideoElement>;
 
-/* ---------- tile shape for masonry: height ÷ width ---------- */
 function tileRatio(it: Item): number {
   if (it.media === 'audio' || it.media === 'other') return 1;
   if (it.width && it.height) return Math.min(2.2, Math.max(0.45, it.height / it.width));
-  return 1.25; // unknown size: a gentle portrait crop
+  return 1.25;
 }
 
 /* ---------- one grid tile ---------- */
@@ -145,7 +147,7 @@ function Thumb({ it }: { it: Item }) {
 }
 
 /* ================================================================== */
-/*  masonry: shortest column wins, placements never move               */
+/*  masonry                                                            */
 /* ================================================================== */
 
 function columnsFor(width: number): number {
@@ -174,11 +176,10 @@ function Masonry({ items, render }: { items: Item[]; render: (it: Item, i: numbe
     return () => ro.disconnect();
   }, []);
 
-  // greedy shortest-column placement: appending more items never moves earlier ones
   const columns = useMemo(() => {
     const heights = new Array<number>(cols).fill(0);
     const out: { it: Item; i: number; r: number }[][] = Array.from({ length: cols }, () => []);
-    const GAP = 0.04; // gap relative to column width
+    const GAP = 0.04;
     items.forEach((it, i) => {
       const r = tileRatio(it);
       let c = 0;
@@ -617,6 +618,35 @@ function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => 
 }
 
 /* ================================================================== */
+/*  tile actions menu                                                  */
+/* ================================================================== */
+
+function TileMenu({ item, isAdmin, starred, onClose, onOpen, onSave, onReport, onTrash }: {
+  item: Item; isAdmin: boolean; starred: boolean;
+  onClose: () => void; onOpen: () => void; onSave: () => void; onReport: () => void; onTrash: () => void;
+}) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+
+  return (
+    <div className="gm" onClick={onClose}>
+      <div className="gm-sheet menu" onClick={e => e.stopPropagation()}>
+        <h3 title={item.name}>{item.name}</h3>
+        <button className="menu-btn" onClick={onOpen}><span className="ic">⤢</span>Open</button>
+        <button className="menu-btn" onClick={onSave}>
+          <span className="ic">{starred ? '★' : '☆'}</span>{starred ? 'Saved — change collections' : 'Save to collection'}
+        </button>
+        {!isAdmin && <button className="menu-btn" onClick={onReport}><span className="ic">⚑</span>Report</button>}
+        {isAdmin && <button className="menu-btn danger" onClick={onTrash}><span className="ic">🗑</span>Move to Trash</button>}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
 /*  page                                                               */
 /* ================================================================== */
 
@@ -624,6 +654,7 @@ export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [favIds, setFavIds] = useState<Set<string>>(new Set());
   const [folder, setFolder] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>('all');
   const [sort, setSort] = useState<Sort>('newest');
@@ -650,14 +681,20 @@ export default function GalleryPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reportFor, setReportFor] = useState<Item | null>(null);
   const [saveFor, setSaveFor] = useState<Item | null>(null);
-  const [starred, setStarred] = useState(false);
+  const [menuFor, setMenuFor] = useState<{ item: Item; index: number } | null>(null);
   const [openReports, setOpenReports] = useState(0);
+
+  // versions of the open item
+  const [vItems, setVItems] = useState<VItem[]>([]);
+  const [alt, setAlt] = useState<Item | null>(null);
+  const [versionsTick, setVersionsTick] = useState(0);
 
   const isAdmin = me?.role === 'admin';
   const restricted = !!me && me.role !== 'admin' && me.restricted === true;
   const favId = favIdOf(folder);
   const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
   const currentId = open !== null ? items[open]?.id : undefined;
+  const currentVersions = open !== null ? items[open]?.versions ?? null : null;
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -704,6 +741,7 @@ export default function GalleryPage() {
     setConfirm(null);
     setReportFor(null);
     setSaveFor(null);
+    setMenuFor(null);
     setUploadOpen(false);
     setItems([]);
     setEnded(true);
@@ -772,6 +810,15 @@ export default function GalleryPage() {
     const t = setInterval(load, 60000);
     return () => clearInterval(t);
   }, [isAdmin]);
+
+  /* ================= my saved file ids (★ on tiles) ================= */
+  const loadFavIds = useCallback(() => {
+    fetch('/api/favorites?ids=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { ids?: string[] } | null) => { if (d?.ids) setFavIds(new Set(d.ids)); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => { loadFavIds(); }, [loadFavIds]);
 
   /* ================= view-only protections ================= */
 
@@ -1131,17 +1178,32 @@ export default function GalleryPage() {
     void checkAccess();
   }, [open, items, checkAccess]);
 
+  /* ---------------- versions of the open item ---------------- */
   useEffect(() => {
-    if (!currentId || !collections.length) { setStarred(false); return; }
+    setAlt(null);
+    setVItems([]);
+    if (!currentId || !currentVersions || currentVersions < 2) return;
     let alive = true;
-    fetch(`/api/favorites?fileId=${encodeURIComponent(currentId)}`)
+    fetch(`/api/versions?fileId=${encodeURIComponent(currentId)}`)
       .then(r => (r.ok ? r.json() : null))
-      .then((d: { lists?: { has: boolean }[] } | null) => {
-        if (alive && d) setStarred((d.lists || []).some(l => l.has));
-      })
+      .then((d: { items?: VItem[] } | null) => { if (alive && d?.items) setVItems(d.items); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [currentId, collections.length]);
+  }, [currentId, currentVersions, versionsTick]);
+
+  async function versionAction(op: 'primary' | 'unlink', fileId: string) {
+    const r = await fetch('/api/versions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op, fileId })
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      window.alert((d as { error?: string }).error || 'Could not update versions');
+      return;
+    }
+    setVersionsTick(t => t + 1);
+  }
 
   const step = useCallback((d: number) => {
     setOpen(cur => {
@@ -1188,9 +1250,9 @@ export default function GalleryPage() {
   async function doDelete(ids: string[]) {
     setDeleting(true);
     setDelErr('');
-    const byId = new Map(items.map(i => [i.id, i]));
+    const known = new Map([...items, ...vItems].map(i => [i.id, i]));
     const files = ids.map(id => {
-      const it = byId.get(id);
+      const it = known.get(id);
       return { id, urls: it ? [it.original, it.thumb, it.view].filter(Boolean) : [] };
     });
 
@@ -1206,7 +1268,10 @@ export default function GalleryPage() {
       if (res.status === 401) { kick(); return; }
       if (!res.ok) throw new Error(d.error || 'Delete failed');
 
-      dropItems(new Set(d.deleted || []));
+      const gone = new Set(d.deleted || []);
+      dropItems(gone);
+      if (alt && gone.has(alt.id)) setAlt(null);
+      if (vItems.some(v => gone.has(v.id))) setVersionsTick(t => t + 1);
 
       if (d.failed?.length) setDelErr(`${d.failed.length} of ${ids.length} could not be moved`);
       else setConfirm(null);
@@ -1220,7 +1285,11 @@ export default function GalleryPage() {
   /* ---------------- collections ---------------- */
   function onSaveClosed(r: SaveResult) {
     setSaveFor(null);
-    setStarred(r.starred);
+    setFavIds(prev => {
+      const n = new Set(prev);
+      if (r.starred) n.add(r.itemId); else n.delete(r.itemId);
+      return n;
+    });
     void reloadLists();
     if (favId && r.removedFrom.includes(favId)) dropItems(new Set([r.itemId]));
   }
@@ -1251,6 +1320,7 @@ export default function GalleryPage() {
       body: JSON.stringify({ op: 'delete', listId: currentCol.id })
     });
     if (!r.ok) { window.alert('Could not delete'); return; }
+    loadFavIds();
     await reloadFolders();
   }
 
@@ -1264,13 +1334,20 @@ export default function GalleryPage() {
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm || reportFor || saveFor) return;
+      if (confirm || reportFor || saveFor || menuFor) return;
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
-      else if (e.key === 'Delete' && isAdmin && items[open]) {
+      else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && vItems.length > 1) {
+        e.preventDefault();
+        const main = items[open];
+        const curId = (alt ?? main)?.id;
+        const idx = vItems.findIndex(v => v.id === curId);
+        const next = vItems[(idx + (e.key === 'ArrowDown' ? 1 : -1) + vItems.length) % vItems.length];
+        setAlt(next.id === main?.id ? null : next);
+      } else if (e.key === 'Delete' && isAdmin && items[open]) {
         setDelErr('');
-        setConfirm({ ids: [items[open].id] });
+        setConfirm({ ids: [(alt ?? items[open]).id] });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1280,7 +1357,7 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, step, confirm, reportFor, saveFor, isAdmin, items]);
+  }, [open, close, step, confirm, reportFor, saveFor, menuFor, isAdmin, items, vItems, alt]);
 
   useEffect(() => {
     if (!confirm) return;
@@ -1293,7 +1370,7 @@ export default function GalleryPage() {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.target as HTMLElement;
-    if (t.closest('video, audio, button, a, input, select, textarea')) { touch.current = null; return; }
+    if (t.closest('video, audio, button, a, input, select, textarea, .vbar')) { touch.current = null; return; }
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
   const onTouchEnd = (e: React.TouchEvent) => {
@@ -1340,24 +1417,33 @@ export default function GalleryPage() {
   }
 
   const current = open !== null ? items[open] : null;
+  const shown = alt ?? current; // what the viewer is actually looking at
+  const hasV = vItems.length > 1;
+  const shownIsPrimary = !!shown && !!vItems.find(v => v.id === shown.id)?.primary;
   const noun = NOUN[kind];
   const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
   const position = `${(open ?? 0) + 1} / ${total ?? items.length}`;
   const confirmItems = confirm
-    ? (confirm.ids.map(id => items.find(i => i.id === id)).filter(Boolean) as Item[])
+    ? (confirm.ids.map(id => items.find(i => i.id === id) || vItems.find(v => v.id === id)).filter(Boolean) as Item[])
     : [];
-  const canCopy = !restricted && !!current?.original;
+  const canCopy = !restricted && !!shown?.original;
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
 
-  // one tile, shared by both layouts
   const renderCell = (it: Item, i: number, ratio?: number) => {
     const sel = selected.has(it.id);
+    const activate = () => (selecting ? toggle(it.id) : openAt(i));
     return (
-      <button
+      <div
         key={it.id}
+        role="button"
+        tabIndex={0}
         className={`cell${sel ? ' sel' : ''}`}
         style={ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined}
-        onClick={() => (selecting ? toggle(it.id) : openAt(i))}
+        onClick={activate}
+        onKeyDown={e => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
+        }}
         title={it.name}
         aria-label={it.name}
         aria-pressed={selecting ? sel : undefined}
@@ -1365,8 +1451,20 @@ export default function GalleryPage() {
         <Thumb it={it} />
         {it.media === 'video' && <span className="badge">▶</span>}
         {it.media === 'audio' && <span className="badge">♪</span>}
+        {it.versions && it.versions > 1 ? <span className="badge-v">⧉ {it.versions}</span> : null}
+        {!selecting && favIds.has(it.id) && <span className="fav-mark">★</span>}
+        {!selecting && (
+          <button
+            type="button"
+            className="tile-more"
+            aria-label="More actions"
+            onClick={e => { e.stopPropagation(); setMenuFor({ item: it, index: i }); }}
+          >
+            ⋯
+          </button>
+        )}
         {selecting && <span className="check">{sel ? '✓' : ''}</span>}
-      </button>
+      </div>
     );
   };
 
@@ -1467,6 +1565,7 @@ export default function GalleryPage() {
           <>
             {!favId && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>⬆ Upload</button>}
             <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
+            <Link href="/admin/duplicates" className="btn">⧉ Duplicates</Link>
           </>
         )}
       </div>
@@ -1484,7 +1583,7 @@ export default function GalleryPage() {
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
       {!busy && done && !items.length && !err && !noFolders && (
         <p className="muted" style={{ marginTop: 24 }}>
-          {favId ? 'This collection is empty — open any image and tap ☆ to add it.' : `No ${noun} in this folder.`}
+          {favId ? 'This collection is empty — tap ⋯ on any tile, or ☆ in the viewer, to add something.' : `No ${noun} in this folder.`}
         </p>
       )}
       {(busy || restoring) && (
@@ -1515,18 +1614,19 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {current && (
-        <div className="lb" onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      {current && shown && (
+        <div className={`lb${hasV ? ' has-v' : ''}`} onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <div className="lb-bar" onClick={e => e.stopPropagation()}>
             <span className="lb-count">
               {position}
-              {current.size != null && <span className="meta"> · {fmtSize(current.size)}</span>}
+              {shown.size != null && <span className="meta"> · {fmtSize(shown.size)}</span>}
+              {alt && <span className="meta"> · viewing another version</span>}
             </span>
             <span className="lb-spacer" />
             {canCopy && (
               <button
                 className="lb-icon"
-                onClick={() => void copyLink(current.original)}
+                onClick={() => void copyLink(shown.original)}
                 title="Copy link"
                 style={{ padding: '0 12px', fontSize: 13 }}
               >
@@ -1534,19 +1634,19 @@ export default function GalleryPage() {
               </button>
             )}
             <button
-              className={`lb-icon${starred ? ' lb-star-on' : ''}`}
-              onClick={() => setSaveFor(current)}
+              className={`lb-icon${favIds.has(shown.id) ? ' lb-star-on' : ''}`}
+              onClick={() => setSaveFor(shown)}
               title="Save to collection"
             >
-              {starred ? '★' : '☆'}
+              {favIds.has(shown.id) ? '★' : '☆'}
             </button>
             {!isAdmin && (
-              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(current); }} title="Report">⚑</button>
+              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(shown); }} title="Report">⚑</button>
             )}
             {isAdmin && (
               <button
                 className="lb-icon lb-del"
-                onClick={() => { setDelErr(''); setConfirm({ ids: [current.id] }); }}
+                onClick={() => { setDelErr(''); setConfirm({ ids: [shown.id] }); }}
                 title="Move to Trash (Del)"
               >
                 🗑
@@ -1556,42 +1656,69 @@ export default function GalleryPage() {
           </div>
 
           <div className="lb-media" onClick={e => e.stopPropagation()}>
-            {current.media === 'video' ? (
+            {shown.media === 'video' ? (
               <video
-                key={current.id}
-                src={current.view}
-                poster={current.thumb || undefined}
+                key={shown.id}
+                src={shown.view}
+                poster={shown.thumb || undefined}
                 controls
                 autoPlay
                 playsInline
                 {...(restricted ? LOCKED_MEDIA : {})}
               />
-            ) : current.media === 'audio' ? (
+            ) : shown.media === 'audio' ? (
               <div className="lb-audio">
                 <div className="lb-audio-ico">♪</div>
-                <div className="lb-audio-name">{current.name}</div>
+                <div className="lb-audio-name">{shown.name}</div>
                 <audio
-                  key={current.id}
-                  src={current.view}
+                  key={shown.id}
+                  src={shown.view}
                   controls
                   autoPlay
                   {...(restricted ? (LOCKED_MEDIA as unknown as React.AudioHTMLAttributes<HTMLAudioElement>) : {})}
                 />
               </div>
-            ) : current.media === 'other' ? (
+            ) : shown.media === 'other' ? (
               <div className="lb-audio">
                 <div className="lb-audio-ico">📄</div>
-                <div className="lb-audio-name">{current.name}</div>
-                {!restricted && current.original && (
-                  <a className="btn" href={current.original} target="_blank" rel="noopener noreferrer">Open file</a>
+                <div className="lb-audio-name">{shown.name}</div>
+                {!restricted && shown.original && (
+                  <a className="btn" href={shown.original} target="_blank" rel="noopener noreferrer">Open file</a>
                 )}
               </div>
             ) : (
-              <img key={current.id} src={current.view} alt={current.name} draggable={false} />
+              <img key={shown.id} src={shown.view} alt={shown.name} draggable={false} />
             )}
           </div>
 
           {restricted && <div className="wm" style={{ backgroundImage: wmUrl }} />}
+
+          {hasV && (
+            <div className="vbar" onClick={e => e.stopPropagation()}>
+              <div className="vhead">{vItems.length} versions</div>
+              {vItems.map(v => (
+                <button
+                  key={v.id}
+                  className={`vt${shown.id === v.id ? ' on' : ''}`}
+                  onClick={() => setAlt(v.id === current.id ? null : v)}
+                  title={v.width && v.height ? `${v.name} · ${v.width}×${v.height}` : v.name}
+                >
+                  {v.thumb
+                    ? <img src={v.thumb} alt="" draggable={false} />
+                    : <span className="vt-ph">{v.media === 'audio' ? '♪' : v.media === 'video' ? '▶' : '📄'}</span>}
+                  {v.primary && <span className="vp">main</span>}
+                </button>
+              ))}
+              {isAdmin && (
+                <div className="vadmin">
+                  {!shownIsPrimary && (
+                    <button className="btn" onClick={() => void versionAction('primary', shown.id)}>Make main</button>
+                  )}
+                  <button className="btn" onClick={() => void versionAction('unlink', shown.id)}>Unlink this</button>
+                </div>
+              )}
+            </div>
+          )}
 
           {open !== null && open > 0 && (
             <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">‹</button>
@@ -1634,6 +1761,19 @@ export default function GalleryPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {menuFor && (
+        <TileMenu
+          item={menuFor.item}
+          isAdmin={!!isAdmin}
+          starred={favIds.has(menuFor.item.id)}
+          onClose={() => setMenuFor(null)}
+          onOpen={() => { const i = menuFor.index; setMenuFor(null); openAt(i); }}
+          onSave={() => { const it = menuFor.item; setMenuFor(null); setSaveFor(it); }}
+          onReport={() => { const it = menuFor.item; setMenuFor(null); setReportFor(it); }}
+          onTrash={() => { const it = menuFor.item; setMenuFor(null); setDelErr(''); setConfirm({ ids: [it.id] }); }}
+        />
       )}
 
       {uploadOpen && (

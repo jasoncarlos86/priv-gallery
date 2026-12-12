@@ -126,9 +126,39 @@ export function ensureSchema(): Promise<void> {
           PRIMARY KEY (list_id, file_id)
         )`;
       await q`CREATE INDEX IF NOT EXISTS fav_items_file ON fav_items (file_id)`;
-      // dimensions, so the masonry layout can size tiles before images load
       await q`ALTER TABLE fav_items ADD COLUMN IF NOT EXISTS width INT`;
       await q`ALTER TABLE fav_items ADD COLUMN IF NOT EXISTS height INT`;
+
+      /* perceptual fingerprints for duplicate finding */
+      await q`
+        CREATE TABLE IF NOT EXISTS image_hashes (
+          file_id   TEXT PRIMARY KEY,
+          name      TEXT,
+          file_path TEXT NOT NULL,
+          size      BIGINT,
+          width     INT,
+          height    INT,
+          hash      TEXT NOT NULL,
+          seen_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
+
+      /* pairs the admin said are NOT duplicates */
+      await q`
+        CREATE TABLE IF NOT EXISTS dup_ignores (
+          a TEXT NOT NULL,
+          b TEXT NOT NULL,
+          PRIMARY KEY (a, b)
+        )`;
+
+      /* version groups: one primary shows in the grid, the rest open in the sidebar */
+      await q`
+        CREATE TABLE IF NOT EXISTS versions (
+          file_id    TEXT PRIMARY KEY,
+          group_id   TEXT NOT NULL,
+          is_primary BOOLEAN NOT NULL DEFAULT false,
+          linked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`;
+      await q`CREATE INDEX IF NOT EXISTS versions_group ON versions (group_id)`;
     })().catch(e => { ready = null; throw e; });
   }
   return ready;

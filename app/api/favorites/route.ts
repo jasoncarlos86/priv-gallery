@@ -18,10 +18,22 @@ export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
     if (!v) return fail('unauthorized', 401);
-    if (!process.env.DATABASE_URL) return NextResponse.json({ lists: [] }, noStore);
+    if (!process.env.DATABASE_URL) return NextResponse.json({ lists: [], ids: [] }, noStore);
     await ensureSchema();
 
-    const fileId = new URL(req.url).searchParams.get('fileId') || '';
+    const sp = new URL(req.url).searchParams;
+
+    /* every file id this person has saved anywhere — drives the ★ on tiles */
+    if (sp.get('ids') === '1') {
+      const rows = await q<{ file_id: string }>`
+        SELECT DISTINCT i.file_id
+          FROM fav_items i
+          JOIN fav_lists l ON l.id = i.list_id
+         WHERE l.owner = ${v.username}`;
+      return NextResponse.json({ ids: rows.map(r => r.file_id) }, noStore);
+    }
+
+    const fileId = sp.get('fileId') || '';
     const rows = await q<ListRow>`
       SELECT l.id::text AS id, l.name,
              count(i.file_id) FILTER (WHERE t.file_id IS NULL)::int AS n,
