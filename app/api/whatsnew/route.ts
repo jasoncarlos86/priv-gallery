@@ -12,12 +12,28 @@ const PER_FOLDER_MAX = 1000;
 const TOTAL_MAX = 2000;
 const FIRST_VISIT_DAYS = 7;
 const CACHE_MS = 60_000;
+const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 type IK = NonNullable<ReturnType<typeof ikClient>>;
 
 const cache = new Map<string, { at: number; files: IKFile[]; capped: boolean }>();
+
+/* files someone has opened since their "seen" mark — no longer new for them */
+let seenTableReady = false;
+async function ensureSeenTable() {
+  if (seenTableReady) return;
+  await ensureSchema();
+  await q`
+    CREATE TABLE IF NOT EXISTS seen_items (
+      username TEXT NOT NULL,
+      file_id  TEXT NOT NULL,
+      seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (username, file_id)
+    )`;
+  seenTableReady = true;
+}
 
 async function sinceFor(username: string): Promise<Date> {
   const fallback = new Date(Date.now() - FIRST_VISIT_DAYS * 86_400_000);
@@ -31,7 +47,7 @@ async function sinceFor(username: string): Promise<Date> {
   return fallback;
 }
 
-/** New files across every folder this viewer can see, newest first. */
+/** Files created after the mark, across every folder this viewer can see, newest first. */
 async function newFiles(ik: IK, root: string, folders: string[] | null, sinceMs: number, key: string) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
@@ -104,7 +120,18 @@ export async function GET(req: NextRequest) {
       (kind === 'all' || mediaOf(f) === kind)
     );
 
-    /* a page of the "New" view */
+    // which of these has this person already opened?
+    let seen = new Set<string>();
+    if (process.env.DATABASE_URL && visible.length) {
+      await ensureSeenTable();
+      const rows = await q<{ file_id: string }>`
+        SELECT file_id FROM seen_items
+         WHERE username = ${v.username} AND file_id = ANY(${visible.map(f => f.fileId)}::text[])`;
+      seen = new Set(rows.map(r => r.file_id));
+    }
+    const unseen = visible.filter(f => !seen.has(f.fileId));
+
+    /* a page of the "New" view — keeps opened ones so paging stays stable */
     if (sp.get('items') === '1') {
       const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
       const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
@@ -115,13 +142,15 @@ export async function GET(req: NextRequest) {
       }, noStore);
     }
 
-    /* the count for the bell, plus a few of the newest for its panel */
+    /* the bell: unseen count, which ones are already seen, and a few of the newest unseen */
     const preview = Math.min(24, Math.max(0, parseInt(sp.get('preview') || '0', 10) || 0));
     return NextResponse.json({
-      count: visible.length,
+      count: unseen.length,
+      total: visible.length,
       capped,
       since: since.toISOString(),
-      items: preview ? visible.slice(0, preview).map(f => toItem(ik, f, vinfo, restricted)) : []
+      seenIds: [...seen],
+      items: preview ? unseen.slice(0, preview).map(f => toItem(ik, f, vinfo, restricted)) : []
     }, noStore);
   } catch (e) {
     console.error('[whatsnew]', e);
@@ -129,17 +158,37 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** "Mark all as seen" */
+/**
+ * { op: 'seen_items', ids } — these were opened, stop calling them new.
+ * Anything else — "Mark all as seen".
+ */
 export async function POST(req: NextRequest) {
   try {
     const v = await getViewer(req);
     if (!v) return fail('unauthorized', 401);
     if (!process.env.DATABASE_URL) return NextResponse.json({ since: new Date().toISOString() }, noStore);
-    await ensureSchema();
+    await ensureSeenTable();
+
+    const body = (await req.json().catch(() => null)) as { op?: unknown; ids?: unknown } | null;
+
+    if (body?.op === 'seen_items') {
+      const ids = [...new Set((Array.isArray(body.ids) ? body.ids : [])
+        .filter((x): x is string => typeof x === 'string' && ID_RE.test(x)))].slice(0, 200);
+      if (ids.length) {
+        await q`
+          INSERT INTO seen_items (username, file_id)
+          SELECT ${v.username}, f FROM unnest(${ids}::text[]) AS f
+          ON CONFLICT DO NOTHING`;
+      }
+      return NextResponse.json({ ok: true }, noStore);
+    }
+
     const r = await q<{ seen_at: string | Date }>`
       INSERT INTO user_seen (username, seen_at) VALUES (${v.username}, now())
       ON CONFLICT (username) DO UPDATE SET seen_at = now()
       RETURNING seen_at`;
+    // everything before the new mark is old anyway
+    await q`DELETE FROM seen_items WHERE username = ${v.username}`;
     return NextResponse.json({ since: new Date(r[0].seen_at).toISOString() }, noStore);
   } catch (e) {
     console.error('[whatsnew seen]', e);

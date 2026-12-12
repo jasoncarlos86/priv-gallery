@@ -34,6 +34,7 @@ type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null;
 type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 type Auth = { token: string; expire: number; signature: string };
 type BellState = { loading: boolean; err: string; items: Item[]; count: number; capped: boolean };
+type NewResp = { count?: number; capped?: boolean; since?: string; seenIds?: string[]; items?: Item[]; error?: string };
 
 const NEW = 'new';
 const PAGE = 40;
@@ -117,6 +118,14 @@ function tileRatio(it: Item): number {
   if (it.media === 'audio' || it.media === 'other') return 1;
   if (it.width && it.height) return Math.min(2.2, Math.max(0.45, it.height / it.width));
   return 1.25;
+}
+
+/** biggest picture first, then biggest file */
+function bestOf(list: Item[]): Item {
+  return [...list].sort((a, b) =>
+    ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)) ||
+    (b.size || 0) - (a.size || 0)
+  )[0];
 }
 
 /* ---------- one grid tile ---------- */
@@ -429,6 +438,84 @@ function UploadSheet({ folders, current, onClose, onUploaded }: {
 }
 
 /* ================================================================== */
+/*  link selected as versions (admin)                                  */
+/* ================================================================== */
+
+function LinkSheet({ picked, onClose, onLinked }: {
+  picked: Item[];
+  onClose: () => void;
+  onLinked: (ids: string[], main: string, total: number) => void;
+}) {
+  const [main, setMain] = useState(() => bestOf(picked).id);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [busy, onClose]);
+
+  async function link() {
+    setBusy(true); setErr('');
+    try {
+      const ids = picked.map(p => p.id);
+      const r = await fetch('/api/admin/dupes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'link', ids, primary: main })
+      });
+      const d = (await r.json().catch(() => ({}))) as { linked?: number; error?: string };
+      if (!r.ok) throw new Error(d.error || `Could not link (${r.status})`);
+      onLinked(ids, main, d.linked ?? ids.length);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="gm" onClick={() => { if (!busy) onClose(); }}>
+      <div className="gm-sheet wide" onClick={e => e.stopPropagation()}>
+        <h3>Link {picked.length} as versions</h3>
+        <p className="muted" style={{ margin: '-6px 0 12px' }}>
+          Tap the one to show in the grid. The others open from its side strip.
+        </p>
+        <div className="bp-grid" style={{ maxHeight: '50dvh', overflow: 'auto' }}>
+          {picked.map(p => (
+            <button
+              key={p.id}
+              className="bp-tile"
+              onClick={() => setMain(p.id)}
+              disabled={busy}
+              title={p.width && p.height ? `${p.name} · ${p.width}×${p.height}` : p.name}
+              style={main === p.id ? { outline: '3px solid #2ea043', outlineOffset: -3 } : { opacity: .75 }}
+            >
+              {p.thumb
+                ? <img src={p.thumb} alt="" draggable={false} />
+                : p.media === 'audio' ? <Music size={20} /> : <FileText size={20} />}
+              {main === p.id && (
+                <span style={{
+                  position: 'absolute', top: 4, left: 4, background: '#2ea043', color: '#fff',
+                  borderRadius: 4, padding: '1px 5px', font: '700 9px system-ui'
+                }}>MAIN</span>
+              )}
+            </button>
+          ))}
+        </div>
+        {err && <p className="gm-err">{err}</p>}
+        <div className="gm-acts">
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary btn-ic" onClick={() => void link()} disabled={busy}>
+            <Layers size={14} /> {busy ? 'Linking…' : 'Link'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
 /*  report (users)                                                     */
 /* ================================================================== */
 
@@ -658,17 +745,20 @@ export default function GalleryPage() {
   const [confirm, setConfirm] = useState<{ ids: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [delErr, setDelErr] = useState('');
+  const [linkFor, setLinkFor] = useState<Item[] | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reportFor, setReportFor] = useState<Item | null>(null);
   const [saveFor, setSaveFor] = useState<Item | null>(null);
   const [openReports, setOpenReports] = useState(0);
 
-  // new uploads since this person last marked them seen
+  // new uploads: created after the "seen" mark and not yet opened
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
+  const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
   const [bellOpen, setBellOpen] = useState(false);
   const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
+  const pendingSeen = useRef<Set<string>>(new Set());
 
   // versions of the open item
   const [vItems, setVItems] = useState<VItem[]>([]);
@@ -682,7 +772,14 @@ export default function GalleryPage() {
   const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
   const currentId = open !== null ? items[open]?.id : undefined;
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
+  const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
+
+  const isNewItem = useCallback((it: Item) => {
+    if (seenIds.has(it.id)) return false;
+    if (isNewView) return true;
+    return !!newSinceMs && !!it.created && Date.parse(it.created) > newSinceMs;
+  }, [seenIds, isNewView, newSinceMs]);
 
   const skipRef = useRef<number | null>(0);
   const busyRef = useRef(false);
@@ -735,6 +832,7 @@ export default function GalleryPage() {
     setConfirm(null);
     setReportFor(null);
     setSaveFor(null);
+    setLinkFor(null);
     setBellOpen(false);
     setUploadOpen(false);
     setItems([]);
@@ -815,21 +913,58 @@ export default function GalleryPage() {
   useEffect(() => { loadFavIds(); }, [loadFavIds]);
 
   /* ================= what's new ================= */
+  const applyNew = useCallback((d: NewResp) => {
+    setNewCount(d.count ?? 0);
+    if (d.since) setNewSince(d.since);
+    if (d.seenIds) setSeenIds(new Set(d.seenIds));
+  }, []);
+
   const loadNew = useCallback(() => {
     fetch('/api/whatsnew')
       .then(r => (r.ok ? r.json() : null))
-      .then((d: { count?: number; since?: string } | null) => {
-        if (!d) return;
-        setNewCount(d.count ?? 0);
-        if (d.since) setNewSince(d.since);
-      })
+      .then((d: NewResp | null) => { if (d) applyNew(d); })
       .catch(() => {});
-  }, []);
+  }, [applyNew]);
+
   useEffect(() => {
     loadNew();
     const t = setInterval(() => { if (!document.hidden) loadNew(); }, 5 * 60_000);
     return () => clearInterval(t);
   }, [loadNew]);
+
+  // send "opened" ids in small batches
+  const flushSeen = useCallback(() => {
+    const ids = [...pendingSeen.current];
+    if (!ids.length) return;
+    pendingSeen.current.clear();
+    fetch('/api/whatsnew', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'seen_items', ids }),
+      keepalive: true
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(flushSeen, 2000);
+    window.addEventListener('pagehide', flushSeen);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('pagehide', flushSeen);
+      flushSeen();
+    };
+  }, [flushSeen]);
+
+  // opening something in the viewer means you've seen it
+  useEffect(() => {
+    if (!shownItem || !isNewItem(shownItem)) return;
+    const id = shownItem.id;
+    pendingSeen.current.add(id);
+    setSeenIds(prev => { const n = new Set(prev); n.add(id); return n; });
+    setNewCount(c => Math.max(0, c - 1));
+    setBell(b => ({ ...b, items: b.items.filter(i => i.id !== id), count: Math.max(0, b.count - 1) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownItem?.id]);
 
   /* ================= view-only protections ================= */
 
@@ -1204,21 +1339,19 @@ export default function GalleryPage() {
   const openBell = useCallback(async () => {
     if (bellOpen) { setBellOpen(false); return; }
     setBellOpen(true);
+    flushSeen();
     setBell(b => ({ ...b, loading: true, err: '' }));
     try {
       const r = await fetch('/api/whatsnew?preview=12');
-      const d = (await r.json().catch(() => ({}))) as {
-        count?: number; capped?: boolean; since?: string; items?: Item[]; error?: string;
-      };
+      const d = (await r.json().catch(() => ({}))) as NewResp;
       if (r.status === 401) { kick(); return; }
       if (!r.ok) throw new Error(d.error || `Could not check (${r.status})`);
       setBell({ loading: false, err: '', items: d.items || [], count: d.count ?? 0, capped: !!d.capped });
-      setNewCount(d.count ?? 0);
-      if (d.since) setNewSince(d.since);
+      applyNew(d);
     } catch (e) {
       setBell(b => ({ ...b, loading: false, err: (e as Error).message }));
     }
-  }, [bellOpen, kick]);
+  }, [bellOpen, kick, flushSeen, applyNew]);
 
   useEffect(() => {
     if (!bellOpen) return;
@@ -1227,7 +1360,6 @@ export default function GalleryPage() {
     return () => window.removeEventListener('keydown', k);
   }, [bellOpen]);
 
-  /** Go to the New view, optionally opening one item straight away. */
   function viewNew(openId?: string) {
     setBellOpen(false);
     window.scrollTo({ top: 0 });
@@ -1329,7 +1461,7 @@ export default function GalleryPage() {
     }
   }, [favIds, favId, reloadLists, dropItems]);
 
-  /* ---------------- trash (admin) ---------------- */
+  /* ---------------- selection (admin) ---------------- */
   const toggle = (id: string) =>
     setSelected(prev => {
       const n = new Set(prev);
@@ -1338,6 +1470,14 @@ export default function GalleryPage() {
     });
 
   const exitSelect = () => { setSelecting(false); setSelected(new Set()); };
+
+  function onLinked(ids: string[], main: string, totalInGroup: number) {
+    setLinkFor(null);
+    dropItems(new Set(ids.filter(id => id !== main)));
+    setItems(prev => prev.map(i => (i.id === main ? { ...i, versions: totalInGroup } : i)));
+    exitSelect();
+    setToast(`Linked ${totalInGroup} versions`);
+  }
 
   async function doDelete(ids: string[]) {
     setDeleting(true);
@@ -1415,10 +1555,12 @@ export default function GalleryPage() {
   /* ---------------- new uploads ---------------- */
   async function markAllSeen() {
     try {
+      pendingSeen.current.clear();
       const r = await fetch('/api/whatsnew', { method: 'POST' });
       const d = (await r.json().catch(() => ({}))) as { since?: string };
       if (!r.ok) throw new Error();
       setNewCount(0);
+      setSeenIds(new Set());
       setBell({ loading: false, err: '', items: [], count: 0, capped: false });
       if (d.since) setNewSince(d.since);
       if (isNewView) {
@@ -1504,6 +1646,7 @@ export default function GalleryPage() {
   }
 
   async function signOut() {
+    flushSeen();
     try { sessionStorage.removeItem('g.scroll'); } catch {}
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     window.location.href = '/login';
@@ -1536,7 +1679,6 @@ export default function GalleryPage() {
     : [];
   const canCopy = !restricted && !!shown?.original;
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
-  const isNewItem = (it: Item) => isNewView || (!!newSinceMs && !!it.created && Date.parse(it.created) > newSinceMs);
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
 
   const renderCell = (it: Item, i: number, ratio?: number) => {
@@ -1618,9 +1760,7 @@ export default function GalleryPage() {
             <div className="bp-head">
               <b><Sparkles size={15} /> New uploads</b>
               {!bell.loading && !bell.err && bell.count > 0 && (
-                <span className="muted">
-                  {bell.count}{bell.capped ? '+' : ''} since {sinceLabel}
-                </span>
+                <span className="muted">{bell.count}{bell.capped ? '+' : ''} unopened since {sinceLabel}</span>
               )}
               <button className="bp-close" onClick={() => setBellOpen(false)} aria-label="Close"><X size={16} /></button>
             </div>
@@ -1643,6 +1783,8 @@ export default function GalleryPage() {
                 ))}
               </div>
             )}
+
+            <p className="muted" style={{ margin: 0 }}>Anything you open stops being new for you.</p>
 
             <div className="bp-acts">
               <button className="btn btn-ic" disabled={bell.loading || !bell.count} onClick={() => void markAllSeen()}>
@@ -1703,7 +1845,7 @@ export default function GalleryPage() {
       {isNewView && (
         <div className="newbar">
           <span className="nb-title"><Sparkles size={15} /> New since {sinceLabel || 'your last visit'}</span>
-          <span className="muted">from every folder you can see</span>
+          <span className="muted">{newCount} unopened · from every folder you can see</span>
           <span style={{ marginLeft: 'auto' }} />
           <button className="btn btn-ic" onClick={() => void markAllSeen()}><Check size={14} /> Mark all as seen</button>
         </div>
@@ -1786,6 +1928,14 @@ export default function GalleryPage() {
           <span className="grow" />
           <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>All {items.length}</button>
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
+          <button
+            className="btn btn-ic"
+            disabled={selected.size < 2 || selected.size > 50}
+            title={selected.size > 50 ? 'Up to 50 at a time' : 'Pick 2 or more'}
+            onClick={() => setLinkFor(items.filter(i => selected.has(i.id)))}
+          >
+            <Layers size={14} /> Link as versions
+          </button>
           <button
             className="btn btn-danger btn-ic"
             disabled={!selected.size}
@@ -1949,6 +2099,8 @@ export default function GalleryPage() {
           </div>
         </div>
       )}
+
+      {linkFor && <LinkSheet picked={linkFor} onClose={() => setLinkFor(null)} onLinked={onLinked} />}
 
       {uploadOpen && (
         <UploadSheet folders={folders} current={folder} onClose={() => setUploadOpen(false)} onUploaded={onUploaded} />
