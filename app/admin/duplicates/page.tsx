@@ -13,8 +13,11 @@ type H = {
 type Todo = { id: string; name: string; path: string; media: string; size: number | null; width: number | null; height: number | null };
 type AllResp = { hashes: H[]; ignores: [string, string][]; versions: { id: string; group: string }[] };
 type Group = { key: string; members: H[]; minD: number };
+type Stats = {
+  folder: number; folders: number; folderName: string;
+  files: number; media: number; known: number; hashed: number; failed: number;
+};
 
-// bits that may differ, out of 64
 const LEVELS = [
   { label: 'Look identical', d: 0 },
   { label: '95%+ alike', d: 3 },
@@ -24,6 +27,8 @@ const LEVELS = [
   { label: '75%+ alike', d: 16 },
   { label: '70%+ alike', d: 19 }
 ];
+
+const EMPTY: Stats = { folder: 0, folders: 0, folderName: '', files: 0, media: 0, known: 0, hashed: 0, failed: 0 };
 
 async function api<T = Record<string, unknown>>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { ...init, headers: { 'Content-Type': 'application/json' } });
@@ -44,6 +49,7 @@ function popcount(x: number): number {
 const fmtSize = (b: number | null) =>
   b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
 const folderOf = (p: string) => p.slice(0, p.lastIndexOf('/')).split('/').filter(Boolean).pop() || 'root';
+const lastPart = (p: string) => p.split('/').filter(Boolean).pop() || 'root';
 
 function best(members: H[]): H {
   return [...members].sort((a, b) =>
@@ -71,7 +77,6 @@ function computeGroups(hashes: H[], maxD: number, ignores: Set<string>, vg: Map<
 
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
-      // only compare like with like: images with images, videos with videos
       if (hashes[i].media !== hashes[j].media) continue;
       const d = popcount(hi[i] ^ hi[j]) + popcount(lo[i] ^ lo[j]);
       if (d > maxD) continue;
@@ -115,7 +120,7 @@ export default function DuplicatesPage() {
   const [data, setData] = useState<{ hashes: H[]; ignores: Set<string>; vg: Map<string, string> } | null>(null);
   const [level, setLevel] = useState(2);
   const [phase, setPhase] = useState<'idle' | 'scanning' | 'loading'>('loading');
-  const [stats, setStats] = useState({ files: 0, media: 0, known: 0, hashed: 0, failed: 0, todoLeft: 0 });
+  const [stats, setStats] = useState<Stats>(EMPTY);
   const [lastFail, setLastFail] = useState('');
   const [err, setErr] = useState('');
   const [shown, setShown] = useState(20);
@@ -147,41 +152,49 @@ export default function DuplicatesPage() {
   async function scan(reset = false) {
     if (reset && !window.confirm('Throw away all fingerprints and scan the whole library again?')) return;
     setPhase('scanning'); setErr(''); setLastFail('');
-    const s = { files: 0, media: 0, known: 0, hashed: 0, failed: 0, todoLeft: 0 };
+    const s: Stats = { ...EMPTY };
     setStats({ ...s });
 
     try {
       if (reset) await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'reset' }) });
 
-      let skip: number | null = 0;
-      let startedAt = '';
-      while (skip !== null) {
-        const d: { todo: Todo[]; scanned: number; media: number; known: number; nextSkip: number | null; startedAt: string | null } =
-          await api(`/api/admin/dupes?op=todo&skip=${skip}`);
-        if (d.startedAt) startedAt = d.startedAt;
-        s.files += d.scanned;
-        s.media += d.media;
-        s.known += d.known;
-        s.todoLeft = d.todo.length;
+      // walk every folder; the library root alone only lists folders, not their files
+      const f = await api<{ folders: string[]; startedAt: string | null }>('/api/admin/dupes?op=folders');
+      s.folders = f.folders.length;
+      setStats({ ...s });
+
+      for (let fi = 0; fi < f.folders.length; fi++) {
+        const folder = f.folders[fi];
+        s.folder = fi + 1;
+        s.folderName = lastPart(folder);
         setStats({ ...s });
 
-        for (let k = 0; k < d.todo.length; k += 24) {
-          const chunk = d.todo.slice(k, k + 24);
-          const r = await api<{ saved: number; failed: { name: string; error: string }[] }>('/api/admin/dupes', {
-            method: 'POST',
-            body: JSON.stringify({ op: 'hash', items: chunk })
-          });
-          s.hashed += r.saved;
-          s.failed += r.failed.length;
-          s.todoLeft = Math.max(0, d.todo.length - (k + chunk.length));
-          if (r.failed[0]) setLastFail(`${r.failed[0].name}: ${r.failed[0].error}`);
+        let skip: number | null = 0;
+        while (skip !== null) {
+          const d: { todo: Todo[]; scanned: number; media: number; known: number; nextSkip: number | null } =
+            await api(`/api/admin/dupes?op=todo&folder=${encodeURIComponent(folder)}&skip=${skip}`);
+          s.files += d.scanned;
+          s.media += d.media;
+          s.known += d.known;
           setStats({ ...s });
+
+          for (let k = 0; k < d.todo.length; k += 24) {
+            const chunk = d.todo.slice(k, k + 24);
+            const r = await api<{ saved: number; failed: { name: string; error: string }[] }>('/api/admin/dupes', {
+              method: 'POST',
+              body: JSON.stringify({ op: 'hash', items: chunk })
+            });
+            s.hashed += r.saved;
+            s.failed += r.failed.length;
+            if (r.failed[0]) setLastFail(`${r.failed[0].name}: ${r.failed[0].error}`);
+            setStats({ ...s });
+          }
+          skip = d.nextSkip;
         }
-        skip = d.nextSkip;
       }
 
-      if (startedAt) {
-        await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'prune', since: startedAt }) });
+      if (f.startedAt) {
+        await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'prune', since: f.startedAt }) });
       }
       await loadAll();
     } catch (e) {
@@ -208,6 +221,7 @@ export default function DuplicatesPage() {
 
   const imgCount = data?.hashes.filter(h => h.media === 'image').length ?? 0;
   const vidCount = data?.hashes.filter(h => h.media === 'video').length ?? 0;
+  const folderPct = stats.folders ? Math.round(((stats.folder - (phase === 'scanning' ? 1 : 0)) / stats.folders) * 100) : 0;
 
   return (
     <main className="wrap">
@@ -224,7 +238,7 @@ export default function DuplicatesPage() {
             <ScanSearch size={15} />
             {phase === 'scanning' ? 'Scanning…' : data && data.hashes.length ? 'Scan for new files' : 'Scan library'}
           </button>
-          <button className="btn btn-ic" onClick={() => void scan(true)} disabled={phase !== 'idle'} title="Start over">
+          <button className="btn btn-ic" onClick={() => void scan(true)} disabled={phase !== 'idle'}>
             <RotateCcw size={14} /> Re-scan everything
           </button>
           <span style={{ marginLeft: 'auto' }} />
@@ -244,11 +258,15 @@ export default function DuplicatesPage() {
 
         {(phase === 'scanning' || stats.files > 0) && (
           <div className="progress">
-            {phase === 'scanning' && <div className="progress-bar indet"><i /></div>}
+            <div className="progress-bar">
+              <i style={{ width: `${phase === 'scanning' ? Math.max(3, folderPct) : 100}%` }} />
+            </div>
             <span className="muted">
-              Looked at {stats.files} files · {stats.media} images &amp; videos · {stats.known} already done ·
+              {phase === 'scanning'
+                ? `Folder ${stats.folder} of ${stats.folders}${stats.folderName ? ` (${stats.folderName})` : ''} · `
+                : `Checked ${stats.folders} folders · `}
+              {stats.files} files · {stats.media} images &amp; videos · {stats.known} already done ·
               {' '}{stats.hashed} new fingerprints{stats.failed ? ` · ${stats.failed} failed` : ''}
-              {phase === 'scanning' && stats.todoLeft ? ` · ${stats.todoLeft} left in this batch` : ''}
               {phase === 'scanning' ? ' — keep this page open' : ''}
             </span>
             {lastFail && <span className="gm-err" style={{ margin: 0 }}>Last failure — {lastFail}</span>}

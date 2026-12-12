@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
-import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, errMsg, type IKFile, type Media } from '@/lib/imagekit';
+import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, errMsg, type Media } from '@/lib/imagekit';
+import { allFolders, filesIn, pool } from '@/lib/walk';
 import { linkVersions } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
@@ -12,7 +13,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const PAGE = 200;
-const ALGO = 'dh2';        // server-side 64-bit difference hash
+const ALGO = 'dh2';
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
@@ -22,20 +23,7 @@ async function adminName(req: NextRequest): Promise<string | null> {
   return v?.role === 'admin' ? v.username : null;
 }
 
-async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
-  let i = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (i < items.length) await fn(items[i++]);
-    })
-  );
-}
-
-/**
- * Fingerprint from the picture itself: shrink to 9×8 greyscale and record,
- * for each row, whether each pixel is brighter than its right-hand neighbour.
- * Names, sizes and metadata play no part.
- */
+/** Fingerprint from the picture itself: 9×8 greyscale, brighter-than-right-neighbour bits. */
 async function fingerprint(url: string): Promise<string> {
   const r = await fetch(url, { cache: 'no-store' });
   if (!r.ok) throw new Error(`thumbnail HTTP ${r.status}`);
@@ -51,9 +39,7 @@ async function fingerprint(url: string): Promise<string> {
   let bits = '';
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
-      const a = data[(y * 9 + x) * ch];
-      const b = data[(y * 9 + x + 1) * ch];
-      bits += a > b ? '1' : '0';
+      bits += data[(y * 9 + x) * ch] > data[(y * 9 + x + 1) * ch] ? '1' : '0';
     }
   }
   const hi = parseInt(bits.slice(0, 32), 2) >>> 0;
@@ -76,21 +62,23 @@ export async function GET(req: NextRequest) {
 
     const sp = new URL(req.url).searchParams;
     const op = sp.get('op') || '';
+    const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
 
-    /* one page of the library: which images/videos still need a fingerprint */
+    /* step 1 of a scan: every folder to visit, plus the database clock for pruning */
+    if (op === 'folders') {
+      const folders = await allFolders(ik, root, true);
+      const startedAt = (await q<{ t: string }>`SELECT now()::text AS t`)[0]?.t ?? null;
+      return NextResponse.json({ folders, startedAt }, noStore);
+    }
+
+    /* step 2: one page of one folder — which images/videos still need a fingerprint */
     if (op === 'todo') {
+      const folder = cleanPath(sp.get('folder') || '') || '/';
+      if ((folder !== '/' && !folder.startsWith(root)) || isTrashPath(folder)) return fail('Bad folder');
       const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
-      const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
-      const startedAt = skip === 0
-        ? (await q<{ t: string }>`SELECT now()::text AS t`)[0]?.t ?? null
-        : null;
 
-      const batch = (await ik.listFiles({
-        path: root || '/', type: 'file', includeFolder: true, sort: 'ASC_CREATED', skip, limit: PAGE
-      } as never)) as unknown as IKFile[];
-
-      const media = batch.filter(f => {
-        if (f.type === 'folder' || isTrashPath(f.filePath)) return false;
+      const { files, raw } = await filesIn(ik, folder, { sort: 'ASC_CREATED', skip, limit: PAGE });
+      const media = files.filter(f => {
         const m = mediaOf(f);
         return m === 'image' || m === 'video';
       });
@@ -127,11 +115,10 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json({
         todo,
-        scanned: batch.length,
+        scanned: files.length,
         media: media.length,
         known: known.length,
-        nextSkip: batch.length === PAGE ? skip + batch.length : null,
-        startedAt
+        nextSkip: raw === PAGE ? skip + PAGE : null
       }, noStore);
     }
 
@@ -184,7 +171,6 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
 
-    /* fingerprint a small batch on the server */
     if (op === 'hash') {
       const ik = ikClient();
       if (!ik) return fail('ImageKit keys are not configured', 500);
