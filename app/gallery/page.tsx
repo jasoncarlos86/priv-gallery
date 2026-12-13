@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {
   Heart, BookmarkPlus, Bookmark, Flag, Trash2, X, ChevronLeft, ChevronRight, Copy, Check,
   LayoutGrid, LayoutDashboard, Upload, Settings, LogOut, Layers, Play, Music, FileText,
-  Sparkles, Bell, ScanSearch, Pencil
+  Sparkles, Bell, ScanSearch, Pencil, Activity
 } from 'lucide-react';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import '../features.css';
@@ -45,7 +45,6 @@ const MIN_CHECK_GAP = 10_000;
 const UPLOAD_CONCURRENCY = 3;
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 const MAX_OTHER_BYTES = 25 * 1024 * 1024;
-// signed links last at least an hour; refresh the page's links well before that
 const STALE_MS = 50 * 60_000;
 
 const KINDS: { key: Kind; label: string }[] = [
@@ -761,6 +760,10 @@ export default function GalleryPage() {
   const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
   const pendingSeen = useRef<Set<string>>(new Set());
 
+  // which files were opened, for the admin's Insights page
+  const pendingViews = useRef<Set<string>>(new Set());
+  const viewedThisSession = useRef<Set<string>>(new Set());
+
   const [vItems, setVItems] = useState<VItem[]>([]);
   const [alt, setAlt] = useState<Item | null>(null);
   const [versionsTick, setVersionsTick] = useState(0);
@@ -891,6 +894,26 @@ export default function GalleryPage() {
     return () => clearTimeout(t);
   }, [me?.expiresAt, checkAccess]);
 
+  /* ================= device facts, once per page load ================= */
+  useEffect(() => {
+    if (!me) return;
+    try {
+      const info = {
+        screen: `${window.screen.width}x${window.screen.height}@${window.devicePixelRatio || 1}`,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        lang: navigator.language,
+        touch: (navigator.maxTouchPoints || 0) > 0,
+        app: window.matchMedia('(display-mode: standalone)').matches
+      };
+      fetch('/api/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'device', info })
+      }).catch(() => {});
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.username]);
+
   /* ================= admin: open report count ================= */
   useEffect(() => {
     if (!isAdmin) return;
@@ -933,31 +956,51 @@ export default function GalleryPage() {
     return () => clearInterval(t);
   }, [loadNew]);
 
-  const flushSeen = useCallback(() => {
-    const ids = [...pendingSeen.current];
-    if (!ids.length) return;
-    pendingSeen.current.clear();
-    fetch('/api/whatsnew', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op: 'seen_items', ids }),
-      keepalive: true
-    }).catch(() => {});
+  /* ================= send seen / viewed ids in small batches ================= */
+  const flushAll = useCallback(() => {
+    const seen = [...pendingSeen.current];
+    if (seen.length) {
+      pendingSeen.current.clear();
+      fetch('/api/whatsnew', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'seen_items', ids: seen }),
+        keepalive: true
+      }).catch(() => {});
+    }
+    const viewed = [...pendingViews.current];
+    if (viewed.length) {
+      pendingViews.current.clear();
+      fetch('/api/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'views', ids: viewed }),
+        keepalive: true
+      }).catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
-    const t = setInterval(flushSeen, 2000);
-    window.addEventListener('pagehide', flushSeen);
+    const t = setInterval(flushAll, 2000);
+    window.addEventListener('pagehide', flushAll);
     return () => {
       clearInterval(t);
-      window.removeEventListener('pagehide', flushSeen);
-      flushSeen();
+      window.removeEventListener('pagehide', flushAll);
+      flushAll();
     };
-  }, [flushSeen]);
+  }, [flushAll]);
 
+  // opening something: it's no longer new, and (for non-admins) it counts as a view
   useEffect(() => {
-    if (!shownItem || !isNewItem(shownItem)) return;
+    if (!shownItem) return;
     const id = shownItem.id;
+
+    if (me && me.role !== 'admin' && !viewedThisSession.current.has(id)) {
+      viewedThisSession.current.add(id);
+      pendingViews.current.add(id);
+    }
+
+    if (!isNewItem(shownItem)) return;
     pendingSeen.current.add(id);
     setSeenIds(prev => { const n = new Set(prev); n.add(id); return n; });
     setNewCount(c => Math.max(0, c - 1));
@@ -1056,12 +1099,27 @@ export default function GalleryPage() {
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
   useEffect(() => { try { localStorage.setItem('g.view', view); } catch {} }, [view]);
 
+  /* ---------------- folders + collections ---------------- */
+  const reloadLists = useCallback(async (): Promise<Collection[]> => {
+    try {
+      const r = await fetch('/api/favorites');
+      if (!r.ok) return [];
+      const d = (await r.json()) as { lists?: Collection[] };
+      const ls = d.lists || [];
+      setCollections(ls);
+      return ls;
+    } catch {
+      return [];
+    }
+  }, []);
+  const reloadListsRef = useRef(reloadLists);
+  reloadListsRef.current = reloadLists;
+
   /* ================= signed links age: refresh them quietly ================= */
   useEffect(() => {
     const check = () => {
       if (document.hidden || endedRef.current || open !== null || restoringRef.current) return;
       if (Date.now() - loadedAtRef.current < STALE_MS) return;
-      // reload the same view and land back where we were
       restoreRef.current = {
         initial: true, key: keyRef.current, y: Math.round(window.scrollY), n: lenRef.current, openId: null
       };
@@ -1080,22 +1138,6 @@ export default function GalleryPage() {
       window.removeEventListener('focus', check);
     };
   }, [open, loadFavIds]);
-
-  /* ---------------- folders + collections ---------------- */
-  const reloadLists = useCallback(async (): Promise<Collection[]> => {
-    try {
-      const r = await fetch('/api/favorites');
-      if (!r.ok) return [];
-      const d = (await r.json()) as { lists?: Collection[] };
-      const ls = d.lists || [];
-      setCollections(ls);
-      return ls;
-    } catch {
-      return [];
-    }
-  }, []);
-  const reloadListsRef = useRef(reloadLists);
-  reloadListsRef.current = reloadLists;
 
   const reloadFolders = useCallback(async (prefer?: string) => {
     try {
@@ -1366,7 +1408,7 @@ export default function GalleryPage() {
   const openBell = useCallback(async () => {
     if (bellOpen) { setBellOpen(false); return; }
     setBellOpen(true);
-    flushSeen();
+    flushAll();
     setBell(b => ({ ...b, loading: true, err: '' }));
     try {
       const r = await fetch('/api/whatsnew?preview=12');
@@ -1378,7 +1420,7 @@ export default function GalleryPage() {
     } catch (e) {
       setBell(b => ({ ...b, loading: false, err: (e as Error).message }));
     }
-  }, [bellOpen, kick, flushSeen, applyNew]);
+  }, [bellOpen, kick, flushAll, applyNew]);
 
   useEffect(() => {
     if (!bellOpen) return;
@@ -1512,7 +1554,6 @@ export default function GalleryPage() {
     const known = new Map([...items, ...vItems].map(i => [i.id, i]));
     const files = ids.map(id => {
       const it = known.get(id);
-      // cache purge works on the plain address, not the signed one
       return { id, urls: it ? [it.original, it.thumb, it.view].filter(Boolean).map(bareUrl) : [] };
     });
 
@@ -1675,7 +1716,7 @@ export default function GalleryPage() {
   }
 
   async function signOut() {
-    flushSeen();
+    flushAll();
     try { sessionStorage.removeItem('g.scroll'); } catch {}
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     window.location.href = '/login';
@@ -1918,6 +1959,7 @@ export default function GalleryPage() {
             {!favId && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
             <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
             <Link href="/admin/duplicates" className="btn btn-ic"><ScanSearch size={15} /> Duplicates</Link>
+            <Link href="/admin/insights" className="btn btn-ic"><Activity size={15} /> Insights</Link>
           </>
         )}
       </div>
