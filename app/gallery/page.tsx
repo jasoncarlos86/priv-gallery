@@ -3,720 +3,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Heart, BookmarkPlus, Bookmark, Flag, Trash2, X, ChevronLeft, ChevronRight, Copy, Check,
-  LayoutGrid, LayoutDashboard, Upload, Settings, LogOut, Layers, Play, Music, FileText,
-  Sparkles, Bell, ScanSearch, Pencil, Activity
+  Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, Settings, LogOut,
+  Layers, Sparkles, Bell, ScanSearch, Pencil, Activity
 } from 'lucide-react';
-import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import '../features.css';
-
-type Media = 'image' | 'video' | 'audio' | 'other';
-type Item = {
-  id: string;
-  name: string;
-  media: Media;
-  size: number | null;
-  created: string | null;
-  width: number | null;
-  height: number | null;
-  versions?: number | null;
-  thumb: string;
-  view: string;
-  original: string;
-};
-type VItem = Item & { primary: boolean };
-type Folder = { name: string; path: string };
-type Collection = { id: string; name: string; n: number; thumb: string; isDefault?: boolean };
-type Kind = 'all' | 'image' | 'video' | 'audio';
-type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
-type View = 'masonry' | 'grid';
-type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
-type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
-type Auth = { token: string; expire: number; signature: string };
-type BellState = { loading: boolean; err: string; items: Item[]; count: number; capped: boolean };
-type NewResp = { count?: number; capped?: boolean; since?: string; seenIds?: string[]; items?: Item[]; error?: string };
-
-const NEW = 'new';
-const PAGE = 40;
-const AHEAD = 1200;
-const RESTORE_CAP = 3000;
-const HEARTBEAT = 30_000;
-const MIN_CHECK_GAP = 10_000;
-const UPLOAD_CONCURRENCY = 3;
-const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
-const MAX_OTHER_BYTES = 25 * 1024 * 1024;
-const STALE_MS = 50 * 60_000;
-
-const KINDS: { key: Kind; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'image', label: 'Images' },
-  { key: 'video', label: 'Videos' },
-  { key: 'audio', label: 'Audio' }
-];
-const KIND_KEYS = KINDS.map(k => k.key);
-
-const SORT_LABELS: Record<Sort, string> = {
-  newest: 'Newest first',
-  oldest: 'Oldest first',
-  name_az: 'Name A → Z',
-  name_za: 'Name Z → A',
-  largest: 'Largest first',
-  smallest: 'Smallest first'
-};
-const SORT_KEYS = Object.keys(SORT_LABELS) as Sort[];
-
-const NOUN: Record<Kind, string> = { all: 'items', image: 'images', video: 'videos', audio: 'audio files' };
-
-const REASONS: { key: string; label: string }[] = [
-  { key: 'broken', label: "Won't load or play" },
-  { key: 'duplicate', label: 'Duplicate' },
-  { key: 'wrong_folder', label: 'In the wrong folder' },
-  { key: 'remove', label: 'Please remove this' },
-  { key: 'other', label: 'Something else' }
-];
-
-const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as string[]).includes(v);
-const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
-const favIdOf = (f: string | null): string | null => (f && f.startsWith('fav:') ? f.slice(4) : null);
-const bareUrl = (u: string) => u.split('?')[0];
-
-const fmtSize = (b: number | null) =>
-  b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
-
-const remember = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
-  try {
-    const v = localStorage.getItem(key) as T | null;
-    return v && allowed.includes(v) ? v : fallback;
-  } catch { return fallback; }
-};
-
-function writeUrl(patch: Record<string, string | null>, push = false) {
-  const u = new URL(window.location.href);
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === null || v === '') u.searchParams.delete(k);
-    else u.searchParams.set(k, v);
-  }
-  if (u.href === window.location.href) return;
-  if (push) window.history.pushState(null, '', u);
-  else window.history.replaceState(null, '', u);
-}
-
-function watermark(text: string): string {
-  const safe = text.replace(/[<>&"']/g, '');
-  const svg =
-    `<svg xmlns='http://www.w3.org/2000/svg' width='280' height='170'>` +
-    `<text x='14' y='95' transform='rotate(-24 140 85)' fill='white' fill-opacity='0.14' ` +
-    `font-family='system-ui,sans-serif' font-size='15' font-weight='600'>${safe}</text></svg>`;
-  return `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`;
-}
-
-const LOCKED_MEDIA = {
-  controlsList: 'nodownload noplaybackrate noremoteplayback',
-  disablePictureInPicture: true,
-  disableRemotePlayback: true
-} as unknown as React.VideoHTMLAttributes<HTMLVideoElement>;
-
-function tileRatio(it: Item): number {
-  if (it.media === 'audio' || it.media === 'other') return 1;
-  if (it.width && it.height) return Math.min(2.2, Math.max(0.45, it.height / it.width));
-  return 1.25;
-}
-
-function bestOf(list: Item[]): Item {
-  return [...list].sort((a, b) =>
-    ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)) ||
-    (b.size || 0) - (a.size || 0)
-  )[0];
-}
-
-/* ---------- one grid tile ---------- */
-function Thumb({ it }: { it: Item }) {
-  const [failed, setFailed] = useState(false);
-
-  if (it.media === 'audio') {
-    return (
-      <div className="ph ph-audio">
-        <span className="ph-ico"><Music size={30} /></span>
-        <span className="ph-name">{it.name}</span>
-      </div>
-    );
-  }
-  if (it.media === 'other') {
-    return (
-      <div className="ph">
-        <span className="ph-ico"><FileText size={30} /></span>
-        <span className="ph-name">{it.name}</span>
-      </div>
-    );
-  }
-  if (it.media === 'video' && (failed || !it.thumb)) {
-    return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture />;
-  }
-  if (failed) {
-    return (
-      <div className="ph">
-        <span className="ph-ico">⚠</span>
-        <span className="ph-name">{it.name}</span>
-      </div>
-    );
-  }
-  return <img src={it.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
-}
-
-/* ================================================================== */
-/*  masonry                                                            */
-/* ================================================================== */
-
-function columnsFor(width: number): number {
-  if (width < 420) return 2;
-  if (width < 700) return 3;
-  return Math.max(3, Math.min(7, Math.round(width / 240)));
-}
-
-function Masonry({ items, render }: { items: Item[]; render: (it: Item, i: number, ratio: number) => React.ReactNode }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [cols, setCols] = useState(() =>
-    typeof window === 'undefined' ? 3 : columnsFor(window.innerWidth - 32)
-  );
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(entries => {
-      const w = entries[0]?.contentRect.width || 0;
-      if (w) setCols(c => {
-        const n = columnsFor(w);
-        return n === c ? c : n;
-      });
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const columns = useMemo(() => {
-    const heights = new Array<number>(cols).fill(0);
-    const out: { it: Item; i: number; r: number }[][] = Array.from({ length: cols }, () => []);
-    const GAP = 0.04;
-    items.forEach((it, i) => {
-      const r = tileRatio(it);
-      let c = 0;
-      for (let k = 1; k < cols; k++) if (heights[k] < heights[c] - 1e-6) c = k;
-      out[c].push({ it, i, r });
-      heights[c] += r + GAP;
-    });
-    return out;
-  }, [items, cols]);
-
-  return (
-    <div ref={ref} className="masonry">
-      {columns.map((col, c) => (
-        <div key={c} className="mcol">
-          {col.map(({ it, i, r }) => render(it, i, r))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/* ================================================================== */
-/*  upload (admin)                                                     */
-/* ================================================================== */
-
-type Up = {
-  key: string;
-  file: File;
-  progress: number;
-  state: 'queued' | 'uploading' | 'done' | 'error';
-  error?: string;
-  blocked?: boolean;
-};
-
-function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('fileName', file.name);
-    fd.append('publicKey', publicKey);
-    fd.append('signature', auth.signature);
-    fd.append('expire', String(auth.expire));
-    fd.append('token', auth.token);
-    fd.append('folder', folder || '/');
-    fd.append('useUniqueFileName', 'true');
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload');
-    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) return resolve();
-      let msg = `Upload failed (${xhr.status})`;
-      try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
-      reject(new Error(msg));
-    };
-    xhr.onerror = () => reject(new Error('Network error'));
-    xhr.send(fd);
-  });
-}
-
-function UploadSheet({ folders, current, onClose, onUploaded }: {
-  folders: Folder[];
-  current: string | null;
-  onClose: () => void;
-  onUploaded: (folder: string, isNew: boolean) => void;
-}) {
-  const writable = folders.filter(f => isValidFolderPath(f.path));
-  const hasUnwritable = writable.length < folders.length;
-  const initial = current && isValidFolderPath(current) && folders.some(f => f.path === current)
-    ? current
-    : writable[0]?.path ?? '__new';
-
-  const [target, setTarget] = useState<string>(initial);
-  const [newName, setNewName] = useState('');
-  const [list, setList] = useState<Up[]>([]);
-  const [running, setRunning] = useState(false);
-  const [drag, setDrag] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const listRef = useRef<Up[]>([]);
-  useEffect(() => { listRef.current = list; }, [list]);
-
-  const creatingNew = target === '__new';
-  const newSafe = safeFolderName(newName);
-  const folderPath = creatingNew ? (newSafe ? `/${newSafe}` : '') : target;
-
-  const add = (files: FileList | File[]) => {
-    const arr: Up[] = Array.from(files).map(f => {
-      const isVideo = f.type.startsWith('video/');
-      const limit = isVideo ? MAX_VIDEO_BYTES : MAX_OTHER_BYTES;
-      const tooBig = f.size > limit;
-      return {
-        key: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
-        file: f,
-        progress: 0,
-        state: tooBig ? 'error' : 'queued',
-        error: tooBig ? `Too big — the free plan allows ${isVideo ? '100' : '25'} MB` : undefined,
-        blocked: tooBig
-      };
-    });
-    setList(prev => [...prev, ...arr]);
-  };
-
-  const patch = (key: string, p: Partial<Up>) =>
-    setList(prev => prev.map(u => (u.key === key ? { ...u, ...p } : u)));
-
-  async function start() {
-    if (creatingNew && !folderPath) return;
-    const queue = listRef.current.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error'));
-    if (!queue.length) return;
-    setRunning(true);
-    queue.forEach(u => patch(u.key, { state: 'queued', progress: 0, error: undefined }));
-
-    let ok = 0;
-    let bad = 0;
-    let i = 0;
-    const worker = async () => {
-      while (i < queue.length) {
-        const u = queue[i++];
-        patch(u.key, { state: 'uploading', progress: 0 });
-        try {
-          const a = await fetch('/api/admin/upload?n=1');
-          const d = await a.json().catch(() => ({}));
-          if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
-          const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
-          await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
-          patch(u.key, { state: 'done', progress: 1 });
-          ok++;
-        } catch (e) {
-          patch(u.key, { state: 'error', error: (e as Error).message });
-          bad++;
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
-    setRunning(false);
-
-    fetch('/api/admin/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: folderPath || '/', count: ok, failed: bad })
-    }).catch(() => {});
-
-    if (ok) onUploaded(folderPath, creatingNew);
-  }
-
-  const pending = list.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error')).length;
-  const doneCount = list.filter(u => u.state === 'done').length;
-  const failedCount = list.filter(u => !u.blocked && u.state === 'error').length;
-  const blockedCount = list.filter(u => u.blocked).length;
-
-  return (
-    <div className="gm" onClick={() => { if (!running) onClose(); }}>
-      <div className="gm-sheet wide" onClick={e => e.stopPropagation()}>
-        <h3>Upload</h3>
-
-        <div className="field">
-          <label>Into folder</label>
-          <select value={target} onChange={e => setTarget(e.target.value)} disabled={running}>
-            {folders.map(f => {
-              const ok = isValidFolderPath(f.path);
-              return (
-                <option key={f.path} value={f.path} disabled={!ok}>
-                  {f.name}{ok ? '' : ' — rename to upload'}
-                </option>
-              );
-            })}
-            <option value="__new">+ New folder…</option>
-          </select>
-          {hasUnwritable && (
-            <span className="muted">Folders with spaces or commas can't receive uploads — rename them in Settings → Folders.</span>
-          )}
-        </div>
-
-        {creatingNew && (
-          <div className="field">
-            <label>New folder name</label>
-            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. 13 Dec 2026" disabled={running} />
-            {newName && <span className="muted">Will be created as “{newSafe || '…'}”</span>}
-          </div>
-        )}
-
-        <div
-          className={`drop${drag ? ' on' : ''}`}
-          onClick={() => !running && inputRef.current?.click()}
-          onDragOver={e => { e.preventDefault(); setDrag(true); }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={e => { e.preventDefault(); setDrag(false); if (!running && e.dataTransfer.files.length) add(e.dataTransfer.files); }}
-        >
-          Drop images, videos or audio here — or tap to choose
-          <br /><span className="muted">Up to 25 MB per image or audio file, 100 MB per video</span>
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            accept="image/*,video/*,audio/*"
-            style={{ display: 'none' }}
-            onChange={e => { if (e.target.files) add(e.target.files); e.target.value = ''; }}
-          />
-        </div>
-
-        {list.length > 0 && (
-          <div className="uplist">
-            {list.map(u => (
-              <div className={`upitem${u.state === 'done' ? ' done' : ''}`} key={u.key}>
-                <span className="nm" title={u.file.name}>{u.file.name}</span>
-                <span className={`st${u.state === 'done' ? ' ok' : u.state === 'error' ? ' bad' : ''}`}>
-                  {u.state === 'done' ? '✓' : u.state === 'error' ? (u.blocked ? 'too big' : 'failed')
-                    : u.state === 'uploading' ? `${Math.round(u.progress * 100)}%` : fmtSize(u.file.size)}
-                </span>
-                <span className="bar"><i style={{ width: `${Math.round(u.progress * 100)}%` }} /></span>
-                {u.error && <span className="err">{u.error}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {list.length > 0 && (
-          <p className="muted" style={{ margin: '4px 0 0' }}>
-            {doneCount} uploaded
-            {failedCount ? ` · ${failedCount} failed` : ''}
-            {blockedCount ? ` · ${blockedCount} too big` : ''}
-            {pending - failedCount > 0 ? ` · ${pending - failedCount} waiting` : ''}
-            {running && ' — keep this window open'}
-          </p>
-        )}
-
-        <div className="gm-acts">
-          <button className="btn" onClick={onClose} disabled={running}>{doneCount && !pending ? 'Done' : 'Close'}</button>
-          <button
-            className="btn btn-primary"
-            disabled={running || !pending || (creatingNew && !folderPath)}
-            onClick={() => void start()}
-          >
-            {running ? 'Uploading…' : failedCount && pending === failedCount ? `Retry ${failedCount}` : `Upload ${pending || ''}`}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ================================================================== */
-/*  link selected as versions (admin)                                  */
-/* ================================================================== */
-
-function LinkSheet({ picked, onClose, onLinked }: {
-  picked: Item[];
-  onClose: () => void;
-  onLinked: (ids: string[], main: string, total: number) => void;
-}) {
-  const [main, setMain] = useState(() => bestOf(picked).id);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [busy, onClose]);
-
-  async function link() {
-    setBusy(true); setErr('');
-    try {
-      const ids = picked.map(p => p.id);
-      const r = await fetch('/api/admin/dupes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: 'link', ids, primary: main })
-      });
-      const d = (await r.json().catch(() => ({}))) as { linked?: number; error?: string };
-      if (!r.ok) throw new Error(d.error || `Could not link (${r.status})`);
-      onLinked(ids, main, d.linked ?? ids.length);
-    } catch (e) {
-      setErr((e as Error).message);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="gm" onClick={() => { if (!busy) onClose(); }}>
-      <div className="gm-sheet wide" onClick={e => e.stopPropagation()}>
-        <h3>Link {picked.length} as versions</h3>
-        <p className="muted" style={{ margin: '-6px 0 12px' }}>
-          Tap the one to show in the grid. The others open from its side strip.
-        </p>
-        <div className="bp-grid" style={{ maxHeight: '50dvh', overflow: 'auto' }}>
-          {picked.map(p => (
-            <button
-              key={p.id}
-              className="bp-tile"
-              onClick={() => setMain(p.id)}
-              disabled={busy}
-              title={p.width && p.height ? `${p.name} · ${p.width}×${p.height}` : p.name}
-              style={main === p.id ? { outline: '3px solid #2ea043', outlineOffset: -3 } : { opacity: .75 }}
-            >
-              {p.thumb
-                ? <img src={p.thumb} alt="" draggable={false} />
-                : p.media === 'audio' ? <Music size={20} /> : <FileText size={20} />}
-              {main === p.id && (
-                <span style={{
-                  position: 'absolute', top: 4, left: 4, background: '#2ea043', color: '#fff',
-                  borderRadius: 4, padding: '1px 5px', font: '700 9px system-ui'
-                }}>MAIN</span>
-              )}
-            </button>
-          ))}
-        </div>
-        {err && <p className="gm-err">{err}</p>}
-        <div className="gm-acts">
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary btn-ic" onClick={() => void link()} disabled={busy}>
-            <Layers size={14} /> {busy ? 'Linking…' : 'Link'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ================================================================== */
-/*  report (users)                                                     */
-/* ================================================================== */
-
-function ReportSheet({ item, onClose }: { item: Item; onClose: () => void }) {
-  const [reason, setReason] = useState('broken');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
-
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [busy, onClose]);
-
-  async function submit() {
-    setBusy(true); setErr('');
-    try {
-      const r = await fetch('/api/reports', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileId: item.id, reason, note })
-      });
-      const d = (await r.json().catch(() => ({}))) as { error?: string; already?: boolean };
-      if (!r.ok) throw new Error(d.error || 'Could not send report');
-      setMsg(d.already ? 'You already reported this one — the admin has it.' : 'Thanks — the admin will take a look.');
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="gm" onClick={() => { if (!busy) onClose(); }}>
-      <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-        <h3>Report this {item.media === 'video' ? 'video' : item.media === 'audio' ? 'audio' : 'file'}</h3>
-        {msg ? (
-          <>
-            <p className="okmsg">{msg}</p>
-            <div className="gm-acts"><button className="btn btn-primary" onClick={onClose}>Close</button></div>
-          </>
-        ) : (
-          <>
-            <div className="ropts">
-              {REASONS.map(r => (
-                <label key={r.key} className={`ropt${reason === r.key ? ' on' : ''}`}>
-                  <input type="radio" name="reason" checked={reason === r.key} onChange={() => setReason(r.key)} />
-                  <span>{r.label}</span>
-                </label>
-              ))}
-            </div>
-            <div className="field">
-              <label>Anything to add? (optional)</label>
-              <textarea value={note} onChange={e => setNote(e.target.value.slice(0, 300))} maxLength={300} />
-            </div>
-            {err && <p className="gm-err">{err}</p>}
-            <div className="gm-acts">
-              <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-              <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
-                {busy ? 'Sending…' : 'Send report'}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/* ================================================================== */
-/*  other collections (lightbox only)                                  */
-/* ================================================================== */
-
-type SaveResult = { itemId: string; removedFrom: string[] };
-
-function SaveSheet({ item, onClose }: { item: Item; onClose: (r: SaveResult) => void }) {
-  const [lists, setLists] = useState<{ id: string; name: string; n: number; has: boolean; isDefault?: boolean }[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [err, setErr] = useState('');
-  const removed = useRef<Set<string>>(new Set());
-
-  const load = useCallback(async () => {
-    try {
-      const r = await fetch(`/api/favorites?fileId=${encodeURIComponent(item.id)}`);
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error((d as { error?: string }).error || 'Could not load collections');
-      setLists((d as { lists?: { id: string; name: string; n: number; has: boolean; isDefault?: boolean }[] }).lists || []);
-    } catch (e) {
-      setErr((e as Error).message);
-      setLists([]);
-    }
-  }, [item.id]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const finish = useCallback(() => {
-    onClose({ itemId: item.id, removedFrom: [...removed.current] });
-  }, [item.id, onClose]);
-
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) finish(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [busy, finish]);
-
-  async function post(body: Record<string, unknown>) {
-    const r = await fetch('/api/favorites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error((d as { error?: string }).error || 'Request failed');
-    return d as Record<string, unknown>;
-  }
-
-  async function toggle(l: { id: string; has: boolean }) {
-    setBusy(l.id); setErr('');
-    try {
-      await post({ op: l.has ? 'remove' : 'add', listId: l.id, fileId: item.id });
-      if (l.has) removed.current.add(l.id); else removed.current.delete(l.id);
-      setLists(prev => prev?.map(x => (x.id === l.id ? { ...x, has: !x.has, n: x.n + (x.has ? -1 : 1) } : x)) ?? prev);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function create() {
-    const nm = name.trim();
-    if (!nm) return;
-    setBusy('new'); setErr('');
-    try {
-      const d = await post({ op: 'create', name: nm });
-      const list = d.list as { id: string; name: string };
-      await post({ op: 'add', listId: list.id, fileId: item.id });
-      setLists(prev => [...(prev || []), { id: list.id, name: list.name, n: 1, has: true }]);
-      setName('');
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <div className="gm" onClick={() => { if (!busy) finish(); }}>
-      <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-        <h3>Add to collections</h3>
-        <p className="muted" style={{ margin: '-6px 0 12px' }}>Private to you. The heart button adds to Favourites in one tap.</p>
-
-        {lists === null ? (
-          <p className="muted">Loading…</p>
-        ) : lists.length === 0 ? (
-          <p className="muted">No collections yet — create one below.</p>
-        ) : (
-          <div className="savelist">
-            {lists.map(l => (
-              <label key={l.id} className={`saverow${l.has ? ' on' : ''}`}>
-                <input type="checkbox" checked={l.has} disabled={busy !== null} onChange={() => void toggle(l)} />
-                <span className="sv-name">
-                  {l.isDefault ? <Heart size={13} fill="currentColor" /> : <Bookmark size={13} />} {l.name}
-                </span>
-                <span className="muted">{l.n}</span>
-              </label>
-            ))}
-          </div>
-        )}
-
-        <div className="field" style={{ marginTop: 12 }}>
-          <label>New collection</label>
-          <div className="field-row">
-            <input
-              value={name}
-              onChange={e => setName(e.target.value.slice(0, 60))}
-              placeholder="e.g. Best of 2026"
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void create(); } }}
-            />
-            <button className="btn btn-primary" onClick={() => void create()} disabled={!name.trim() || busy !== null}>
-              {busy === 'new' ? '…' : 'Create & add'}
-            </button>
-          </div>
-        </div>
-
-        {err && <p className="gm-err">{err}</p>}
-        <div className="gm-acts">
-          <button className="btn" onClick={finish} disabled={busy !== null}>Done</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ================================================================== */
-/*  page                                                               */
-/* ================================================================== */
+import {
+  type Item, type VItem, type Folder, type Collection, type Kind, type Sort, type View, type Me,
+  type Restore, type BellState, type NewResp,
+  NEW, PAGE, AHEAD, RESTORE_CAP, HEARTBEAT, MIN_CHECK_GAP, STALE_MS,
+  KINDS, KIND_KEYS, SORT_LABELS, SORT_KEYS, NOUN,
+  isKind, isSort, favIdOf, bareUrl, remember, writeUrl, watermark, pauseAll
+} from './types';
+import Masonry from './Masonry';
+import Tile from './Tile';
+import Lightbox from './Lightbox';
+import BellPanel from './BellPanel';
+import UploadSheet from './UploadSheet';
+import LinkSheet from './LinkSheet';
+import ReportSheet from './ReportSheet';
+import SaveSheet, { type SaveResult } from './SaveSheet';
+import TrashConfirm from './TrashConfirm';
 
 export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
@@ -760,7 +66,6 @@ export default function GalleryPage() {
   const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
   const pendingSeen = useRef<Set<string>>(new Set());
 
-  // which files were opened, for the admin's Insights page
   const pendingViews = useRef<Set<string>>(new Set());
   const viewedThisSession = useRef<Set<string>>(new Set());
 
@@ -810,12 +115,6 @@ export default function GalleryPage() {
   const nearBottom = () => {
     const el = sentinel.current;
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
-  };
-
-  const pauseAll = () => {
-    document.querySelectorAll('video, audio').forEach(el => {
-      try { (el as HTMLMediaElement).pause(); } catch {}
-    });
   };
 
   /* ================= access control ================= */
@@ -1685,21 +984,6 @@ export default function GalleryPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [confirm, deleting]);
 
-  /* ---------------- swipe ---------------- */
-  const touch = useRef<{ x: number; y: number } | null>(null);
-  const onTouchStart = (e: React.TouchEvent) => {
-    const t = e.target as HTMLElement;
-    if (t.closest('video, audio, button, a, input, select, textarea, .vbar')) { touch.current = null; return; }
-    touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  };
-  const onTouchEnd = (e: React.TouchEvent) => {
-    if (!touch.current) return;
-    const dx = e.changedTouches[0].clientX - touch.current.x;
-    const dy = e.changedTouches[0].clientY - touch.current.y;
-    touch.current = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
-  };
-
   async function copyLink(url: string) {
     if (restricted || !url) return;
     try {
@@ -1739,58 +1023,28 @@ export default function GalleryPage() {
 
   const current = open !== null ? items[open] : null;
   const shown = alt ?? current;
-  const hasV = vItems.length > 1;
-  const shownIsPrimary = !!shown && !!vItems.find(v => v.id === shown.id)?.primary;
   const noun = NOUN[kind];
   const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
   const position = `${(open ?? 0) + 1} / ${total ?? items.length}`;
   const confirmItems = confirm
     ? (confirm.ids.map(id => items.find(i => i.id === id) || vItems.find(v => v.id === id)).filter(Boolean) as Item[])
     : [];
-  const canCopy = !restricted && !!shown?.original;
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
 
-  const renderCell = (it: Item, i: number, ratio?: number) => {
-    const sel = selected.has(it.id);
-    const fav = favIds.has(it.id);
-    const activate = () => (selecting ? toggle(it.id) : openAt(i));
-    return (
-      <div
-        key={it.id}
-        role="button"
-        tabIndex={0}
-        className={`cell${sel ? ' sel' : ''}`}
-        style={ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined}
-        onClick={activate}
-        onKeyDown={e => {
-          if (e.target !== e.currentTarget) return;
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
-        }}
-        title={it.name}
-        aria-label={it.name}
-        aria-pressed={selecting ? sel : undefined}
-      >
-        <Thumb it={it} />
-        {it.media === 'video' && <span className="badge"><Play size={10} fill="currentColor" /></span>}
-        {it.media === 'audio' && <span className="badge"><Music size={10} /></span>}
-        {it.versions && it.versions > 1 ? <span className="badge-v"><Layers size={10} /> {it.versions}</span> : null}
-        {!selecting && isNewItem(it) && <span className="badge-new">NEW</span>}
-        {!selecting && (
-          <button
-            type="button"
-            className={`tile-fav${fav ? ' on' : ''}`}
-            aria-label={fav ? 'Remove from Favourites' : 'Add to Favourites'}
-            aria-pressed={fav}
-            onClick={e => { e.stopPropagation(); void toggleFav(it); }}
-          >
-            <Heart size={16} strokeWidth={2.2} fill={fav ? 'currentColor' : 'none'} />
-          </button>
-        )}
-        {selecting && <span className="check">{sel ? '✓' : ''}</span>}
-      </div>
-    );
-  };
+  const renderCell = (it: Item, i: number, ratio?: number) => (
+    <Tile
+      key={it.id}
+      it={it}
+      ratio={ratio}
+      selecting={selecting}
+      selected={selected.has(it.id)}
+      fav={favIds.has(it.id)}
+      isNew={isNewItem(it)}
+      onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
+      onFav={() => void toggleFav(it)}
+    />
+  );
 
   return (
     <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
@@ -1824,48 +1078,14 @@ export default function GalleryPage() {
       </div>
 
       {bellOpen && (
-        <>
-          <div className="bell-shade" onClick={() => setBellOpen(false)} />
-          <div className="bell-panel" role="dialog" aria-label="New uploads">
-            <div className="bp-head">
-              <b><Sparkles size={15} /> New uploads</b>
-              {!bell.loading && !bell.err && bell.count > 0 && (
-                <span className="muted">{bell.count}{bell.capped ? '+' : ''} unopened since {sinceLabel}</span>
-              )}
-              <button className="bp-close" onClick={() => setBellOpen(false)} aria-label="Close"><X size={16} /></button>
-            </div>
-
-            {bell.loading ? (
-              <p className="bp-empty">Checking every folder…</p>
-            ) : bell.err ? (
-              <p className="gm-err" style={{ margin: 0 }}>{bell.err}</p>
-            ) : bell.items.length === 0 ? (
-              <p className="bp-empty">You're all caught up.</p>
-            ) : (
-              <div className="bp-grid">
-                {bell.items.map(it => (
-                  <button key={it.id} className="bp-tile" onClick={() => viewNew(it.id)} title={it.name}>
-                    {it.thumb
-                      ? <img src={it.thumb} alt="" loading="lazy" draggable={false} />
-                      : it.media === 'audio' ? <Music size={20} /> : <FileText size={20} />}
-                    {it.media === 'video' && <span className="bp-play"><Play size={12} fill="currentColor" /></span>}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <p className="muted" style={{ margin: 0 }}>Anything you open stops being new for you.</p>
-
-            <div className="bp-acts">
-              <button className="btn btn-ic" disabled={bell.loading || !bell.count} onClick={() => void markAllSeen()}>
-                <Check size={14} /> Mark all as seen
-              </button>
-              <button className="btn btn-primary" disabled={bell.loading || !bell.count} onClick={() => viewNew()}>
-                See all {bell.count > 0 ? bell.count : ''}
-              </button>
-            </div>
-          </div>
-        </>
+        <BellPanel
+          bell={bell}
+          sinceLabel={sinceLabel}
+          onClose={() => setBellOpen(false)}
+          onPick={id => viewNew(id)}
+          onMarkAll={() => void markAllSeen()}
+          onSeeAll={() => viewNew()}
+        />
       )}
 
       {(folders.length > 0 || collections.length > 0 || newCount > 0) && (
@@ -2019,156 +1239,40 @@ export default function GalleryPage() {
       )}
 
       {current && shown && (
-        <div className={`lb${hasV ? ' has-v' : ''}`} onClick={close} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-          <div className="lb-bar" onClick={e => e.stopPropagation()}>
-            <span className="lb-count">
-              {position}
-              {shown.size != null && <span className="meta"> · {fmtSize(shown.size)}</span>}
-              {alt && <span className="meta"> · another version</span>}
-            </span>
-            <span className="lb-spacer" />
-            {canCopy && (
-              <button className="lb-icon" onClick={() => void copyLink(shown.original)} title="Copy link (works for a few hours)">
-                {copied ? <Check size={17} /> : <Copy size={17} />}
-              </button>
-            )}
-            <button
-              className={`lb-icon${favIds.has(shown.id) ? ' lb-fav-on' : ''}`}
-              onClick={() => void toggleFav(shown)}
-              title="Favourite (F)"
-            >
-              <Heart size={18} fill={favIds.has(shown.id) ? 'currentColor' : 'none'} />
-            </button>
-            <button className="lb-icon" onClick={() => setSaveFor(shown)} title="Add to other collections">
-              <BookmarkPlus size={18} />
-            </button>
-            {!isAdmin && (
-              <button className="lb-icon" onClick={() => { pauseAll(); setReportFor(shown); }} title="Report">
-                <Flag size={17} />
-              </button>
-            )}
-            {isAdmin && (
-              <button
-                className="lb-icon lb-del"
-                onClick={() => { setDelErr(''); setConfirm({ ids: [shown.id] }); }}
-                title="Move to Trash (Del)"
-              >
-                <Trash2 size={17} />
-              </button>
-            )}
-            <button className="lb-icon" onClick={close} title="Close (Esc)"><X size={19} /></button>
-          </div>
-
-          <div className="lb-media" onClick={e => e.stopPropagation()}>
-            {shown.media === 'video' ? (
-              <video
-                key={shown.id}
-                src={shown.view}
-                poster={shown.thumb || undefined}
-                controls
-                autoPlay
-                playsInline
-                {...(restricted ? LOCKED_MEDIA : {})}
-              />
-            ) : shown.media === 'audio' ? (
-              <div className="lb-audio">
-                <div className="lb-audio-ico"><Music size={40} /></div>
-                <div className="lb-audio-name">{shown.name}</div>
-                <audio
-                  key={shown.id}
-                  src={shown.view}
-                  controls
-                  autoPlay
-                  {...(restricted ? (LOCKED_MEDIA as unknown as React.AudioHTMLAttributes<HTMLAudioElement>) : {})}
-                />
-              </div>
-            ) : shown.media === 'other' ? (
-              <div className="lb-audio">
-                <div className="lb-audio-ico"><FileText size={40} /></div>
-                <div className="lb-audio-name">{shown.name}</div>
-                {!restricted && shown.original && (
-                  <a className="btn" href={shown.original} target="_blank" rel="noopener noreferrer">Open file</a>
-                )}
-              </div>
-            ) : (
-              <img key={shown.id} src={shown.view} alt={shown.name} draggable={false} />
-            )}
-          </div>
-
-          {restricted && <div className="wm" style={{ backgroundImage: wmUrl }} />}
-
-          {hasV && (
-            <div className="vbar" onClick={e => e.stopPropagation()}>
-              <div className="vhead"><Layers size={12} /> {vItems.length} versions</div>
-              {vItems.map(v => (
-                <button
-                  key={v.id}
-                  className={`vt${shown.id === v.id ? ' on' : ''}`}
-                  onClick={() => setAlt(v.id === current.id ? null : v)}
-                  title={v.width && v.height ? `${v.name} · ${v.width}×${v.height}` : v.name}
-                >
-                  {v.thumb
-                    ? <img src={v.thumb} alt="" draggable={false} />
-                    : <span className="vt-ph">{v.media === 'audio' ? <Music size={18} /> : v.media === 'video' ? <Play size={18} /> : <FileText size={18} />}</span>}
-                  {v.primary && <span className="vp">main</span>}
-                </button>
-              ))}
-              {isAdmin && (
-                <div className="vadmin">
-                  {!shownIsPrimary && (
-                    <button className="btn" onClick={() => void versionAction('primary', shown.id)}>Make main</button>
-                  )}
-                  <button className="btn" onClick={() => void versionAction('unlink', shown.id)}>Unlink this</button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {open !== null && open > 0 && (
-            <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); step(-1); }} title="Previous (←)">
-              <ChevronLeft size={30} />
-            </button>
-          )}
-          {open !== null && open < items.length - 1 && (
-            <button className="lb-nav lb-next" onClick={e => { e.stopPropagation(); step(1); }} title="Next (→)">
-              <ChevronRight size={30} />
-            </button>
-          )}
-
-          <div className="lb-foot" onClick={e => e.stopPropagation()}>
-            <button className="lb-fbtn" disabled={!open} onClick={() => step(-1)}><ChevronLeft size={18} /> Prev</button>
-            <span className="lb-count">{position}</span>
-            <button className="lb-fbtn" disabled={open === null || open >= items.length - 1} onClick={() => step(1)}>Next <ChevronRight size={18} /></button>
-          </div>
-        </div>
+        <Lightbox
+          current={current}
+          shown={shown}
+          alt={alt}
+          position={position}
+          hasPrev={open !== null && open > 0}
+          hasNext={open !== null && open < items.length - 1}
+          vItems={vItems}
+          isAdmin={!!isAdmin}
+          restricted={restricted}
+          wmUrl={wmUrl}
+          fav={favIds.has(shown.id)}
+          copied={copied}
+          onClose={close}
+          onStep={step}
+          onCopy={() => void copyLink(shown.original)}
+          onFav={() => void toggleFav(shown)}
+          onCollections={() => setSaveFor(shown)}
+          onReport={() => { pauseAll(); setReportFor(shown); }}
+          onTrash={() => { setDelErr(''); setConfirm({ ids: [shown.id] }); }}
+          onPickVersion={v => setAlt(v.id === current.id ? null : v)}
+          onVersionAction={(op, id) => void versionAction(op, id)}
+        />
       )}
 
       {confirm && (
-        <div className="gm" onClick={() => { if (!deleting) setConfirm(null); }}>
-          <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-            <h3>Move {confirm.ids.length} {confirm.ids.length === 1 ? 'file' : 'files'} to Trash?</h3>
-            <p className="muted" style={{ margin: 0 }}>
-              They leave the gallery now. You can restore them from Settings → Trash for 30 days.
-            </p>
-            <div className="thumbs-preview">
-              {confirmItems.slice(0, 8).map(it =>
-                it.thumb
-                  ? <img key={it.id} src={it.thumb} alt="" />
-                  : <span key={it.id} className="tp">{it.media === 'audio' ? '♪' : '📄'}</span>
-              )}
-              {confirmItems.length > 8 && (
-                <span className="muted" style={{ alignSelf: 'center' }}>+{confirmItems.length - 8} more</span>
-              )}
-            </div>
-            {delErr && <p className="gm-err">{delErr}</p>}
-            <div className="gm-acts">
-              <button className="btn" onClick={() => setConfirm(null)} disabled={deleting}>Cancel</button>
-              <button className="btn btn-danger" onClick={() => void doDelete(confirm.ids)} disabled={deleting}>
-                {deleting ? 'Moving…' : 'Move to Trash'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <TrashConfirm
+          count={confirm.ids.length}
+          items={confirmItems}
+          err={delErr}
+          busy={deleting}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void doDelete(confirm.ids)}
+        />
       )}
 
       {linkFor && <LinkSheet picked={linkFor} onClose={() => setLinkFor(null)} onLinked={onLinked} />}
