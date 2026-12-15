@@ -1,0 +1,144 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { q } from '@/lib/db';
+import { getViewer } from '@/lib/users';
+import { ensureTrackingTables } from '@/lib/devices';
+import { resolveFiles } from '@/lib/resolve-files';
+import { errMsg } from '@/lib/imagekit';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+export async function GET(req: NextRequest) {
+  try {
+    const v = await getViewer(req);
+    if (v?.role !== 'admin') return fail('forbidden', 403);
+    if (!process.env.DATABASE_URL) return fail('The dashboard needs the database', 500);
+    await ensureTrackingTables();
+
+    const days = Math.min(365, Math.max(1, parseInt(new URL(req.url).searchParams.get('days') || '30', 10) || 30));
+    const tzRaw = process.env.GALLERY_TZ || 'UTC';
+    const tz = /^[A-Za-z_+\-/]{1,40}$/.test(tzRaw) ? tzRaw : 'UTC';
+
+    const [users] = await q<{ total: number; suspended: number; viewonly: number }>`
+      SELECT count(*)::int AS total,
+             count(*) FILTER (WHERE status = 'suspended')::int AS suspended,
+             count(*) FILTER (WHERE restricted)::int AS viewonly
+        FROM gallery_users`;
+
+    const [active] = await q<{ today: number; period: number }>`
+      SELECT count(DISTINCT d.username) FILTER (WHERE d.last_seen > now() - interval '1 day')::int AS today,
+             count(DISTINCT d.username) FILTER (WHERE d.last_seen > now() - make_interval(days => ${days}::int))::int AS period
+        FROM user_devices d
+        JOIN gallery_users u ON u.username = d.username`;
+
+    const [views] = await q<{ today: number; period: number; people: number }>`
+      SELECT count(*) FILTER (WHERE viewed_at > now() - interval '1 day')::int AS today,
+             count(*)::int AS period,
+             count(DISTINCT username)::int AS people
+        FROM file_views
+       WHERE viewed_at > now() - make_interval(days => ${days}::int)`;
+
+    // one row per day, including days with nothing
+    let daily: { d: string; n: number; people: number }[] = [];
+    try {
+      daily = await q<{ d: string; n: number; people: number }>`
+        SELECT to_char(g.d, 'YYYY-MM-DD') AS d,
+               coalesce(x.n, 0)::int AS n,
+               coalesce(x.people, 0)::int AS people
+          FROM generate_series(
+                 date_trunc('day', now() AT TIME ZONE ${tz}::text) - make_interval(days => ${days - 1}::int),
+                 date_trunc('day', now() AT TIME ZONE ${tz}::text),
+                 interval '1 day'
+               ) AS g(d)
+          LEFT JOIN (
+            SELECT date_trunc('day', viewed_at AT TIME ZONE ${tz}::text) AS d,
+                   count(*) AS n, count(DISTINCT username) AS people
+              FROM file_views
+             WHERE viewed_at > now() - make_interval(days => ${days}::int)
+             GROUP BY 1
+          ) x ON x.d = g.d
+         ORDER BY g.d`;
+    } catch (e) {
+      console.warn('[dashboard daily]', e);
+    }
+
+    const [likes] = await q<{ n: number }>`
+      SELECT count(*)::int AS n
+        FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+       WHERE l.is_default AND i.added_at > now() - make_interval(days => ${days}::int)`;
+
+    const mostActive = await q<{ username: string; views: number; files: number; last: string | Date }>`
+      SELECT username, count(*)::int AS views, count(DISTINCT file_id)::int AS files, max(viewed_at) AS last
+        FROM file_views
+       WHERE viewed_at > now() - make_interval(days => ${days}::int)
+       GROUP BY username
+       ORDER BY views DESC
+       LIMIT 8`;
+
+    const likesBy = await q<{ username: string; n: number }>`
+      SELECT l.owner AS username, count(*)::int AS n
+        FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+       WHERE l.is_default AND i.added_at > now() - make_interval(days => ${days}::int)
+       GROUP BY l.owner`;
+
+    const topViewed = await q<{ file_id: string; n: number; people: number }>`
+      SELECT file_id, count(*)::int AS n, count(DISTINCT username)::int AS people
+        FROM file_views
+       WHERE viewed_at > now() - make_interval(days => ${days}::int)
+       GROUP BY file_id ORDER BY n DESC LIMIT 12`;
+
+    const topLiked = await q<{ file_id: string; n: number }>`
+      SELECT i.file_id, count(DISTINCT l.owner)::int AS n
+        FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+       WHERE i.added_at > now() - make_interval(days => ${days}::int)
+       GROUP BY i.file_id ORDER BY n DESC LIMIT 12`;
+
+    const [logins] = await q<{ ok: number; bad: number }>`
+      SELECT count(*) FILTER (WHERE action = 'login')::int AS ok,
+             count(*) FILTER (WHERE action = 'login_failed')::int AS bad
+        FROM activity_log WHERE at > now() - interval '1 day'`;
+
+    const [reports] = await q<{ n: number }>`
+      SELECT count(DISTINCT file_id)::int AS n FROM reports WHERE status = 'open'`;
+
+    const sharing = await q<{ username: string; n: number; cities: number }>`
+      SELECT username, count(*)::int AS n, count(DISTINCT city)::int AS cities
+        FROM user_devices
+       WHERE last_seen > now() - make_interval(days => ${days}::int)
+         AND username IN (SELECT username FROM gallery_users)
+       GROUP BY username
+      HAVING count(*) >= 3 OR count(DISTINCT city) >= 2
+       ORDER BY count(*) DESC`;
+
+    const files = await resolveFiles([...topViewed.map(t => t.file_id), ...topLiked.map(t => t.file_id)], 30);
+    const lm = new Map(likesBy.map(l => [l.username, l.n]));
+
+    return NextResponse.json({
+      days,
+      users: { total: users?.total ?? 0, suspended: users?.suspended ?? 0, viewonly: users?.viewonly ?? 0 },
+      active: { today: active?.today ?? 0, period: active?.period ?? 0 },
+      views: { today: views?.today ?? 0, period: views?.period ?? 0, people: views?.people ?? 0 },
+      likes: likes?.n ?? 0,
+      logins: { ok: logins?.ok ?? 0, bad: logins?.bad ?? 0 },
+      openReports: reports?.n ?? 0,
+      daily,
+      mostActive: mostActive.map(m => ({
+        username: m.username,
+        views: m.views,
+        files: m.files,
+        likes: lm.get(m.username) ?? 0,
+        last: new Date(m.last).toISOString()
+      })),
+      topViewed: topViewed.map(t => ({ id: t.file_id, n: t.n, people: t.people })),
+      topLiked: topLiked.map(t => ({ id: t.file_id, n: t.n })),
+      sharing,
+      files
+    }, noStore);
+  } catch (e) {
+    console.error('[dashboard]', e);
+    return fail(errMsg(e), 500);
+  }
+}

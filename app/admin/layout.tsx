@@ -1,0 +1,69 @@
+'use client';
+
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, type LucideIcon } from 'lucide-react';
+import '../features.css';
+import './admin.css';
+
+type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean; also?: string[] };
+
+const NAV: NavItem[] = [
+  { href: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
+  { href: '/admin/users', label: 'Users', icon: Users },
+  { href: '/admin/activity', label: 'Activity', icon: Activity },
+  { href: '/admin/reports', label: 'Reports', icon: Flag },
+  { href: '/admin/settings', label: 'Settings', icon: Settings, also: ['/admin/duplicates'] }
+];
+
+export default function AdminLayout({ children }: { children: ReactNode }) {
+  const path = usePathname() || '/admin';
+  const [reports, setReports] = useState(0);
+
+  const load = useCallback(() => {
+    fetch('/api/admin/reports?count=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { open?: number } | null) => { if (d && typeof d.open === 'number') setReports(d.open); })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60_000);
+    window.addEventListener('admin:reports', load);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('admin:reports', load);
+    };
+  }, [load]);
+
+  const isOn = (n: NavItem) =>
+    n.exact
+      ? path === n.href
+      : path === n.href || path.startsWith(n.href + '/') || (n.also || []).some(a => path.startsWith(a));
+
+  return (
+    <div className="adm">
+      <nav className="adm-nav" aria-label="Admin">
+        <div className="adm-brand">Admin</div>
+        {NAV.map(n => {
+          const Icon = n.icon;
+          return (
+            <Link key={n.href} href={n.href} className={`adm-link${isOn(n) ? ' on' : ''}`}>
+              <Icon size={18} />
+              <span>{n.label}</span>
+              {n.href === '/admin/reports' && reports > 0 && <span className="dot">{reports}</span>}
+            </Link>
+          );
+        })}
+        <div className="adm-spacer" />
+        <Link href="/gallery" className="adm-link">
+          <ArrowLeft size={18} />
+          <span>Gallery</span>
+        </Link>
+      </nav>
+      <div className="adm-main">{children}</div>
+    </div>
+  );
+}
