@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Users, Eye, Heart, Flag, LogIn, ShieldAlert, TrendingUp, Gauge } from 'lucide-react';
+import {
+  Users, Eye, Heart, Flag, LogIn, ShieldAlert, TrendingUp, Gauge, MessageCircle, ThumbsDown, Trash2
+} from 'lucide-react';
 import { api, ago, usageDue, FileTile, DaysPicker, Avatar, type FileInfo } from './_lib/ui';
 
 type Dash = {
@@ -12,17 +14,21 @@ type Dash = {
   active: { today: number; period: number };
   views: { today: number; period: number; people: number };
   likes: number;
+  comments: number;
+  dislikes: number;
   logins: { ok: number; bad: number };
   openReports: number;
   daily: { d: string; n: number; people: number }[];
-  mostActive: { username: string; views: number; files: number; likes: number; last: string }[];
+  mostActive: { username: string; views: number; files: number; likes: number; comments: number; last: string }[];
   topViewed: { id: string; n: number; people: number }[];
   topLiked: { id: string; n: number }[];
+  topCommented: { id: string; n: number; people: number }[];
+  topDisliked: { id: string; n: number }[];
+  recentComments: { id: string; fileId: string; username: string; body: string; at: string }[];
   sharing: { username: string; n: number; cities: number }[];
   files: Record<string, FileInfo>;
 };
 
-// old Settings links (?tab=…) land on their new pages
 const OLD_TABS: Record<string, string> = {
   users: '/admin/users',
   reports: '/admin/reports',
@@ -31,6 +37,20 @@ const OLD_TABS: Record<string, string> = {
   trash: '/admin/settings?tab=trash',
   usage: '/admin/settings?tab=usage'
 };
+
+function TileGrid({ rows, files, badge, empty }: {
+  rows: { id: string }[];
+  files: Record<string, FileInfo>;
+  badge: (i: number) => string;
+  empty: string;
+}) {
+  if (!rows.length) return <span className="muted">{empty}</span>;
+  return (
+    <div className="tiles">
+      {rows.map((t, i) => <FileTile key={t.id} f={files[t.id] ?? null} badge={badge(i)} />)}
+    </div>
+  );
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -58,6 +78,16 @@ export default function DashboardPage() {
   }, [days]);
 
   useEffect(() => { void load(); }, [load]);
+
+  async function deleteComment(id: string, username: string) {
+    if (!window.confirm(`Delete ${username}'s comment?`)) return;
+    try {
+      await api('/api/engage', { method: 'POST', body: JSON.stringify({ op: 'delete_comment', id }) });
+      setD(x => (x ? { ...x, recentComments: x.recentComments.filter(c => c.id !== id), comments: Math.max(0, x.comments - 1) } : x));
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
 
   const maxDay = d ? Math.max(1, ...d.daily.map(x => x.n)) : 1;
   const period = days === 1 ? 'today' : `${days} days`;
@@ -97,6 +127,16 @@ export default function DashboardPage() {
               <span className="v">{d.likes}</span>
               <span className="s">in {period}</span>
             </div>
+            <div className="stat">
+              <span className="k"><MessageCircle size={14} /> Comments</span>
+              <span className="v">{d.comments}</span>
+              <span className="s">in {period}</span>
+            </div>
+            <div className="stat">
+              <span className="k"><ThumbsDown size={14} /> Dislikes</span>
+              <span className="v">{d.dislikes}</span>
+              <span className="s">in {period} · only you see these</span>
+            </div>
             <Link href="/admin/activity" className={`stat${d.logins.bad >= 5 ? ' warn' : ''}`}>
               <span className="k"><LogIn size={14} /> Sign-ins today</span>
               <span className="v">{d.logins.ok}</span>
@@ -110,7 +150,7 @@ export default function DashboardPage() {
             <div className={`stat${d.sharing.length ? ' warn' : ''}`}>
               <span className="k"><ShieldAlert size={14} /> Possible sharing</span>
               <span className="v">{d.sharing.length}</span>
-              <span className="s">accounts on 3+ devices or 2+ cities</span>
+              <span className="s">3+ devices or 2+ cities</span>
             </div>
           </div>
 
@@ -150,7 +190,7 @@ export default function DashboardPage() {
                       <Avatar name={m.username} />
                       <span>{m.username}</span>
                       <span className="muted">{ago(m.last)}</span>
-                      <span className="n">{m.views} views · {m.likes} ♥</span>
+                      <span className="n">{m.views} 👁 · {m.likes} ♥ · {m.comments} 💬</span>
                     </Link>
                   ))}
                 </div>
@@ -161,26 +201,56 @@ export default function DashboardPage() {
           <div className="dash-grid">
             <section className="panel">
               <h2><Eye size={15} /> Most viewed <span className="muted">views · people</span></h2>
-              {d.topViewed.length === 0 ? (
-                <span className="muted">No views yet.</span>
-              ) : (
-                <div className="tiles">
-                  {d.topViewed.map(t => <FileTile key={t.id} f={d.files[t.id] ?? null} badge={`${t.n} · ${t.people}p`} />)}
-                </div>
-              )}
+              <TileGrid rows={d.topViewed} files={d.files} badge={i => `${d.topViewed[i].n} · ${d.topViewed[i].people}p`} empty="No views yet." />
             </section>
-
             <section className="panel">
               <h2><Heart size={15} /> Most liked <span className="muted">people</span></h2>
-              {d.topLiked.length === 0 ? (
-                <span className="muted">No likes yet.</span>
-              ) : (
-                <div className="tiles">
-                  {d.topLiked.map(t => <FileTile key={t.id} f={d.files[t.id] ?? null} badge={`${t.n}♥`} />)}
-                </div>
-              )}
+              <TileGrid rows={d.topLiked} files={d.files} badge={i => `${d.topLiked[i].n}♥`} empty="No likes yet." />
             </section>
           </div>
+
+          <div className="dash-grid">
+            <section className="panel">
+              <h2><MessageCircle size={15} /> Most commented <span className="muted">comments · people</span></h2>
+              <TileGrid rows={d.topCommented} files={d.files} badge={i => `${d.topCommented[i].n} · ${d.topCommented[i].people}p`} empty="No comments yet." />
+            </section>
+            <section className="panel">
+              <h2><ThumbsDown size={15} /> Most disliked <span className="muted">people</span></h2>
+              <TileGrid rows={d.topDisliked} files={d.files} badge={i => `${d.topDisliked[i].n}👎`} empty="No dislikes yet." />
+            </section>
+          </div>
+
+          <section className="panel" style={{ marginBottom: 12 }}>
+            <h2><MessageCircle size={15} /> Latest comments</h2>
+            {d.recentComments.length === 0 ? (
+              <span className="muted">No comments yet.</span>
+            ) : (
+              <div className="rank">
+                {d.recentComments.map(c => (
+                  <div className="r" key={c.id} style={{ alignItems: 'flex-start' }}>
+                    <div style={{ width: 52, flex: '0 0 52px' }}>
+                      <FileTile f={d.files[c.fileId] ?? null} />
+                    </div>
+                    <div style={{ minWidth: 0, display: 'grid', gap: 2 }}>
+                      <span>
+                        <Link href={`/admin/users/${encodeURIComponent(c.username)}`} style={{ color: 'inherit' }}><b>{c.username}</b></Link>
+                        <span className="muted"> · {ago(c.at)}</span>
+                      </span>
+                      <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{c.body}</span>
+                    </div>
+                    <button
+                      className="btn btn-danger btn-ic"
+                      style={{ marginLeft: 'auto', padding: '4px 8px', fontSize: 11 }}
+                      onClick={() => void deleteComment(c.id, c.username)}
+                      title="Delete comment"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {d.sharing.length > 0 && (
             <section className="panel" style={{ marginBottom: 12 }}>
@@ -197,8 +267,6 @@ export default function DashboardPage() {
               <span className="muted">Cities come from IP addresses — mobile data and VPNs make them rough. Check the devices before acting.</span>
             </section>
           )}
-
-          <p className="muted">Comments and dislikes will appear here once they're added.</p>
         </>
       )}
     </main>

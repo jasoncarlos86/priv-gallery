@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
 import { ensureTrackingTables } from '@/lib/devices';
+import { ensureEngageTables } from '@/lib/engage';
 import { resolveFiles } from '@/lib/resolve-files';
 import { errMsg } from '@/lib/imagekit';
 
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
     if (v?.role !== 'admin') return fail('forbidden', 403);
     if (!process.env.DATABASE_URL) return fail('The dashboard needs the database', 500);
     await ensureTrackingTables();
+    await ensureEngageTables();
 
     const days = Math.min(365, Math.max(1, parseInt(new URL(req.url).searchParams.get('days') || '30', 10) || 30));
     const tzRaw = process.env.GALLERY_TZ || 'UTC';
@@ -31,17 +33,14 @@ export async function GET(req: NextRequest) {
     const [active] = await q<{ today: number; period: number }>`
       SELECT count(DISTINCT d.username) FILTER (WHERE d.last_seen > now() - interval '1 day')::int AS today,
              count(DISTINCT d.username) FILTER (WHERE d.last_seen > now() - make_interval(days => ${days}::int))::int AS period
-        FROM user_devices d
-        JOIN gallery_users u ON u.username = d.username`;
+        FROM user_devices d JOIN gallery_users u ON u.username = d.username`;
 
     const [views] = await q<{ today: number; period: number; people: number }>`
       SELECT count(*) FILTER (WHERE viewed_at > now() - interval '1 day')::int AS today,
              count(*)::int AS period,
              count(DISTINCT username)::int AS people
-        FROM file_views
-       WHERE viewed_at > now() - make_interval(days => ${days}::int)`;
+        FROM file_views WHERE viewed_at > now() - make_interval(days => ${days}::int)`;
 
-    // one row per day, including days with nothing
     let daily: { d: string; n: number; people: number }[] = [];
     try {
       daily = await q<{ d: string; n: number; people: number }>`
@@ -70,13 +69,16 @@ export async function GET(req: NextRequest) {
         FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
        WHERE l.is_default AND i.added_at > now() - make_interval(days => ${days}::int)`;
 
+    const [eng] = await q<{ comments: number; dislikes: number }>`
+      SELECT (SELECT count(*) FROM comments
+               WHERE deleted_at IS NULL AND created_at > now() - make_interval(days => ${days}::int))::int AS comments,
+             (SELECT count(*) FROM dislikes
+               WHERE created_at > now() - make_interval(days => ${days}::int))::int AS dislikes`;
+
     const mostActive = await q<{ username: string; views: number; files: number; last: string | Date }>`
       SELECT username, count(*)::int AS views, count(DISTINCT file_id)::int AS files, max(viewed_at) AS last
-        FROM file_views
-       WHERE viewed_at > now() - make_interval(days => ${days}::int)
-       GROUP BY username
-       ORDER BY views DESC
-       LIMIT 8`;
+        FROM file_views WHERE viewed_at > now() - make_interval(days => ${days}::int)
+       GROUP BY username ORDER BY views DESC LIMIT 8`;
 
     const likesBy = await q<{ username: string; n: number }>`
       SELECT l.owner AS username, count(*)::int AS n
@@ -84,10 +86,14 @@ export async function GET(req: NextRequest) {
        WHERE l.is_default AND i.added_at > now() - make_interval(days => ${days}::int)
        GROUP BY l.owner`;
 
+    const commentsBy = await q<{ username: string; n: number }>`
+      SELECT username, count(*)::int AS n FROM comments
+       WHERE deleted_at IS NULL AND created_at > now() - make_interval(days => ${days}::int)
+       GROUP BY username`;
+
     const topViewed = await q<{ file_id: string; n: number; people: number }>`
       SELECT file_id, count(*)::int AS n, count(DISTINCT username)::int AS people
-        FROM file_views
-       WHERE viewed_at > now() - make_interval(days => ${days}::int)
+        FROM file_views WHERE viewed_at > now() - make_interval(days => ${days}::int)
        GROUP BY file_id ORDER BY n DESC LIMIT 12`;
 
     const topLiked = await q<{ file_id: string; n: number }>`
@@ -95,6 +101,22 @@ export async function GET(req: NextRequest) {
         FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
        WHERE i.added_at > now() - make_interval(days => ${days}::int)
        GROUP BY i.file_id ORDER BY n DESC LIMIT 12`;
+
+    const topCommented = await q<{ file_id: string; n: number; people: number }>`
+      SELECT file_id, count(*)::int AS n, count(DISTINCT username)::int AS people
+        FROM comments
+       WHERE deleted_at IS NULL AND created_at > now() - make_interval(days => ${days}::int)
+       GROUP BY file_id ORDER BY n DESC LIMIT 12`;
+
+    const topDisliked = await q<{ file_id: string; n: number }>`
+      SELECT file_id, count(*)::int AS n
+        FROM dislikes WHERE created_at > now() - make_interval(days => ${days}::int)
+       GROUP BY file_id ORDER BY n DESC LIMIT 12`;
+
+    const recentComments = await q<{ id: string; file_id: string; username: string; body: string; created_at: string | Date }>`
+      SELECT id::text AS id, file_id, username, body, created_at
+        FROM comments WHERE deleted_at IS NULL
+       ORDER BY created_at DESC LIMIT 10`;
 
     const [logins] = await q<{ ok: number; bad: number }>`
       SELECT count(*) FILTER (WHERE action = 'login')::int AS ok,
@@ -113,8 +135,16 @@ export async function GET(req: NextRequest) {
       HAVING count(*) >= 3 OR count(DISTINCT city) >= 2
        ORDER BY count(*) DESC`;
 
-    const files = await resolveFiles([...topViewed.map(t => t.file_id), ...topLiked.map(t => t.file_id)], 30);
+    const files = await resolveFiles([
+      ...topViewed.map(t => t.file_id),
+      ...topLiked.map(t => t.file_id),
+      ...topCommented.map(t => t.file_id),
+      ...topDisliked.map(t => t.file_id),
+      ...recentComments.map(c => c.file_id)
+    ], 70);
+
     const lm = new Map(likesBy.map(l => [l.username, l.n]));
+    const cm = new Map(commentsBy.map(l => [l.username, l.n]));
 
     return NextResponse.json({
       days,
@@ -122,6 +152,8 @@ export async function GET(req: NextRequest) {
       active: { today: active?.today ?? 0, period: active?.period ?? 0 },
       views: { today: views?.today ?? 0, period: views?.period ?? 0, people: views?.people ?? 0 },
       likes: likes?.n ?? 0,
+      comments: eng?.comments ?? 0,
+      dislikes: eng?.dislikes ?? 0,
       logins: { ok: logins?.ok ?? 0, bad: logins?.bad ?? 0 },
       openReports: reports?.n ?? 0,
       daily,
@@ -130,10 +162,16 @@ export async function GET(req: NextRequest) {
         views: m.views,
         files: m.files,
         likes: lm.get(m.username) ?? 0,
+        comments: cm.get(m.username) ?? 0,
         last: new Date(m.last).toISOString()
       })),
       topViewed: topViewed.map(t => ({ id: t.file_id, n: t.n, people: t.people })),
       topLiked: topLiked.map(t => ({ id: t.file_id, n: t.n })),
+      topCommented: topCommented.map(t => ({ id: t.file_id, n: t.n, people: t.people })),
+      topDisliked: topDisliked.map(t => ({ id: t.file_id, n: t.n })),
+      recentComments: recentComments.map(c => ({
+        id: c.id, fileId: c.file_id, username: c.username, body: c.body, at: new Date(c.created_at).toISOString()
+      })),
       sharing,
       files
     }, noStore);

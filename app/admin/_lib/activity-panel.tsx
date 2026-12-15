@@ -19,6 +19,8 @@ export const LABEL: Record<string, string> = {
   user_expiry: 'changed the expiry of',
   user_restrict: 'changed view-only for',
   user_folders: 'changed folder access for',
+  user_mute: 'stopped from commenting:',
+  user_unmute: 'allowed to comment again:',
   folder_rename: 'renamed a folder to',
   file_rename: 'renamed',
   file_trash: 'moved to trash',
@@ -28,6 +30,7 @@ export const LABEL: Record<string, string> = {
   file_version_link: 'linked as versions:',
   file_version_main: 'changed the main version to',
   file_version_unlink: 'unlinked a version:',
+  comment_delete: 'deleted a comment by',
   trash_empty: 'emptied the trash —',
   report_create: 'reported',
   report_dismiss: 'dismissed reports on',
@@ -39,14 +42,15 @@ const FILTERS: { key: string; label: string; match: (a: string) => boolean }[] =
   { key: 'all', label: 'All', match: () => true },
   { key: 'logins', label: 'Sign-ins', match: a => a === 'login' || a === 'logout' || a === 'login_failed' },
   { key: 'failed', label: 'Failed', match: a => a === 'login_failed' },
-  { key: 'users', label: 'Users', match: a => a.startsWith('user_') || a === 'unlock' },
+  { key: 'users', label: 'Users', match: a => (a.startsWith('user_') && a !== 'user_mute' && a !== 'user_unmute') || a === 'unlock' },
   { key: 'files', label: 'Files', match: a => a.startsWith('file_') || a === 'trash_empty' || a === 'folder_rename' },
+  { key: 'comments', label: 'Comments', match: a => a === 'comment_delete' || a === 'user_mute' || a === 'user_unmute' },
   { key: 'reports', label: 'Reports', match: a => a.startsWith('report_') }
 ];
 
 const isAdminAction = (a: string) =>
   a.startsWith('user_') || a.startsWith('file_') || a === 'trash_empty' || a === 'unlock' ||
-  a === 'report_dismiss' || a === 'report_trash' || a === 'folder_rename';
+  a === 'report_dismiss' || a === 'report_trash' || a === 'folder_rename' || a === 'comment_delete';
 
 export default function ActivityPanel() {
   const [events, setEvents] = useState<Ev[]>([]);

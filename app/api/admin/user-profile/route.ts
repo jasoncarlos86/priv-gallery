@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer, parseFolders } from '@/lib/users';
 import { ensureTrackingTables } from '@/lib/devices';
+import { ensureEngageTables } from '@/lib/engage';
 import { resolveFiles } from '@/lib/resolve-files';
 import { errMsg } from '@/lib/imagekit';
 
@@ -12,12 +13,15 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const iso = (t: string | Date | null) => (t ? new Date(t).toISOString() : null);
 
+type TasteRow = { name: string; views: number; likes: number; dislikes: number; comments: number; score: number };
+
 export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
     if (v?.role !== 'admin') return fail('forbidden', 403);
     if (!process.env.DATABASE_URL) return fail('Profiles need the database', 500);
     await ensureTrackingTables();
+    await ensureEngageTables();
 
     const sp = new URL(req.url).searchParams;
     const u = (sp.get('u') || '').slice(0, 80);
@@ -38,11 +42,16 @@ export async function GET(req: NextRequest) {
         FROM file_views WHERE username = ${u}`;
 
     const [saved] = await q<{ likes: number; saved: number; lists: number }>`
-      SELECT count(*) FILTER (WHERE l.is_default)::int AS likes,
-             count(*)::int AS saved,
+      SELECT count(i.file_id) FILTER (WHERE l.is_default)::int AS likes,
+             count(i.file_id)::int AS saved,
              count(DISTINCT l.id)::int AS lists
         FROM fav_lists l LEFT JOIN fav_items i ON i.list_id = l.id
        WHERE l.owner = ${u}`;
+
+    const [eng] = await q<{ dislikes: number; comments: number; muted: boolean }>`
+      SELECT (SELECT count(*) FROM dislikes WHERE username = ${u})::int AS dislikes,
+             (SELECT count(*) FROM comments WHERE username = ${u} AND deleted_at IS NULL)::int AS comments,
+             EXISTS (SELECT 1 FROM comment_mutes WHERE username = ${u}) AS muted`;
 
     const devices = await q<{
       device_id: string; first_seen: string | Date; last_seen: string | Date; hits: number;
@@ -61,43 +70,75 @@ export async function GET(req: NextRequest) {
         FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
        WHERE l.owner = ${u} ORDER BY i.added_at DESC LIMIT 60`;
 
+    const dislikes = await q<{ file_id: string; created_at: string | Date }>`
+      SELECT file_id, created_at FROM dislikes WHERE username = ${u} ORDER BY created_at DESC LIMIT 48`;
+
+    const comments = await q<{ id: string; file_id: string; body: string; created_at: string | Date }>`
+      SELECT id::text AS id, file_id, body, created_at FROM comments
+       WHERE username = ${u} AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 30`;
+
     const logs = await q<{ id: number; at: string | Date; action: string; target: string | null; ip: string | null; detail: string | null }>`
       SELECT id, at, action, target, ip, detail FROM activity_log
        WHERE actor = ${u} ORDER BY at DESC LIMIT 40`;
 
-    const files = await resolveFiles([...views.map(x => x.file_id), ...likes.map(x => x.file_id)]);
+    // resolving also fills file_meta, which the taste query below reads
+    const files = await resolveFiles([
+      ...views.map(x => x.file_id),
+      ...likes.map(x => x.file_id),
+      ...dislikes.map(x => x.file_id),
+      ...comments.map(x => x.file_id)
+    ], 180);
 
-    /* taste: which folders and kinds of media they lean towards (a like counts 3× a view) */
-    const folderScore = new Map<string, { views: number; likes: number }>();
-    const mediaScore = new Map<string, { views: number; likes: number }>();
-    const bump = (m: Map<string, { views: number; likes: number }>, key: string, k: 'views' | 'likes') => {
-      const cur = m.get(key) || { views: 0, likes: 0 };
-      cur[k]++;
-      m.set(key, cur);
-    };
-    for (const x of views) {
-      const f = files[x.file_id];
-      if (!f) continue;
-      bump(folderScore, f.folder, 'views');
-      bump(mediaScore, f.media, 'views');
-    }
-    for (const x of likes) {
-      const f = files[x.file_id];
-      if (!f) continue;
-      bump(folderScore, f.folder, 'likes');
-      bump(mediaScore, f.media, 'likes');
-    }
-    const score = (s: { views: number; likes: number }) => s.views + s.likes * 3;
-    const taste = {
-      basis: views.length + likes.length,
-      folders: [...folderScore.entries()]
-        .map(([name, s]) => ({ name, ...s, score: score(s) }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 8),
-      media: [...mediaScore.entries()]
-        .map(([name, s]) => ({ name, ...s, score: score(s) }))
-        .sort((a, b) => b.score - a.score)
-    };
+    /* taste over the whole history: view +1, comment +2, like +3, dislike −3 */
+    const tasteFolders = await q<TasteRow>`
+      WITH sig AS (
+        SELECT m.folder AS name, 'view' AS k, 1 AS w
+          FROM file_views f JOIN file_meta m ON m.file_id = f.file_id
+         WHERE f.username = ${u}
+        UNION ALL
+        SELECT coalesce(substring(i.file_path from '([^/]+)/[^/]+$'), 'root'), 'like', 3
+          FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+         WHERE l.owner = ${u} AND l.is_default
+        UNION ALL
+        SELECT coalesce(d.folder, 'root'), 'dislike', -3 FROM dislikes d WHERE d.username = ${u}
+        UNION ALL
+        SELECT coalesce(c.folder, 'root'), 'comment', 2 FROM comments c
+         WHERE c.username = ${u} AND c.deleted_at IS NULL
+      )
+      SELECT coalesce(name, 'root') AS name,
+             count(*) FILTER (WHERE k = 'view')::int AS views,
+             count(*) FILTER (WHERE k = 'like')::int AS likes,
+             count(*) FILTER (WHERE k = 'dislike')::int AS dislikes,
+             count(*) FILTER (WHERE k = 'comment')::int AS comments,
+             sum(w)::int AS score
+        FROM sig GROUP BY 1 ORDER BY score DESC LIMIT 10`;
+
+    const tasteMedia = await q<TasteRow>`
+      WITH sig AS (
+        SELECT m.media AS name, 'view' AS k, 1 AS w
+          FROM file_views f JOIN file_meta m ON m.file_id = f.file_id
+         WHERE f.username = ${u}
+        UNION ALL
+        SELECT i.media, 'like', 3
+          FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+         WHERE l.owner = ${u} AND l.is_default
+        UNION ALL
+        SELECT d.media, 'dislike', -3 FROM dislikes d WHERE d.username = ${u}
+        UNION ALL
+        SELECT c.media, 'comment', 2 FROM comments c WHERE c.username = ${u} AND c.deleted_at IS NULL
+      )
+      SELECT coalesce(name, 'other') AS name,
+             count(*) FILTER (WHERE k = 'view')::int AS views,
+             count(*) FILTER (WHERE k = 'like')::int AS likes,
+             count(*) FILTER (WHERE k = 'dislike')::int AS dislikes,
+             count(*) FILTER (WHERE k = 'comment')::int AS comments,
+             sum(w)::int AS score
+        FROM sig GROUP BY 1 ORDER BY score DESC`;
+
+    const [coverage] = await q<{ known: number; total: number }>`
+      SELECT count(m.file_id)::int AS known, count(*)::int AS total
+        FROM file_views f LEFT JOIN file_meta m ON m.file_id = f.file_id
+       WHERE f.username = ${u}`;
 
     const a = acc[0];
     return NextResponse.json({
@@ -110,6 +151,7 @@ export async function GET(req: NextRequest) {
         restricted: !!a.restricted,
         folders: parseFolders(a.allowed_folders)
       } : null,
+      muted: !!eng?.muted,
       days,
       counts: {
         views: counts?.views ?? 0,
@@ -118,9 +160,15 @@ export async function GET(req: NextRequest) {
         likes: saved?.likes ?? 0,
         saved: saved?.saved ?? 0,
         lists: saved?.lists ?? 0,
+        dislikes: eng?.dislikes ?? 0,
+        comments: eng?.comments ?? 0,
         devices: devices.length
       },
-      taste,
+      taste: {
+        folders: tasteFolders,
+        media: tasteMedia,
+        coverage: { known: coverage?.known ?? 0, total: coverage?.total ?? 0 }
+      },
       devices: devices.map(d => ({
         id: d.device_id,
         firstSeen: iso(d.first_seen),
@@ -136,6 +184,8 @@ export async function GET(req: NextRequest) {
       })),
       views: views.map(x => ({ id: x.file_id, at: iso(x.viewed_at), device: x.device_id })),
       likes: likes.map(x => ({ id: x.file_id, at: iso(x.added_at), list: x.list, heart: !!x.is_default })),
+      dislikes: dislikes.map(x => ({ id: x.file_id, at: iso(x.created_at) })),
+      comments: comments.map(x => ({ id: x.id, fileId: x.file_id, body: x.body, at: iso(x.created_at) })),
       logs: logs.map(l => ({ id: l.id, at: iso(l.at), action: l.action, target: l.target, ip: l.ip, detail: l.detail })),
       files
     }, noStore);

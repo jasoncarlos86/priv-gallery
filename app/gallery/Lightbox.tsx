@@ -1,11 +1,14 @@
 'use client';
 
-import { useRef, type AudioHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type AudioHTMLAttributes } from 'react';
 import {
-  Heart, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight, Copy, Check,
-  Layers, Play, Music, FileText
+  Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
+  Copy, Check, Layers, Play, Music, FileText
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem } from './types';
+import Comments, { type C } from './Comments';
+
+type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
 
 export default function Lightbox(p: {
   current: Item;
@@ -35,11 +38,50 @@ export default function Lightbox(p: {
   const shownIsPrimary = !!vItems.find(v => v.id === shown.id)?.primary;
   const canCopy = !restricted && !!shown.original;
 
+  /* ---- comments + dislike for the file on screen ---- */
+  const [eng, setEng] = useState<Engage | null>(null);
+  const [showComments, setShowComments] = useState(false);
+
+  useEffect(() => {
+    setEng(null);
+    let alive = true;
+    fetch(`/api/engage?fileId=${encodeURIComponent(shown.id)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: Engage | null) => { if (alive && d) setEng(d); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [shown.id]);
+
+  async function setDislike(on: boolean) {
+    setEng(e => (e ? { ...e, disliked: on } : e));
+    try {
+      const r = await fetch('/api/engage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'dislike', fileId: shown.id, on })
+      });
+      if (!r.ok) throw new Error();
+    } catch {
+      setEng(e => (e ? { ...e, disliked: !on } : e));
+    }
+  }
+
+  // a like and a dislike can't both be on
+  const onHeart = () => {
+    if (!p.fav && eng?.disliked) void setDislike(false);
+    p.onFav();
+  };
+  const onDislike = () => {
+    const on = !eng?.disliked;
+    if (on && p.fav) p.onFav();
+    void setDislike(on);
+  };
+
   /* ---- swipe left / right ---- */
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.target as HTMLElement;
-    if (t.closest('video, audio, button, a, input, select, textarea, .vbar')) { touch.current = null; return; }
+    if (t.closest('video, audio, button, a, input, select, textarea, .vbar, .cmts')) { touch.current = null; return; }
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
   const onTouchEnd = (e: React.TouchEvent) => {
@@ -49,6 +91,8 @@ export default function Lightbox(p: {
     touch.current = null;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) p.onStep(dx < 0 ? 1 : -1);
   };
+
+  const nComments = eng?.comments.length ?? 0;
 
   return (
     <div className={`lb${hasV ? ' has-v' : ''}`} onClick={p.onClose} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
@@ -64,8 +108,25 @@ export default function Lightbox(p: {
             {p.copied ? <Check size={17} /> : <Copy size={17} />}
           </button>
         )}
-        <button className={`lb-icon${p.fav ? ' lb-fav-on' : ''}`} onClick={p.onFav} title="Favourite (F)">
+        <button className={`lb-icon${p.fav ? ' lb-fav-on' : ''}`} onClick={onHeart} title="Like (F)">
           <Heart size={18} fill={p.fav ? 'currentColor' : 'none'} />
+        </button>
+        <button
+          className={`lb-icon${eng?.disliked ? ' lb-dis-on' : ''}`}
+          onClick={onDislike}
+          title="Not for me — only the admin sees this"
+          disabled={!eng}
+        >
+          <ThumbsDown size={17} fill={eng?.disliked ? 'currentColor' : 'none'} />
+        </button>
+        <button
+          className={`lb-icon${nComments ? ' with-cnt' : ''}`}
+          onClick={() => setShowComments(s => !s)}
+          title="Comments"
+          aria-pressed={showComments}
+        >
+          <MessageCircle size={17} />
+          {nComments > 0 && <span className="cnt">{nComments}</span>}
         </button>
         <button className="lb-icon" onClick={p.onCollections} title="Add to other collections">
           <BookmarkPlus size={18} />
@@ -148,6 +209,17 @@ export default function Lightbox(p: {
         </div>
       )}
 
+      {showComments && eng && (
+        <Comments
+          fileId={shown.id}
+          comments={eng.comments}
+          muted={eng.muted}
+          canModerate={eng.canModerate}
+          onChange={list => setEng(e => (e ? { ...e, comments: list } : e))}
+          onClose={() => setShowComments(false)}
+        />
+      )}
+
       {p.hasPrev && (
         <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); p.onStep(-1); }} title="Previous (←)">
           <ChevronLeft size={30} />
@@ -165,7 +237,6 @@ export default function Lightbox(p: {
         <button className="lb-fbtn" disabled={!p.hasNext} onClick={() => p.onStep(1)}>Next <ChevronRight size={18} /></button>
       </div>
 
-      {/* keeps the current main item referenced for versions logic in the parent */}
       <span hidden data-main={current.id} />
     </div>
   );

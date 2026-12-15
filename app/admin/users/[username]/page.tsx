@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
-  ArrowLeft, Eye, Heart, Bookmark, Smartphone, Monitor, Tablet, MapPin, Compass, ScrollText
+  ArrowLeft, Eye, Heart, Bookmark, Smartphone, Monitor, Tablet, MapPin, Compass, ScrollText,
+  ThumbsDown, MessageCircle, Trash2, Ban
 } from 'lucide-react';
 import { api, ago, when, folderName, FileTile, DaysPicker, Avatar, type FileInfo } from '../../_lib/ui';
 import { LABEL } from '../../_lib/activity-panel';
@@ -15,19 +16,25 @@ type Device = {
   ip: string | null; country: string | null; city: string | null;
   info: { screen?: string; tz?: string; lang?: string; touch?: boolean; app?: boolean } | null;
 };
-type TasteRow = { name: string; views: number; likes: number; score: number };
+type TasteRow = { name: string; views: number; likes: number; dislikes: number; comments: number; score: number };
 type Profile = {
   username: string;
   account: {
     status: string; created: string | null; lastLogin: string | null; expires: string | null;
     restricted: boolean; folders: string[] | null;
   } | null;
+  muted: boolean;
   days: number;
-  counts: { views: number; files: number; allViews: number; likes: number; saved: number; lists: number; devices: number };
-  taste: { basis: number; folders: TasteRow[]; media: TasteRow[] };
+  counts: {
+    views: number; files: number; allViews: number; likes: number; saved: number; lists: number;
+    dislikes: number; comments: number; devices: number;
+  };
+  taste: { folders: TasteRow[]; media: TasteRow[]; coverage: { known: number; total: number } };
   devices: Device[];
   views: { id: string; at: string; device: string | null }[];
   likes: { id: string; at: string; list: string; heart: boolean }[];
+  dislikes: { id: string; at: string }[];
+  comments: { id: string; fileId: string; body: string; at: string }[];
   logs: { id: number; at: string; action: string; target: string | null; ip: string | null; detail: string | null }[];
   files: Record<string, FileInfo>;
 };
@@ -47,8 +54,12 @@ function Meter({ rows }: { rows: TasteRow[] }) {
       {rows.map(r => (
         <div className="meter" key={r.name}>
           <span className="nm" title={r.name}>{r.name}</span>
-          <span className="track"><i style={{ width: `${(r.score / max) * 100}%` }} /></span>
-          <span className="num">{r.views} 👁 · {r.likes} ♥</span>
+          <span className="track">
+            <i style={{ width: `${Math.max(0, r.score / max) * 100}%`, background: r.score < 0 ? '#da3633' : undefined }} />
+          </span>
+          <span className="num">
+            {r.views}👁 {r.likes}♥{r.comments ? ` ${r.comments}💬` : ''}{r.dislikes ? ` ${r.dislikes}👎` : ''}
+          </span>
         </div>
       ))}
     </div>
@@ -74,11 +85,34 @@ export default function UserProfilePage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  async function toggleMute() {
+    if (!p) return;
+    const on = !p.muted;
+    if (on && !window.confirm(`Stop ${username} from commenting?`)) return;
+    try {
+      await api('/api/engage', { method: 'POST', body: JSON.stringify({ op: 'mute', username, on }) });
+      setP(x => (x ? { ...x, muted: on } : x));
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
+  async function deleteComment(id: string) {
+    if (!window.confirm('Delete this comment?')) return;
+    try {
+      await api('/api/engage', { method: 'POST', body: JSON.stringify({ op: 'delete_comment', id }) });
+      setP(x => (x ? { ...x, comments: x.comments.filter(c => c.id !== id), counts: { ...x.counts, comments: Math.max(0, x.counts.comments - 1) } } : x));
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
   const deviceLabel = (id: string | null) => {
     const d = p?.devices.find(x => x.id === id);
     return d ? `${d.browser ?? '?'} · ${d.os ?? '?'}` : 'unknown device';
   };
   const period = days === 1 ? 'today' : `${days} days`;
+  const cov = p?.taste.coverage;
 
   return (
     <main className="wrap">
@@ -87,6 +121,11 @@ export default function UserProfilePage() {
         <Avatar name={username} />
         <h1>{username}</h1>
         <span style={{ marginLeft: 'auto' }} />
+        {p?.account && (
+          <button className={`btn btn-ic${p.muted ? ' btn-primary' : ''}`} onClick={() => void toggleMute()}>
+            <Ban size={14} /> {p.muted ? 'Unmute' : 'Mute comments'}
+          </button>
+        )}
         <DaysPicker value={days} onChange={setDays} />
       </div>
 
@@ -99,6 +138,7 @@ export default function UserProfilePage() {
             <p className="muted" style={{ margin: '0 0 12px' }}>
               <span className={`pill pill-${p.account.status}`}>{p.account.status === 'active' ? 'Active' : 'Suspended'}</span>{' '}
               {p.account.restricted && <><span className="pill pill-vo">View-only</span>{' '}</>}
+              {p.muted && <><span className="pill pill-suspended">Muted</span>{' '}</>}
               joined {p.account.created ? new Date(p.account.created).toLocaleDateString() : '—'}
               {' · '}last login {p.account.lastLogin ? ago(p.account.lastLogin) : 'never'}
               {' · '}{p.account.expires ? `expires ${when(p.account.expires)}` : 'no expiry'}
@@ -112,12 +152,22 @@ export default function UserProfilePage() {
             <div className="stat">
               <span className="k"><Eye size={14} /> Views</span>
               <span className="v">{p.counts.views}</span>
-              <span className="s">{p.counts.files} different files in {period} · {p.counts.allViews} all time</span>
+              <span className="s">{p.counts.files} files in {period} · {p.counts.allViews} all time</span>
             </div>
             <div className="stat">
               <span className="k"><Heart size={14} /> Likes</span>
               <span className="v">{p.counts.likes}</span>
               <span className="s">{p.counts.saved} saved in {p.counts.lists} collection{p.counts.lists === 1 ? '' : 's'}</span>
+            </div>
+            <div className="stat">
+              <span className="k"><ThumbsDown size={14} /> Dislikes</span>
+              <span className="v">{p.counts.dislikes}</span>
+              <span className="s">all time</span>
+            </div>
+            <div className="stat">
+              <span className="k"><MessageCircle size={14} /> Comments</span>
+              <span className="v">{p.counts.comments}</span>
+              <span className="s">{p.muted ? 'muted' : 'all time'}</span>
             </div>
             <div className={`stat${p.counts.devices >= 3 ? ' warn' : ''}`}>
               <span className="k"><Smartphone size={14} /> Devices</span>
@@ -128,12 +178,15 @@ export default function UserProfilePage() {
 
           <div className="dash-grid">
             <section className="panel">
-              <h2><Compass size={15} /> Taste <span className="muted">from last {p.taste.basis} views & likes</span></h2>
-              {p.taste.basis === 0 ? (
+              <h2>
+                <Compass size={15} /> Taste
+                {cov && cov.total > 0 && <span className="muted">{Math.round((cov.known / cov.total) * 100)}% of views mapped</span>}
+              </h2>
+              {p.taste.folders.length === 0 ? (
                 <span className="muted">Not enough activity yet.</span>
               ) : (
                 <>
-                  <span className="muted">Folders (a like counts 3× a view)</span>
+                  <span className="muted">Folders — like +3, comment +2, view +1, dislike −3</span>
                   <Meter rows={p.taste.folders} />
                   <span className="muted" style={{ marginTop: 6 }}>Kind</span>
                   <Meter rows={p.taste.media.map(m => ({ ...m, name: MEDIA_LABEL[m.name] || m.name }))} />
@@ -214,6 +267,50 @@ export default function UserProfilePage() {
               <span className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <Heart size={12} /> = liked · <Bookmark size={12} /> name = saved to a collection
               </span>
+            </section>
+          </div>
+
+          <div className="dash-grid">
+            <section className="panel">
+              <h2><ThumbsDown size={15} /> Disliked <span className="muted">{p.dislikes.length}</span></h2>
+              {p.dislikes.length === 0 ? (
+                <span className="muted">Nothing disliked.</span>
+              ) : (
+                <div className="tiles">
+                  {p.dislikes.map(x => (
+                    <FileTile key={x.id} f={p.files[x.id] ?? null} badge={ago(x.at)} />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="panel">
+              <h2><MessageCircle size={15} /> Comments <span className="muted">latest {p.comments.length}</span></h2>
+              {p.comments.length === 0 ? (
+                <span className="muted">No comments.</span>
+              ) : (
+                <div className="rank">
+                  {p.comments.map(c => (
+                    <div className="r" key={c.id} style={{ alignItems: 'flex-start' }}>
+                      <div style={{ width: 52, flex: '0 0 52px' }}>
+                        <FileTile f={p.files[c.fileId] ?? null} />
+                      </div>
+                      <div style={{ minWidth: 0, display: 'grid', gap: 2 }}>
+                        <span className="muted">{ago(c.at)}</span>
+                        <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{c.body}</span>
+                      </div>
+                      <button
+                        className="btn btn-danger btn-ic"
+                        style={{ marginLeft: 'auto', padding: '4px 8px', fontSize: 11 }}
+                        onClick={() => void deleteComment(c.id)}
+                        title="Delete comment"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
 

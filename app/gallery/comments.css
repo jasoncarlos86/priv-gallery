@@ -1,0 +1,60 @@
+/* Lightbox: dislike button state and the comments drawer. */
+.lb-icon .cnt { font: 700 10px system-ui; margin-left: 3px; }
+.lb-icon.with-cnt { display: inline-flex; align-items: center; padding: 0 9px; }
+.lb-icon.lb-dis-on { color: #ffb35c; background: #b3610040; }
+
+.cmts {
+  position: fixed; z-index: 5; right: 0;
+  top: calc(60px + env(safe-area-inset-top)); bottom: 0;
+  width: min(380px, 100vw);
+  display: flex; flex-direction: column;
+  background: #141414f7; border-left: 1px solid #ffffff1a;
+  backdrop-filter: blur(6px);
+}
+.cmts-head {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  border-bottom: 1px solid #ffffff12; font-weight: 600; font-size: 14px;
+}
+.cmts-head .x {
+  margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px;
+  background: transparent; border: 0; border-radius: 8px; color: #bbb; cursor: pointer;
+}
+.cmts-head .x:hover { background: #ffffff14; color: #fff; }
+.cmts-list {
+  flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px 12px; display: grid; gap: 12px; align-content: start;
+}
+.cmts-empty { font-size: 13px; opacity: .6; text-align: center; margin-top: 20px; }
+.cmt { display: grid; gap: 3px; font-size: 13px; }
+.cmt .who { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
+.cmt .who b { font-weight: 600; }
+.cmt .who .me { color: #79b8ff; }
+.cmt .body { white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+.cmt .acts { display: flex; gap: 12px; }
+.cmt .acts button {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: none; border: 0; padding: 0; color: #888; font-size: 11px; cursor: pointer;
+}
+.cmt .acts button:hover { color: #ff9b93; }
+.cmts-note { padding: 8px 12px; font-size: 12px; color: #e3b341; border-top: 1px solid #ffffff12; }
+.cmts-form {
+  display: flex; gap: 8px; align-items: flex-end;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid #ffffff12;
+}
+.cmts-form textarea {
+  flex: 1; resize: none; min-height: 40px; max-height: 120px; padding: 9px 11px;
+  border-radius: 10px; border: 1px solid #3a3a3a; background: #0f0f0f; color: #eee; font: 14px system-ui;
+}
+.cmts-form .send {
+  display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto;
+  border: 0; border-radius: 10px; background: #1f6feb; color: #fff; cursor: pointer;
+}
+.cmts-form .send:disabled { opacity: .45; cursor: default; }
+
+@media (max-width: 640px) {
+  .cmts {
+    top: auto; left: 0; width: auto; height: 62dvh;
+    border-left: 0; border-top: 1px solid #ffffff1a; border-radius: 14px 14px 0 0;
+  }
+}
