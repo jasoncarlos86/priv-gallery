@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type AudioHTMLAttributes } from 'react';
 import {
   Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
-  Copy, Check, Layers, Play, Music, FileText
+  Copy, Check, Layers, Play, Music, FileText, Info
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem } from './types';
 import Comments, { type C } from './Comments';
+import FileStats from './FileStats';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
+type Panel = 'comments' | 'stats' | null;
 
 export default function Lightbox(p: {
   current: Item;
@@ -40,7 +42,8 @@ export default function Lightbox(p: {
 
   /* ---- comments + dislike for the file on screen ---- */
   const [eng, setEng] = useState<Engage | null>(null);
-  const [showComments, setShowComments] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  const toggle = (which: Exclude<Panel, null>) => setPanel(cur => (cur === which ? null : which));
 
   useEffect(() => {
     setEng(null);
@@ -121,9 +124,9 @@ export default function Lightbox(p: {
         </button>
         <button
           className={`lb-icon${nComments ? ' with-cnt' : ''}`}
-          onClick={() => setShowComments(s => !s)}
+          onClick={() => toggle('comments')}
           title="Comments"
-          aria-pressed={showComments}
+          aria-pressed={panel === 'comments'}
         >
           <MessageCircle size={17} />
           {nComments > 0 && <span className="cnt">{nComments}</span>}
@@ -131,6 +134,17 @@ export default function Lightbox(p: {
         <button className="lb-icon" onClick={p.onCollections} title="Add to other collections">
           <BookmarkPlus size={18} />
         </button>
+        {isAdmin && (
+          <button
+            className="lb-icon"
+            onClick={() => toggle('stats')}
+            title="Stats — who viewed, liked and disliked this"
+            aria-pressed={panel === 'stats'}
+            style={panel === 'stats' ? { background: '#1f6feb' } : undefined}
+          >
+            <Info size={17} />
+          </button>
+        )}
         {!isAdmin && (
           <button className="lb-icon" onClick={p.onReport} title="Report">
             <Flag size={17} />
@@ -209,15 +223,19 @@ export default function Lightbox(p: {
         </div>
       )}
 
-      {showComments && eng && (
+      {panel === 'comments' && eng && (
         <Comments
           fileId={shown.id}
           comments={eng.comments}
           muted={eng.muted}
           canModerate={eng.canModerate}
           onChange={list => setEng(e => (e ? { ...e, comments: list } : e))}
-          onClose={() => setShowComments(false)}
+          onClose={() => setPanel(null)}
         />
+      )}
+
+      {panel === 'stats' && isAdmin && (
+        <FileStats fileId={shown.id} onClose={() => setPanel(null)} />
       )}
 
       {p.hasPrev && (
