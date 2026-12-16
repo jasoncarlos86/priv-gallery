@@ -8,9 +8,12 @@ import {
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem } from './types';
 import Comments, { type C } from './Comments';
 import FileStats from './FileStats';
+import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
-type Panel = 'comments' | 'stats' | null;
+
+const DOCK_KEY = 'g.commentsDocked';
+const wide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
 
 export default function Lightbox(p: {
   current: Item;
@@ -40,10 +43,20 @@ export default function Lightbox(p: {
   const shownIsPrimary = !!vItems.find(v => v.id === shown.id)?.primary;
   const canCopy = !restricted && !!shown.original;
 
+  /* ---- panels: comments stay open on big screens once opened; stats sit on top of them ---- */
+  const [commentsOpen, setCommentsOpen] = useState<boolean>(() => {
+    try { return wide() && localStorage.getItem(DOCK_KEY) === '1'; } catch { return false; }
+  });
+  const [statsOpen, setStatsOpen] = useState(false);
+
+  const setComments = (open: boolean) => {
+    setCommentsOpen(open);
+    setStatsOpen(false);
+    if (wide()) { try { localStorage.setItem(DOCK_KEY, open ? '1' : ''); } catch {} }
+  };
+
   /* ---- comments + dislike for the file on screen ---- */
   const [eng, setEng] = useState<Engage | null>(null);
-  const [panel, setPanel] = useState<Panel>(null);
-  const toggle = (which: Exclude<Panel, null>) => setPanel(cur => (cur === which ? null : which));
 
   useEffect(() => {
     setEng(null);
@@ -69,7 +82,6 @@ export default function Lightbox(p: {
     }
   }
 
-  // a like and a dislike can't both be on
   const onHeart = () => {
     if (!p.fav && eng?.disliked) void setDislike(false);
     p.onFav();
@@ -96,9 +108,17 @@ export default function Lightbox(p: {
   };
 
   const nComments = eng?.comments.length ?? 0;
+  const showStats = statsOpen && isAdmin;
+  const showComments = !showStats && commentsOpen;
+  const panelOpen = showStats || showComments;
 
   return (
-    <div className={`lb${hasV ? ' has-v' : ''}`} onClick={p.onClose} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+    <div
+      className={`lb lb2${hasV ? ' has-v' : ''}${panelOpen ? ' has-p' : ''}`}
+      onClick={p.onClose}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
       <div className="lb-bar" onClick={e => e.stopPropagation()}>
         <span className="lb-count">
           {p.position}
@@ -123,10 +143,10 @@ export default function Lightbox(p: {
           <ThumbsDown size={17} fill={eng?.disliked ? 'currentColor' : 'none'} />
         </button>
         <button
-          className={`lb-icon${nComments ? ' with-cnt' : ''}`}
-          onClick={() => toggle('comments')}
-          title="Comments"
-          aria-pressed={panel === 'comments'}
+          className={`lb-icon${nComments ? ' with-cnt' : ''}${showComments ? ' on' : ''}`}
+          onClick={() => setComments(!showComments)}
+          title={showComments ? 'Hide comments' : 'Comments'}
+          aria-pressed={showComments}
         >
           <MessageCircle size={17} />
           {nComments > 0 && <span className="cnt">{nComments}</span>}
@@ -136,11 +156,10 @@ export default function Lightbox(p: {
         </button>
         {isAdmin && (
           <button
-            className="lb-icon"
-            onClick={() => toggle('stats')}
+            className={`lb-icon${showStats ? ' on' : ''}`}
+            onClick={() => setStatsOpen(s => !s)}
             title="Stats — who viewed, liked and disliked this"
-            aria-pressed={panel === 'stats'}
-            style={panel === 'stats' ? { background: '#1f6feb' } : undefined}
+            aria-pressed={showStats}
           >
             <Info size={17} />
           </button>
@@ -223,20 +242,27 @@ export default function Lightbox(p: {
         </div>
       )}
 
-      {panel === 'comments' && eng && (
+      {showComments && (eng ? (
         <Comments
           fileId={shown.id}
           comments={eng.comments}
           muted={eng.muted}
           canModerate={eng.canModerate}
           onChange={list => setEng(e => (e ? { ...e, comments: list } : e))}
-          onClose={() => setPanel(null)}
+          onClose={() => setComments(false)}
         />
-      )}
+      ) : (
+        // keep the drawer in place while the next file's comments load
+        <div className="cmts" onClick={e => e.stopPropagation()}>
+          <div className="cmts-head">
+            <MessageCircle size={16} /> Comments
+            <button className="x" onClick={() => setComments(false)} aria-label="Close comments"><X size={16} /></button>
+          </div>
+          <div className="cmts-list"><p className="cmts-empty">Loading…</p></div>
+        </div>
+      ))}
 
-      {panel === 'stats' && isAdmin && (
-        <FileStats fileId={shown.id} onClose={() => setPanel(null)} />
-      )}
+      {showStats && <FileStats fileId={shown.id} onClose={() => setStatsOpen(false)} />}
 
       {p.hasPrev && (
         <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); p.onStep(-1); }} title="Previous (←)">
