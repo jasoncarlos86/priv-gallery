@@ -7,7 +7,8 @@ export const ALGO = 'dh2';
 
 /** Fingerprint from the picture itself: 9×8 greyscale, brighter-than-right-neighbour bits. */
 export async function fingerprint(url: string): Promise<string> {
-  const r = await fetch(url, { cache: 'no-store' });
+  // never let one stuck download hold up a whole run
+  const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
   if (!r.ok) throw new Error(`thumbnail HTTP ${r.status}`);
   const input = Buffer.from(await r.arrayBuffer());
   const { data, info } = await sharp(input)

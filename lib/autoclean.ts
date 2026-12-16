@@ -16,7 +16,7 @@ export const ACTOR = 'auto-clean';
 export const SIM_MIN = 90;
 const MAX_DIFF = Math.floor((64 * (100 - SIM_MIN)) / 100);  // 6 of 64 bits
 const WEEK_MS = 6.5 * 86_400_000;                            // a little under a week, so cron drift can't skip one
-const BUDGET_MS = 50_000;                                    // stay inside a 60s function
+const BUDGET_MS = 40_000;                                    // stay inside a 60s function
 const MAX_ACTIONS = 300;
 const HASH_CONCURRENCY = 4;
 const MAX_TRIES = 3;                                         // give up on a file after this many failed runs
@@ -160,7 +160,11 @@ async function patiently<T>(fn: () => Promise<T>): Promise<T> {
 
 /** Read at most `len` bytes starting at `start`, then hang up — never pulls the whole video. */
 async function readRange(url: string, start: number, len: number): Promise<Buffer> {
-  const r = await fetch(url, { headers: { Range: `bytes=${start}-${start + len - 1}` }, cache: 'no-store' });
+  const r = await fetch(url, {
+    headers: { Range: `bytes=${start}-${start + len - 1}` },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10_000)
+  });
   if (r.status !== 206 && r.status !== 200) throw new Error(`video HTTP ${r.status}`);
   if (r.status === 200 && start > 0) {
     await r.body?.cancel().catch(() => {});
