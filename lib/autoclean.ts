@@ -17,6 +17,8 @@ const MAX_DIFF = Math.floor((64 * (100 - SIM_MIN)) / 100);  // 6 of 64 bits
 const WEEK_MS = 6.5 * 86_400_000;                            // a little under a week, so cron drift can't skip one
 const BUDGET_MS = 50_000;                                    // stay inside a 60s function
 const MAX_ACTIONS = 300;
+const HASH_CONCURRENCY = 4;
+const MAX_TRIES = 3;                                         // give up on a file after this many failed runs
 
 export type Ref = { id: string; name: string; path: string; media: Media };
 export type Entry = Ref & { keep: Ref; sim: number; why: string };
@@ -59,6 +61,15 @@ export async function ensureAutoCleanTables(): Promise<void> {
       flagged  INT NOT NULL DEFAULT 0,
       failed   INT NOT NULL DEFAULT 0,
       note     TEXT
+    )`;
+  // files whose fingerprint keeps failing, and why
+  await q`
+    CREATE TABLE IF NOT EXISTS hash_failures (
+      file_id    TEXT PRIMARY KEY,
+      media      TEXT,
+      tries      INT NOT NULL DEFAULT 0,
+      last_error TEXT,
+      at         TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
   ready = true;
 }
@@ -120,6 +131,31 @@ async function listLive(ik: ImageKit, deadline: number): Promise<{ live: Map<str
 
 /* ---------- 2. fingerprint anything new ---------- */
 
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** One retry after a pause when ImageKit says "slow down" or has a hiccup. */
+async function fingerprintPatiently(url: string): Promise<string> {
+  try {
+    return await fingerprint(url);
+  } catch (e) {
+    const m = errMsg(e);
+    if (/HTTP (429|5\d\d)/.test(m) || /fetch failed|timed? ?out|ECONNRESET/i.test(m)) {
+      await sleep(1500);
+      return fingerprint(url);
+    }
+    throw e;
+  }
+}
+
+/** "video: thumbnail HTTP 404 ×12; image: thumbnail HTTP 429 ×3" */
+function summarize(reasons: Map<string, number>): string {
+  return [...reasons.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([why, n]) => `${why} ×${n}`)
+    .join('; ');
+}
+
 async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: number) {
   const ids = [...live.keys()];
   const known = ids.length
@@ -134,13 +170,22 @@ async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: numb
   }
   if (known.length) await q`UPDATE image_hashes SET seen_at = now() WHERE file_id = ANY(${[...km.keys()]}::text[])`;
 
-  const todo = [...live.values()].filter(f => !km.has(f.id));
+  const prior = ids.length
+    ? await q<{ file_id: string; tries: number }>`
+        SELECT file_id, tries FROM hash_failures WHERE file_id = ANY(${ids}::text[])`
+    : [];
+  const hadFailed = new Set(prior.map(p => p.file_id));
+  const gaveUp = new Set(prior.filter(p => p.tries >= MAX_TRIES).map(p => p.file_id));
+
+  const todo = [...live.values()].filter(f => !km.has(f.id) && !gaveUp.has(f.id));
   let hashed = 0;
   let failed = 0;
-  await pool(todo, 6, async f => {
+  const reasons = new Map<string, number>();
+
+  await pool(todo, HASH_CONCURRENCY, async f => {
     if (Date.now() > deadline) return;
     try {
-      const hash = await fingerprint(thumbUrlFor(ik, f.path, f.media));
+      const hash = await fingerprintPatiently(thumbUrlFor(ik, f.path, f.media));
       await q`
         INSERT INTO image_hashes (file_id, name, file_path, media, size, width, height, hash, algo, seen_at)
         VALUES (${f.id}, ${f.name.slice(0, 300)}, ${f.path}, ${f.media}, ${f.size}, ${f.w}, ${f.h}, ${hash}, ${ALGO}, now())
@@ -148,12 +193,27 @@ async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: numb
            SET name = EXCLUDED.name, file_path = EXCLUDED.file_path, media = EXCLUDED.media,
                size = EXCLUDED.size, width = EXCLUDED.width, height = EXCLUDED.height,
                hash = EXCLUDED.hash, algo = EXCLUDED.algo, seen_at = now()`;
+      if (hadFailed.has(f.id)) await q`DELETE FROM hash_failures WHERE file_id = ${f.id}`;
       hashed++;
-    } catch {
-      failed++; // tried again next run
+    } catch (e) {
+      failed++;
+      const why = `${f.media}: ${errMsg(e).slice(0, 70)}`;
+      reasons.set(why, (reasons.get(why) ?? 0) + 1);
+      await q`
+        INSERT INTO hash_failures (file_id, media, tries, last_error)
+        VALUES (${f.id}, ${f.media}, 1, ${errMsg(e).slice(0, 300)})
+        ON CONFLICT (file_id) DO UPDATE
+           SET tries = hash_failures.tries + 1, last_error = EXCLUDED.last_error, at = now()`;
     }
   });
-  return { hashed, failed, remaining: todo.length - hashed - failed };
+
+  return {
+    hashed,
+    failed,
+    remaining: todo.length - hashed - failed,
+    skipped: gaveUp.size,
+    why: summarize(reasons)
+  };
 }
 
 /* ---------- 3. decide ---------- */
@@ -357,7 +417,7 @@ export async function runAutoClean(
   const record = (r: { hashed?: number; trashed?: number; archived?: number; flagged?: number; failed?: number; note: string }) =>
     q`INSERT INTO autoclean_runs (trigger, mode, hashed, trashed, archived, flagged, failed, note)
       VALUES (${opts.trigger}, ${opts.preview ? 'preview' : st.mode}, ${r.hashed ?? 0}, ${r.trashed ?? 0},
-              ${r.archived ?? 0}, ${r.flagged ?? 0}, ${r.failed ?? 0}, ${r.note})`;
+              ${r.archived ?? 0}, ${r.flagged ?? 0}, ${r.failed ?? 0}, ${r.note.slice(0, 500)})`;
 
   if (st.mode === 'off' && opts.trigger === 'cron') {
     return { stage: 'off', message: 'Auto-clean is off.', hashed: 0, remaining: 0 };
@@ -370,11 +430,14 @@ export async function runAutoClean(
   }
 
   const h = await hashMissing(ik, live, deadline - 15_000);
+  const failNote = h.failed ? ` · failed: ${h.why}` : '';
+  const skipNote = h.skipped ? ` · ${h.skipped} skipped (failed ${MAX_TRIES} times)` : '';
+
   if (h.remaining > 0) {
-    await record({ hashed: h.hashed, failed: h.failed, note: `${h.remaining} still to fingerprint` });
+    await record({ hashed: h.hashed, failed: h.failed, note: `${h.remaining} still to fingerprint${failNote}${skipNote}` });
     return {
       stage: 'fingerprinting',
-      message: `Fingerprinted ${h.hashed} files; ${h.remaining} to go. Press again (or it continues tonight).`,
+      message: `Fingerprinted ${h.hashed}; ${h.remaining} to go${h.failed ? `, ${h.failed} failed (${h.why})` : ''}. Press again (or it continues tonight).`,
       hashed: h.hashed,
       remaining: h.remaining
     };
@@ -382,12 +445,13 @@ export async function runAutoClean(
 
   const due = opts.trigger === 'manual' || st.pending || !st.lastClean || Date.now() - Date.parse(st.lastClean) > WEEK_MS;
   if (!due) {
-    if (h.hashed) await record({ hashed: h.hashed, failed: h.failed, note: 'Fingerprinted new uploads' });
+    if (h.hashed || h.failed) await record({ hashed: h.hashed, failed: h.failed, note: `Fingerprinted new uploads${failNote}${skipNote}` });
     return { stage: 'waiting', message: 'Up to date. The weekly clean is not due yet.', hashed: h.hashed, remaining: 0 };
   }
 
   const plan = await buildPlan(live);
   const act = st.mode === 'on' && !opts.preview;
+  const notChecked = live.size - plan.files;
 
   if (act) {
     const r = await applyPlan(ik, plan, deadline);
@@ -396,13 +460,14 @@ export async function runAutoClean(
     await savePlan(plan);
     await q`UPDATE autoclean_state SET pending = ${r.unfinished}, last_clean = now() WHERE id = 1`;
     await record({
-      hashed: h.hashed, trashed: r.trashed, archived: r.archived, flagged: plan.flagged.length, failed: r.failed,
-      note: r.unfinished ? 'Ran out of time — continues next run' : 'Cleaned'
+      hashed: h.hashed, trashed: r.trashed, archived: r.archived, flagged: plan.flagged.length, failed: r.failed + h.failed,
+      note: (r.unfinished ? 'Ran out of time — continues next run' : 'Cleaned') + failNote + skipNote
     });
     return {
       stage: 'cleaned',
       message: `Moved ${r.trashed} exact copies to Trash and ${r.archived} look-alikes to Archive.` +
-        (r.failed ? ` ${r.failed} failed.` : '') + (r.unfinished ? ' More next run.' : ''),
+        (r.failed ? ` ${r.failed} failed.` : '') + (r.unfinished ? ' More next run.' : '') +
+        (notChecked ? ` ${notChecked} files couldn't be fingerprinted and were left alone.` : ''),
       hashed: h.hashed,
       remaining: 0
     };
@@ -412,11 +477,12 @@ export async function runAutoClean(
   if (!opts.preview) await q`UPDATE autoclean_state SET last_clean = now(), pending = false WHERE id = 1`;
   await record({
     hashed: h.hashed, flagged: plan.flagged.length, failed: h.failed,
-    note: `Report: would trash ${plan.trash.length}, archive ${plan.archive.length}`
+    note: `Report: would trash ${plan.trash.length}, archive ${plan.archive.length}${failNote}${skipNote}`
   });
   return {
     stage: 'previewed',
-    message: `Report ready: ${plan.trash.length} to Trash, ${plan.archive.length} to Archive, ${plan.flagged.length} need your look. Nothing was moved.`,
+    message: `Report ready: ${plan.trash.length} to Trash, ${plan.archive.length} to Archive, ${plan.flagged.length} need your look. Nothing was moved.` +
+      (notChecked ? ` (${notChecked} files couldn't be fingerprinted and aren't included.)` : ''),
     hashed: h.hashed,
     remaining: 0
   };
