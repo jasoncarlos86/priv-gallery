@@ -1,0 +1,423 @@
+import type ImageKit from 'imagekit';
+import { q } from './db';
+import { cleanPath, mediaOf, folderOf, dim, errMsg, type Media } from './imagekit';
+import { allFolders, filesIn, pool } from './walk';
+import { ALGO, fingerprint, thumbUrlFor, split, bitsDiff, similarity, type Bits } from './fingerprint';
+import { moveToTrash } from './trash';
+import { ensureArchiveTables, moveToArchive } from './archive';
+import { ensureEngageTables } from './engage';
+import { ensureTrackingTables } from './devices';
+import { invalidateCounts } from './counts';
+import { logEvent } from './log';
+
+export type Mode = 'off' | 'report' | 'on';
+export const ACTOR = 'auto-clean';
+export const SIM_MIN = 90;
+const MAX_DIFF = Math.floor((64 * (100 - SIM_MIN)) / 100);  // 6 of 64 bits
+const WEEK_MS = 6.5 * 86_400_000;                            // a little under a week, so cron drift can't skip one
+const BUDGET_MS = 50_000;                                    // stay inside a 60s function
+const MAX_ACTIONS = 300;
+
+export type Ref = { id: string; name: string; path: string; media: Media };
+export type Entry = Ref & { keep: Ref; sim: number; why: string };
+export type Plan = {
+  at: string;
+  applied: boolean;
+  files: number;
+  trash: Entry[];
+  archive: Entry[];
+  flagged: Entry[];
+  result?: { trashed: number; archived: number; failed: number; unfinished: boolean };
+};
+
+type Live = Ref & { size: number | null; w: number | null; h: number | null; created: string | null; folder: string };
+
+let ready = false;
+export async function ensureAutoCleanTables(): Promise<void> {
+  if (ready) return;
+  await ensureTrackingTables();
+  await ensureEngageTables();
+  await ensureArchiveTables();
+  await q`
+    CREATE TABLE IF NOT EXISTS autoclean_state (
+      id         INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      mode       TEXT NOT NULL DEFAULT 'report',
+      last_clean TIMESTAMPTZ,
+      pending    BOOLEAN NOT NULL DEFAULT false,
+      plan       TEXT
+    )`;
+  await q`INSERT INTO autoclean_state (id) VALUES (1) ON CONFLICT DO NOTHING`;
+  await q`
+    CREATE TABLE IF NOT EXISTS autoclean_runs (
+      id       BIGSERIAL PRIMARY KEY,
+      at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+      trigger  TEXT,
+      mode     TEXT,
+      hashed   INT NOT NULL DEFAULT 0,
+      trashed  INT NOT NULL DEFAULT 0,
+      archived INT NOT NULL DEFAULT 0,
+      flagged  INT NOT NULL DEFAULT 0,
+      failed   INT NOT NULL DEFAULT 0,
+      note     TEXT
+    )`;
+  ready = true;
+}
+
+export async function getState(): Promise<{ mode: Mode; lastClean: string | null; pending: boolean; plan: Plan | null }> {
+  await ensureAutoCleanTables();
+  const [s] = await q<{ mode: string; last_clean: string | Date | null; pending: boolean; plan: string | null }>`
+    SELECT mode, last_clean, pending, plan FROM autoclean_state WHERE id = 1`;
+  let plan: Plan | null = null;
+  try { plan = s?.plan ? (JSON.parse(s.plan) as Plan) : null; } catch { plan = null; }
+  const mode = (s?.mode === 'off' || s?.mode === 'on' ? s.mode : 'report') as Mode;
+  return {
+    mode,
+    lastClean: s?.last_clean ? new Date(s.last_clean).toISOString() : null,
+    pending: !!s?.pending,
+    plan
+  };
+}
+
+export async function setMode(mode: Mode): Promise<void> {
+  await ensureAutoCleanTables();
+  await q`UPDATE autoclean_state SET mode = ${mode} WHERE id = 1`;
+}
+
+export async function savePlan(plan: Plan | null): Promise<void> {
+  await q`UPDATE autoclean_state SET plan = ${plan ? JSON.stringify(plan) : null} WHERE id = 1`;
+}
+
+/* ---------- 1. what's in the library right now ---------- */
+
+async function listLive(ik: ImageKit, deadline: number): Promise<{ live: Map<string, Live>; complete: boolean }> {
+  const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
+  const folders = await allFolders(ik, root, true);
+  const live = new Map<string, Live>();
+  for (const folder of folders) {
+    for (let skip = 0; skip < 100_000; skip += 1000) {
+      if (Date.now() > deadline) return { live, complete: false };
+      const { files, raw } = await filesIn(ik, folder, { skip, limit: 1000 });
+      for (const f of files) {
+        const media = mediaOf(f);
+        if (media !== 'image' && media !== 'video') continue;
+        live.set(f.fileId, {
+          id: f.fileId,
+          name: f.name,
+          path: f.filePath,
+          media,
+          size: typeof f.size === 'number' ? f.size : null,
+          w: dim(f.width),
+          h: dim(f.height),
+          created: f.createdAt ?? null,
+          folder: folderOf(f.filePath)
+        });
+      }
+      if (raw < 1000) break;
+    }
+  }
+  return { live, complete: true };
+}
+
+/* ---------- 2. fingerprint anything new ---------- */
+
+async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: number) {
+  const ids = [...live.keys()];
+  const known = ids.length
+    ? await q<{ file_id: string; file_path: string }>`
+        SELECT file_id, file_path FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${ids}::text[])`
+    : [];
+  const km = new Map(known.map(k => [k.file_id, k.file_path]));
+
+  for (const [id, path] of km) {
+    const f = live.get(id)!;
+    if (f.path !== path) await q`UPDATE image_hashes SET file_path = ${f.path}, name = ${f.name} WHERE file_id = ${id}`;
+  }
+  if (known.length) await q`UPDATE image_hashes SET seen_at = now() WHERE file_id = ANY(${[...km.keys()]}::text[])`;
+
+  const todo = [...live.values()].filter(f => !km.has(f.id));
+  let hashed = 0;
+  let failed = 0;
+  await pool(todo, 6, async f => {
+    if (Date.now() > deadline) return;
+    try {
+      const hash = await fingerprint(thumbUrlFor(ik, f.path, f.media));
+      await q`
+        INSERT INTO image_hashes (file_id, name, file_path, media, size, width, height, hash, algo, seen_at)
+        VALUES (${f.id}, ${f.name.slice(0, 300)}, ${f.path}, ${f.media}, ${f.size}, ${f.w}, ${f.h}, ${hash}, ${ALGO}, now())
+        ON CONFLICT (file_id) DO UPDATE
+           SET name = EXCLUDED.name, file_path = EXCLUDED.file_path, media = EXCLUDED.media,
+               size = EXCLUDED.size, width = EXCLUDED.width, height = EXCLUDED.height,
+               hash = EXCLUDED.hash, algo = EXCLUDED.algo, seen_at = now()`;
+      hashed++;
+    } catch {
+      failed++; // tried again next run
+    }
+  });
+  return { hashed, failed, remaining: todo.length - hashed - failed };
+}
+
+/* ---------- 3. decide ---------- */
+
+type It = Live & { bits: Bits; hash: string; score: number; engaged: boolean; px: number };
+
+const ref = (x: Live): Ref => ({ id: x.id, name: x.name, path: x.path, media: x.media });
+
+/** Keep the one people engage with most, then the biggest picture, then the biggest file, then the oldest. */
+function better(a: It, b: It): boolean {
+  if (a.score !== b.score) return a.score > b.score;
+  if (a.px !== b.px) return a.px > b.px;
+  if ((a.size ?? 0) !== (b.size ?? 0)) return (a.size ?? 0) > (b.size ?? 0);
+  const ta = a.created ? Date.parse(a.created) : Infinity;
+  const tb = b.created ? Date.parse(b.created) : Infinity;
+  return ta < tb;
+}
+
+export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
+  const ids = [...live.keys()];
+  const rows = ids.length
+    ? await q<{ file_id: string; hash: string }>`
+        SELECT file_id, hash FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${ids}::text[])`
+    : [];
+  const versioned = new Set((await q<{ file_id: string }>`SELECT file_id FROM versions`).map(r => r.file_id));
+  const ign = new Set((await q<{ a: string; b: string }>`SELECT a, b FROM dup_ignores`).map(r => `${r.a}|${r.b}`));
+  const ignored = (x: string, y: string) => ign.has(x < y ? `${x}|${y}` : `${y}|${x}`);
+
+  const saves = await q<{ file_id: string; likes: number; saves: number }>`
+    SELECT i.file_id, count(DISTINCT l.owner) FILTER (WHERE l.is_default)::int AS likes, count(*)::int AS saves
+      FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+     WHERE i.file_id = ANY(${ids}::text[]) GROUP BY i.file_id`;
+  const comments = await q<{ file_id: string; n: number }>`
+    SELECT file_id, count(*)::int AS n FROM comments
+     WHERE deleted_at IS NULL AND file_id = ANY(${ids}::text[]) GROUP BY file_id`;
+  const views = await q<{ file_id: string; n: number }>`
+    SELECT file_id, count(*)::int AS n FROM file_views WHERE file_id = ANY(${ids}::text[]) GROUP BY file_id`;
+  const sm = new Map(saves.map(s => [s.file_id, s]));
+  const cm = new Map(comments.map(c => [c.file_id, c.n]));
+  const vm = new Map(views.map(v => [v.file_id, v.n]));
+
+  const items: It[] = rows
+    .filter(r => !versioned.has(r.file_id) && live.has(r.file_id))
+    .map(r => {
+      const f = live.get(r.file_id)!;
+      const s = sm.get(f.id);
+      const c = cm.get(f.id) ?? 0;
+      return {
+        ...f,
+        hash: r.hash,
+        bits: split(r.hash),
+        score: (s?.likes ?? 0) * 3 + (s?.saves ?? 0) + c * 2 + (vm.get(f.id) ?? 0) * 0.1,
+        engaged: (s?.saves ?? 0) > 0 || c > 0,
+        px: (f.w ?? 0) * (f.h ?? 0)
+      };
+    });
+
+  const trash: Entry[] = [];
+  const archive: Entry[] = [];
+  const flagged: Entry[] = [];
+  const gone = new Set<string>();
+
+  /* exact copies: same picture, same byte size */
+  const exact = new Map<string, It[]>();
+  for (const it of items) {
+    if (!it.size) continue;
+    const k = `${it.media}|${it.hash}|${it.size}`;
+    const g = exact.get(k);
+    if (g) g.push(it); else exact.set(k, [it]);
+  }
+  for (const g of exact.values()) {
+    if (g.length < 2) continue;
+    const keep = g.reduce((a, b) => (better(b, a) ? b : a));
+    for (const o of g) {
+      if (o === keep || ignored(o.id, keep.id)) continue;
+      const e: Entry = { ...ref(o), keep: ref(keep), sim: 100, why: 'Exact copy' };
+      if (o.folder !== keep.folder) flagged.push({ ...e, why: 'Exact copy, but in another folder' });
+      else { trash.push(e); gone.add(o.id); }
+    }
+  }
+
+  /* look-alikes: within SIM_MIN of each other */
+  const rest = items.filter(i => !gone.has(i.id));
+  const parent = rest.map((_, i) => i);
+  const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  for (let i = 0; i < rest.length; i++) {
+    for (let j = i + 1; j < rest.length; j++) {
+      const a = rest[i];
+      const b = rest[j];
+      if (a.media !== b.media) continue;
+      const d = bitsDiff(a.bits, b.bits);
+      if (d > MAX_DIFF) continue;
+      if (d === 0 && a.size && a.size === b.size) continue; // exact pair already decided
+      if (ignored(a.id, b.id)) continue;
+      parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map<number, It[]>();
+  rest.forEach((it, i) => {
+    const r = find(i);
+    const g = groups.get(r);
+    if (g) g.push(it); else groups.set(r, [it]);
+  });
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const keep = g.reduce((a, b) => (better(b, a) ? b : a));
+    for (const m of g) {
+      if (m === keep || ignored(m.id, keep.id)) continue;
+      const d = bitsDiff(m.bits, keep.bits);
+      if (d > MAX_DIFF) continue;             // only archive what directly resembles the one kept
+      if (d === 0 && m.size && m.size === keep.size) continue;
+      const sim = similarity(d);
+      const e: Entry = { ...ref(m), keep: ref(keep), sim, why: d === 0 ? 'Looks identical (different file)' : `${sim}% similar` };
+      if (m.folder !== keep.folder) flagged.push({ ...e, why: `${e.why}, in another folder` });
+      else if (m.engaged) flagged.push({ ...e, why: `${e.why}, but someone liked or commented on it` });
+      else archive.push(e);
+    }
+  }
+
+  return {
+    at: new Date().toISOString(),
+    applied: false,
+    files: items.length,
+    trash: trash.slice(0, MAX_ACTIONS),
+    archive: archive.sort((a, b) => b.sim - a.sim).slice(0, MAX_ACTIONS),
+    flagged: flagged.slice(0, 200)
+  };
+}
+
+/* ---------- 4. act ---------- */
+
+/** Likes, saves, comments, dislikes and viewing history follow the copy that stays. */
+async function moveEngagement(from: string, keep: Ref): Promise<void> {
+  await q`
+    INSERT INTO fav_items (list_id, file_id, file_name, file_path, media, added_at, width, height)
+    SELECT list_id, ${keep.id}, ${keep.name}, ${keep.path}, ${keep.media}, added_at, width, height
+      FROM fav_items WHERE file_id = ${from}
+    ON CONFLICT (list_id, file_id) DO NOTHING`;
+  await q`DELETE FROM fav_items WHERE file_id = ${from}`;
+  await q`UPDATE comments SET file_id = ${keep.id} WHERE file_id = ${from}`;
+  await q`
+    INSERT INTO dislikes (username, file_id, folder, media, created_at)
+    SELECT username, ${keep.id}, folder, media, created_at FROM dislikes WHERE file_id = ${from}
+    ON CONFLICT (username, file_id) DO NOTHING`;
+  await q`DELETE FROM dislikes WHERE file_id = ${from}`;
+  await q`UPDATE file_views SET file_id = ${keep.id} WHERE file_id = ${from}`;
+  await q`UPDATE dwell SET file_id = ${keep.id} WHERE file_id = ${from}`;
+}
+
+async function applyPlan(ik: ImageKit, plan: Plan, deadline: number) {
+  let trashed = 0;
+  let archived = 0;
+  let failed = 0;
+  let unfinished = false;
+
+  for (const e of plan.trash) {
+    if (Date.now() > deadline) { unfinished = true; break; }
+    try {
+      await moveEngagement(e.id, e.keep);
+      await moveToTrash(ik, e.id, ACTOR);
+      trashed++;
+    } catch (err) {
+      failed++;
+      console.warn('[autoclean trash]', e.name, errMsg(err));
+    }
+  }
+  for (const e of plan.archive) {
+    if (unfinished || Date.now() > deadline) { unfinished = true; break; }
+    try {
+      await moveToArchive(ik, e, { keptId: e.keep.id, similarity: e.sim, reason: e.why, actor: ACTOR });
+      archived++;
+    } catch (err) {
+      failed++;
+      console.warn('[autoclean archive]', e.name, errMsg(err));
+    }
+  }
+
+  if (trashed || archived) await invalidateCounts();
+  if (trashed) await logEvent({ actor: ACTOR, action: 'autoclean_trash', target: `${trashed} exact copies`, ip: 'auto' });
+  if (archived) await logEvent({ actor: ACTOR, action: 'autoclean_archive', target: `${archived} look-alikes`, ip: 'auto' });
+  return { trashed, archived, failed, unfinished };
+}
+
+/* ---------- the whole run ---------- */
+
+export type RunResult = {
+  stage: 'off' | 'listing' | 'fingerprinting' | 'waiting' | 'previewed' | 'cleaned';
+  message: string;
+  hashed: number;
+  remaining: number;
+};
+
+export async function runAutoClean(
+  ik: ImageKit,
+  opts: { trigger: 'cron' | 'manual'; preview?: boolean }
+): Promise<RunResult> {
+  await ensureAutoCleanTables();
+  const deadline = Date.now() + BUDGET_MS;
+  const st = await getState();
+
+  const record = (r: { hashed?: number; trashed?: number; archived?: number; flagged?: number; failed?: number; note: string }) =>
+    q`INSERT INTO autoclean_runs (trigger, mode, hashed, trashed, archived, flagged, failed, note)
+      VALUES (${opts.trigger}, ${opts.preview ? 'preview' : st.mode}, ${r.hashed ?? 0}, ${r.trashed ?? 0},
+              ${r.archived ?? 0}, ${r.flagged ?? 0}, ${r.failed ?? 0}, ${r.note})`;
+
+  if (st.mode === 'off' && opts.trigger === 'cron') {
+    return { stage: 'off', message: 'Auto-clean is off.', hashed: 0, remaining: 0 };
+  }
+
+  const { live, complete } = await listLive(ik, deadline - 25_000);
+  if (!complete) {
+    await record({ note: 'Library listing ran out of time' });
+    return { stage: 'listing', message: 'The library took too long to list — it will carry on next run.', hashed: 0, remaining: 0 };
+  }
+
+  const h = await hashMissing(ik, live, deadline - 15_000);
+  if (h.remaining > 0) {
+    await record({ hashed: h.hashed, failed: h.failed, note: `${h.remaining} still to fingerprint` });
+    return {
+      stage: 'fingerprinting',
+      message: `Fingerprinted ${h.hashed} files; ${h.remaining} to go. Press again (or it continues tonight).`,
+      hashed: h.hashed,
+      remaining: h.remaining
+    };
+  }
+
+  const due = opts.trigger === 'manual' || st.pending || !st.lastClean || Date.now() - Date.parse(st.lastClean) > WEEK_MS;
+  if (!due) {
+    if (h.hashed) await record({ hashed: h.hashed, failed: h.failed, note: 'Fingerprinted new uploads' });
+    return { stage: 'waiting', message: 'Up to date. The weekly clean is not due yet.', hashed: h.hashed, remaining: 0 };
+  }
+
+  const plan = await buildPlan(live);
+  const act = st.mode === 'on' && !opts.preview;
+
+  if (act) {
+    const r = await applyPlan(ik, plan, deadline);
+    plan.applied = true;
+    plan.result = r;
+    await savePlan(plan);
+    await q`UPDATE autoclean_state SET pending = ${r.unfinished}, last_clean = now() WHERE id = 1`;
+    await record({
+      hashed: h.hashed, trashed: r.trashed, archived: r.archived, flagged: plan.flagged.length, failed: r.failed,
+      note: r.unfinished ? 'Ran out of time — continues next run' : 'Cleaned'
+    });
+    return {
+      stage: 'cleaned',
+      message: `Moved ${r.trashed} exact copies to Trash and ${r.archived} look-alikes to Archive.` +
+        (r.failed ? ` ${r.failed} failed.` : '') + (r.unfinished ? ' More next run.' : ''),
+      hashed: h.hashed,
+      remaining: 0
+    };
+  }
+
+  await savePlan(plan);
+  if (!opts.preview) await q`UPDATE autoclean_state SET last_clean = now(), pending = false WHERE id = 1`;
+  await record({
+    hashed: h.hashed, flagged: plan.flagged.length, failed: h.failed,
+    note: `Report: would trash ${plan.trash.length}, archive ${plan.archive.length}`
+  });
+  return {
+    stage: 'previewed',
+    message: `Report ready: ${plan.trash.length} to Trash, ${plan.archive.length} to Archive, ${plan.flagged.length} need your look. Nothing was moved.`,
+    hashed: h.hashed,
+    remaining: 0
+  };
+}

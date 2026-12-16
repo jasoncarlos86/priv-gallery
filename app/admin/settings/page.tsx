@@ -5,21 +5,26 @@ import Link from 'next/link';
 import { ScanSearch } from 'lucide-react';
 import FoldersPanel from '../_lib/folders-panel';
 import TrashPanel from '../_lib/trash-panel';
+import ArchivePanel from '../_lib/archive-panel';
+import AutoCleanPanel from '../_lib/autoclean-panel';
 import UsagePanel from '../_lib/usage-panel';
 
-type Tab = 'folders' | 'trash' | 'usage';
+type Tab = 'folders' | 'trash' | 'archive' | 'autoclean' | 'usage';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'folders', label: 'Folders' },
   { key: 'trash', label: 'Trash' },
+  { key: 'archive', label: 'Archive' },
+  { key: 'autoclean', label: 'Auto-clean' },
   { key: 'usage', label: 'Usage' }
 ];
+const isTab = (t: string | null): t is Tab => !!t && TABS.some(x => x.key === t);
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<Tab>('folders');
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'folders' || t === 'trash' || t === 'usage') setTab(t);
+    if (isTab(t)) setTab(t);
   }, []);
 
   const pick = (t: Tab) => {
@@ -46,6 +51,8 @@ export default function SettingsPage() {
 
       {tab === 'folders' && <FoldersPanel />}
       {tab === 'trash' && <TrashPanel />}
+      {tab === 'archive' && <ArchivePanel />}
+      {tab === 'autoclean' && <AutoCleanPanel />}
       {tab === 'usage' && <UsagePanel />}
     </main>
   );

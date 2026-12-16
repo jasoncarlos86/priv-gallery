@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import sharp from 'sharp';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
-import { ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, dim, errMsg, type Media } from '@/lib/imagekit';
+import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, errMsg, type Media } from '@/lib/imagekit';
 import { allFolders, filesIn, pool } from '@/lib/walk';
+import { ALGO, fingerprint, thumbUrlFor } from '@/lib/fingerprint';
 import { linkVersions } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
@@ -13,7 +13,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const PAGE = 200;
-const ALGO = 'dh2';
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
@@ -21,30 +20,6 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 async function adminName(req: NextRequest): Promise<string | null> {
   const v = await getViewer(req);
   return v?.role === 'admin' ? v.username : null;
-}
-
-/** Fingerprint from the picture itself: 9×8 greyscale, brighter-than-right-neighbour bits. */
-async function fingerprint(url: string): Promise<string> {
-  const r = await fetch(url, { cache: 'no-store' });
-  if (!r.ok) throw new Error(`thumbnail HTTP ${r.status}`);
-  const input = Buffer.from(await r.arrayBuffer());
-  const { data, info } = await sharp(input)
-    .flatten({ background: '#ffffff' })
-    .resize(9, 8, { fit: 'fill', kernel: 'lanczos3' })
-    .greyscale()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  const ch = info.channels;
-  let bits = '';
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) {
-      bits += data[(y * 9 + x) * ch] > data[(y * 9 + x + 1) * ch] ? '1' : '0';
-    }
-  }
-  const hi = parseInt(bits.slice(0, 32), 2) >>> 0;
-  const lo = parseInt(bits.slice(32), 2) >>> 0;
-  return hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0');
 }
 
 type HashRow = {
@@ -127,22 +102,24 @@ export async function GET(req: NextRequest) {
       const ignores = await q<{ a: string; b: string }>`SELECT a, b FROM dup_ignores`;
       const vers = await q<{ file_id: string; group_id: string }>`SELECT file_id, group_id FROM versions`;
 
-      const hashes = rows.map(r => {
-        const media = (r.media === 'video' ? 'video' : 'image') as Media;
-        const u = urlsFor(ik, r.file_path, media);
-        return {
-          id: r.file_id,
-          name: r.name || r.file_path.split('/').pop() || r.file_id,
-          path: r.file_path,
-          media,
-          size: r.size == null ? null : Number(r.size),
-          width: r.width,
-          height: r.height,
-          hash: r.hash,
-          thumb: u.thumb,
-          view: u.view
-        };
-      });
+      const hashes = rows
+        .filter(r => !isTrashPath(r.file_path)) // archived look-alikes aren't offered again
+        .map(r => {
+          const media = (r.media === 'video' ? 'video' : 'image') as Media;
+          const u = urlsFor(ik, r.file_path, media);
+          return {
+            id: r.file_id,
+            name: r.name || r.file_path.split('/').pop() || r.file_id,
+            path: r.file_path,
+            media,
+            size: r.size == null ? null : Number(r.size),
+            width: r.width,
+            height: r.height,
+            hash: r.hash,
+            thumb: u.thumb,
+            view: u.view
+          };
+        });
 
       return NextResponse.json({
         hashes,
@@ -182,12 +159,8 @@ export async function POST(req: NextRequest) {
 
       await pool(items, 6, async it => {
         const media: Media = it.media === 'video' ? 'video' : 'image';
-        // signed, so this keeps working once unsigned URLs are restricted
-        const url = media === 'video'
-          ? signedUrl(ik, `${it.path}/ik-thumbnail.jpg`, [{ width: '128', quality: '80' }])
-          : signedUrl(ik, it.path, [{ width: '128', quality: '80' }]);
         try {
-          done.push({ ...it, media, hash: await fingerprint(url) });
+          done.push({ ...it, media, hash: await fingerprint(thumbUrlFor(ik, it.path, media)) });
         } catch (e) {
           failed.push({ name: String(it.name), error: errMsg(e) });
         }
@@ -218,8 +191,13 @@ export async function POST(req: NextRequest) {
     if (op === 'prune') {
       const since = String(body?.since ?? '');
       if (!since) return fail('Missing scan start');
+      // archived files are never walked, so keep their fingerprints
       const r = await q<{ n: number }>`
-        WITH d AS (DELETE FROM image_hashes WHERE seen_at < ${since}::timestamptz RETURNING 1)
+        WITH d AS (
+          DELETE FROM image_hashes
+           WHERE seen_at < ${since}::timestamptz AND file_path NOT LIKE '/\_archive/%'
+          RETURNING 1
+        )
         SELECT count(*)::int AS n FROM d`;
       return NextResponse.json({ pruned: r[0]?.n ?? 0 }, noStore);
     }

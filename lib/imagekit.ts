@@ -1,6 +1,7 @@
 import ImageKit from 'imagekit';
 
 export const TRASH = '/_trash';
+export const ARCHIVE = '/_archive';
 
 export type Media = 'image' | 'video' | 'audio' | 'other';
 export type IKFile = {
@@ -65,8 +66,17 @@ export const cleanPath = (p: string): string => {
   return '/' + t.replace(/^\/+|\/+$/g, '');
 };
 
+const under = (p: string, base: string) => p === base || p.startsWith(base + '/');
+
+/**
+ * True for the trash AND the archive — the places the gallery never lists or scans.
+ * (The name is kept because many files already call it.)
+ */
 export const isTrashPath = (p: string | undefined | null): boolean =>
-  !!p && (p === TRASH || p.startsWith(TRASH + '/'));
+  !!p && (under(p, TRASH) || under(p, ARCHIVE));
+
+/** Only the archive. */
+export const isArchivePath = (p: string | undefined | null): boolean => !!p && under(p, ARCHIVE);
 
 export const folderOf = (filePath: string): string => {
   const cut = filePath.lastIndexOf('/');
