@@ -1,6 +1,7 @@
+import { createHash } from 'crypto';
 import type ImageKit from 'imagekit';
 import { q } from './db';
-import { cleanPath, mediaOf, folderOf, dim, errMsg, type Media } from './imagekit';
+import { cleanPath, mediaOf, folderOf, dim, errMsg, signedUrl, type Media } from './imagekit';
 import { allFolders, filesIn, pool } from './walk';
 import { ALGO, fingerprint, thumbUrlFor, split, bitsDiff, similarity, type Bits } from './fingerprint';
 import { moveToTrash } from './trash';
@@ -19,6 +20,7 @@ const BUDGET_MS = 50_000;                                    // stay inside a 60
 const MAX_ACTIONS = 300;
 const HASH_CONCURRENCY = 4;
 const MAX_TRIES = 3;                                         // give up on a file after this many failed runs
+const VIDEO_CHUNK = 64 * 1024;                               // bytes read from each end of a video
 
 export type Ref = { id: string; name: string; path: string; media: Media };
 export type Entry = Ref & { keep: Ref; sim: number; why: string };
@@ -70,6 +72,15 @@ export async function ensureAutoCleanTables(): Promise<void> {
       tries      INT NOT NULL DEFAULT 0,
       last_error TEXT,
       at         TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+  // videos are matched by their bytes (start + end + size), not by a picture
+  await q`
+    CREATE TABLE IF NOT EXISTS video_sums (
+      file_id   TEXT PRIMARY KEY,
+      file_path TEXT NOT NULL,
+      size      BIGINT NOT NULL,
+      sum       TEXT NOT NULL,
+      at        TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
   ready = true;
 }
@@ -134,20 +145,51 @@ async function listLive(ik: ImageKit, deadline: number): Promise<{ live: Map<str
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** One retry after a pause when ImageKit says "slow down" or has a hiccup. */
-async function fingerprintPatiently(url: string): Promise<string> {
+async function patiently<T>(fn: () => Promise<T>): Promise<T> {
   try {
-    return await fingerprint(url);
+    return await fn();
   } catch (e) {
     const m = errMsg(e);
     if (/HTTP (429|5\d\d)/.test(m) || /fetch failed|timed? ?out|ECONNRESET/i.test(m)) {
       await sleep(1500);
-      return fingerprint(url);
+      return fn();
     }
     throw e;
   }
 }
 
-/** "video: thumbnail HTTP 404 ×12; image: thumbnail HTTP 429 ×3" */
+/** Read at most `len` bytes starting at `start`, then hang up — never pulls the whole video. */
+async function readRange(url: string, start: number, len: number): Promise<Buffer> {
+  const r = await fetch(url, { headers: { Range: `bytes=${start}-${start + len - 1}` }, cache: 'no-store' });
+  if (r.status !== 206 && r.status !== 200) throw new Error(`video HTTP ${r.status}`);
+  if (r.status === 200 && start > 0) {
+    await r.body?.cancel().catch(() => {});
+    throw new Error('video server ignored the byte range');
+  }
+  const reader = r.body?.getReader();
+  if (!reader) throw new Error('video: empty response');
+  const parts: Buffer[] = [];
+  let got = 0;
+  while (got < len) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    parts.push(Buffer.from(value));
+    got += value.length;
+  }
+  await reader.cancel().catch(() => {});
+  return Buffer.concat(parts).subarray(0, len);
+}
+
+/** Exact-copy fingerprint of a video: its size plus its first and last 64 KB. */
+async function videoSum(ik: ImageKit, path: string, size: number): Promise<string> {
+  const url = signedUrl(ik, path);
+  const n = Math.min(size, VIDEO_CHUNK);
+  const head = await readRange(url, 0, n);
+  const tail = size > VIDEO_CHUNK * 2 ? await readRange(url, size - VIDEO_CHUNK, VIDEO_CHUNK) : Buffer.alloc(0);
+  return createHash('sha1').update(String(size)).update(head).update(tail).digest('hex');
+}
+
+/** "video: video HTTP 403 ×12; image: thumbnail HTTP 429 ×3" */
 function summarize(reasons: Map<string, number>): string {
   return [...reasons.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -157,19 +199,37 @@ function summarize(reasons: Map<string, number>): string {
 }
 
 async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: number) {
-  const ids = [...live.keys()];
-  const known = ids.length
+  const all = [...live.values()];
+  const imageIds = all.filter(f => f.media === 'image').map(f => f.id);
+  const videoIds = all.filter(f => f.media === 'video').map(f => f.id);
+
+  /* images: picture fingerprints, shared with the Duplicates page */
+  const known = imageIds.length
     ? await q<{ file_id: string; file_path: string }>`
-        SELECT file_id, file_path FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${ids}::text[])`
+        SELECT file_id, file_path FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${imageIds}::text[])`
     : [];
   const km = new Map(known.map(k => [k.file_id, k.file_path]));
-
   for (const [id, path] of km) {
     const f = live.get(id)!;
     if (f.path !== path) await q`UPDATE image_hashes SET file_path = ${f.path}, name = ${f.name} WHERE file_id = ${id}`;
   }
   if (known.length) await q`UPDATE image_hashes SET seen_at = now() WHERE file_id = ANY(${[...km.keys()]}::text[])`;
 
+  /* videos: byte sums; a changed size means a different file */
+  const sums = videoIds.length
+    ? await q<{ file_id: string; file_path: string; size: string | number }>`
+        SELECT file_id, file_path, size FROM video_sums WHERE file_id = ANY(${videoIds}::text[])`
+    : [];
+  const sm = new Map(sums.map(s => [s.file_id, s]));
+  for (const s of sums) {
+    const f = live.get(s.file_id)!;
+    if (f.path !== s.file_path) await q`UPDATE video_sums SET file_path = ${f.path} WHERE file_id = ${s.file_id}`;
+  }
+
+  // old thumbnail-based video failures no longer apply
+  await q`DELETE FROM hash_failures WHERE media = 'video' AND last_error LIKE 'thumbnail%'`;
+
+  const ids = [...imageIds, ...videoIds];
   const prior = ids.length
     ? await q<{ file_id: string; tries: number }>`
         SELECT file_id, tries FROM hash_failures WHERE file_id = ANY(${ids}::text[])`
@@ -177,7 +237,14 @@ async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: numb
   const hadFailed = new Set(prior.map(p => p.file_id));
   const gaveUp = new Set(prior.filter(p => p.tries >= MAX_TRIES).map(p => p.file_id));
 
-  const todo = [...live.values()].filter(f => !km.has(f.id) && !gaveUp.has(f.id));
+  const todo = all.filter(f => {
+    if (gaveUp.has(f.id)) return false;
+    if (f.media === 'image') return !km.has(f.id);
+    if (!f.size) return false; // can't sum a video of unknown size
+    const s = sm.get(f.id);
+    return !s || Number(s.size) !== f.size;
+  });
+
   let hashed = 0;
   let failed = 0;
   const reasons = new Map<string, number>();
@@ -185,14 +252,23 @@ async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: numb
   await pool(todo, HASH_CONCURRENCY, async f => {
     if (Date.now() > deadline) return;
     try {
-      const hash = await fingerprintPatiently(thumbUrlFor(ik, f.path, f.media));
-      await q`
-        INSERT INTO image_hashes (file_id, name, file_path, media, size, width, height, hash, algo, seen_at)
-        VALUES (${f.id}, ${f.name.slice(0, 300)}, ${f.path}, ${f.media}, ${f.size}, ${f.w}, ${f.h}, ${hash}, ${ALGO}, now())
-        ON CONFLICT (file_id) DO UPDATE
-           SET name = EXCLUDED.name, file_path = EXCLUDED.file_path, media = EXCLUDED.media,
-               size = EXCLUDED.size, width = EXCLUDED.width, height = EXCLUDED.height,
-               hash = EXCLUDED.hash, algo = EXCLUDED.algo, seen_at = now()`;
+      if (f.media === 'image') {
+        const hash = await patiently(() => fingerprint(thumbUrlFor(ik, f.path, 'image')));
+        await q`
+          INSERT INTO image_hashes (file_id, name, file_path, media, size, width, height, hash, algo, seen_at)
+          VALUES (${f.id}, ${f.name.slice(0, 300)}, ${f.path}, 'image', ${f.size}, ${f.w}, ${f.h}, ${hash}, ${ALGO}, now())
+          ON CONFLICT (file_id) DO UPDATE
+             SET name = EXCLUDED.name, file_path = EXCLUDED.file_path, media = EXCLUDED.media,
+                 size = EXCLUDED.size, width = EXCLUDED.width, height = EXCLUDED.height,
+                 hash = EXCLUDED.hash, algo = EXCLUDED.algo, seen_at = now()`;
+      } else {
+        const sum = await patiently(() => videoSum(ik, f.path, f.size!));
+        await q`
+          INSERT INTO video_sums (file_id, file_path, size, sum)
+          VALUES (${f.id}, ${f.path}, ${f.size}, ${sum})
+          ON CONFLICT (file_id) DO UPDATE
+             SET file_path = EXCLUDED.file_path, size = EXCLUDED.size, sum = EXCLUDED.sum, at = now()`;
+      }
       if (hadFailed.has(f.id)) await q`DELETE FROM hash_failures WHERE file_id = ${f.id}`;
       hashed++;
     } catch (e) {
@@ -234,10 +310,6 @@ function better(a: It, b: It): boolean {
 
 export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
   const ids = [...live.keys()];
-  const rows = ids.length
-    ? await q<{ file_id: string; hash: string }>`
-        SELECT file_id, hash FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${ids}::text[])`
-    : [];
   const versioned = new Set((await q<{ file_id: string }>`SELECT file_id FROM versions`).map(r => r.file_id));
   const ign = new Set((await q<{ a: string; b: string }>`SELECT a, b FROM dup_ignores`).map(r => `${r.a}|${r.b}`));
   const ignored = (x: string, y: string) => ign.has(x < y ? `${x}|${y}` : `${y}|${x}`);
@@ -255,30 +327,46 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
   const cm = new Map(comments.map(c => [c.file_id, c.n]));
   const vm = new Map(views.map(v => [v.file_id, v.n]));
 
-  const items: It[] = rows
-    .filter(r => !versioned.has(r.file_id) && live.has(r.file_id))
-    .map(r => {
-      const f = live.get(r.file_id)!;
-      const s = sm.get(f.id);
-      const c = cm.get(f.id) ?? 0;
-      return {
-        ...f,
-        hash: r.hash,
-        bits: split(r.hash),
-        score: (s?.likes ?? 0) * 3 + (s?.saves ?? 0) + c * 2 + (vm.get(f.id) ?? 0) * 0.1,
-        engaged: (s?.saves ?? 0) > 0 || c > 0,
-        px: (f.w ?? 0) * (f.h ?? 0)
-      };
-    });
+  const make = (f: Live, hash: string, bits: Bits): It => {
+    const s = sm.get(f.id);
+    const c = cm.get(f.id) ?? 0;
+    return {
+      ...f,
+      hash,
+      bits,
+      score: (s?.likes ?? 0) * 3 + (s?.saves ?? 0) + c * 2 + (vm.get(f.id) ?? 0) * 0.1,
+      engaged: (s?.saves ?? 0) > 0 || c > 0,
+      px: (f.w ?? 0) * (f.h ?? 0)
+    };
+  };
+
+  const imageIds = ids.filter(id => live.get(id)!.media === 'image');
+  const videoIds = ids.filter(id => live.get(id)!.media === 'video');
+
+  const imgRows = imageIds.length
+    ? await q<{ file_id: string; hash: string }>`
+        SELECT file_id, hash FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${imageIds}::text[])`
+    : [];
+  const vidRows = videoIds.length
+    ? await q<{ file_id: string; sum: string; size: string | number }>`
+        SELECT file_id, sum, size FROM video_sums WHERE file_id = ANY(${videoIds}::text[])`
+    : [];
+
+  const images: It[] = imgRows
+    .filter(r => !versioned.has(r.file_id))
+    .map(r => make(live.get(r.file_id)!, r.hash, split(r.hash)));
+  const videos: It[] = vidRows
+    .filter(r => !versioned.has(r.file_id) && Number(r.size) === live.get(r.file_id)!.size)
+    .map(r => make(live.get(r.file_id)!, r.sum, [0, 0]));
 
   const trash: Entry[] = [];
   const archive: Entry[] = [];
   const flagged: Entry[] = [];
   const gone = new Set<string>();
 
-  /* exact copies: same picture, same byte size */
+  /* exact copies: images with the same picture + size, videos with the same bytes + size */
   const exact = new Map<string, It[]>();
-  for (const it of items) {
+  for (const it of [...images, ...videos]) {
     if (!it.size) continue;
     const k = `${it.media}|${it.hash}|${it.size}`;
     const g = exact.get(k);
@@ -295,15 +383,14 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
     }
   }
 
-  /* look-alikes: within SIM_MIN of each other */
-  const rest = items.filter(i => !gone.has(i.id));
+  /* look-alikes (images only — videos have no picture to compare) */
+  const rest = images.filter(i => !gone.has(i.id));
   const parent = rest.map((_, i) => i);
   const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   for (let i = 0; i < rest.length; i++) {
     for (let j = i + 1; j < rest.length; j++) {
       const a = rest[i];
       const b = rest[j];
-      if (a.media !== b.media) continue;
       const d = bitsDiff(a.bits, b.bits);
       if (d > MAX_DIFF) continue;
       if (d === 0 && a.size && a.size === b.size) continue; // exact pair already decided
@@ -336,7 +423,7 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
   return {
     at: new Date().toISOString(),
     applied: false,
-    files: items.length,
+    files: images.length + videos.length,
     trash: trash.slice(0, MAX_ACTIONS),
     archive: archive.sort((a, b) => b.sim - a.sim).slice(0, MAX_ACTIONS),
     flagged: flagged.slice(0, 200)
