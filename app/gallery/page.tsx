@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, Settings, LogOut,
-  Layers, Sparkles, Bell, ScanSearch, Pencil, Activity
+  Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
+  Layers, Sparkles, Bell, Pencil
 } from 'lucide-react';
 import '../features.css';
+import './gallery-head.css';
 import {
   type Item, type VItem, type Folder, type Collection, type Kind, type Sort, type View, type Me,
   type Restore, type BellState, type NewResp,
@@ -1031,6 +1032,7 @@ export default function GalleryPage() {
     : [];
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
+  const showNewChip = newCount > 0 || isNewView;
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -1050,31 +1052,121 @@ export default function GalleryPage() {
     <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
       {restricted && <div className="wm wm-page" style={{ backgroundImage: wmUrl }} />}
 
-      <div className="top">
-        <h1>Gallery</h1>
-        <span className="muted">{countLabel}</span>
-        <span style={{ marginLeft: 'auto' }} />
-        {me && <span className="muted who">{me.username}</span>}
-        <button
-          className="icon-btn"
-          onClick={() => void openBell()}
-          aria-expanded={bellOpen}
-          aria-haspopup="dialog"
-          title={newCount ? `${newCount} new` : 'Nothing new'}
-          aria-label="New uploads"
-        >
-          <Bell size={16} />
-          {newCount > 0 && <span className="dot">{newCount > 99 ? '99+' : newCount}</span>}
-        </button>
-        {isAdmin && (
-          <Link href={openReports > 0 ? '/admin?tab=reports' : '/admin'} className="btn btn-ic">
-            <Settings size={15} /> <span className="who">Settings</span>
-            {openReports > 0 && <span className="dot">{openReports}</span>}
-          </Link>
+      {/* everything in here stays pinned to the top while scrolling */}
+      <div className="ghead">
+        <div className="top">
+          <h1>Gallery</h1>
+          <span className="muted">{countLabel}</span>
+          <span style={{ marginLeft: 'auto' }} />
+          {me && <span className="muted who">{me.username}</span>}
+          <button
+            className="icon-btn"
+            onClick={() => void openBell()}
+            aria-expanded={bellOpen}
+            aria-haspopup="dialog"
+            title={newCount ? `${newCount} new` : 'Nothing new'}
+            aria-label="New uploads"
+          >
+            <Bell size={16} />
+            {newCount > 0 && <span className="dot">{newCount > 99 ? '99+' : newCount}</span>}
+          </button>
+          {isAdmin && (
+            <Link href={openReports > 0 ? '/admin/reports' : '/admin'} className="btn btn-ic" title="Admin panel">
+              <ShieldCheck size={15} /> <span className="who">Admin</span>
+              {openReports > 0 && <span className="dot">{openReports}</span>}
+            </Link>
+          )}
+          <button className="btn btn-ic" onClick={signOut} title="Sign out">
+            <LogOut size={15} /> <span className="who">Sign out</span>
+          </button>
+        </div>
+
+        {(folders.length > 0 || collections.length > 0 || showNewChip) && (
+          <>
+            <div className="folders">
+              {showNewChip && (
+                <>
+                  <button className="chip new" aria-pressed={isNewView} onClick={() => viewNew()}>
+                    <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
+                  </button>
+                  {(folders.length > 0 || collections.length > 0) && <span className="row-sep" aria-hidden />}
+                </>
+              )}
+              {folders.length > 0 && (
+                <>
+                  <span className="row-label">Folders:</span>
+                  {folders.map(f => (
+                    <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
+                      {f.name}
+                    </button>
+                  ))}
+                </>
+              )}
+              {collections.length > 0 && (
+                <>
+                  {folders.length > 0 && <span className="row-sep" aria-hidden />}
+                  <span className="row-label">Collections:</span>
+                  {collections.map(c => (
+                    <button
+                      key={c.id}
+                      className="chip fav"
+                      aria-pressed={folder === `fav:${c.id}`}
+                      onClick={() => setFolder(`fav:${c.id}`)}
+                    >
+                      {c.isDefault ? <Heart size={12} fill="currentColor" /> : <Bookmark size={12} />}
+                      {c.name} <span className="cnt">{c.n}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+            <label className="folder-pick">
+              <span className="muted">Folder</span>
+              <select value={folder ?? ''} onChange={e => setFolder(e.target.value)}>
+                {showNewChip && <option value={NEW}>✦ New ({newCount})</option>}
+                {folders.length > 0 && (
+                  <optgroup label="Folders">
+                    {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+                  </optgroup>
+                )}
+                {collections.length > 0 && (
+                  <optgroup label="My collections">
+                    {collections.map(c => <option key={c.id} value={`fav:${c.id}`}>{c.isDefault ? '♥' : '•'} {c.name} ({c.n})</option>)}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+          </>
         )}
-        <button className="btn btn-ic" onClick={signOut} title="Sign out">
-          <LogOut size={15} /> <span className="who">Sign out</span>
-        </button>
+
+        <div className="tools">
+          <div className="seg" role="group" aria-label="Show">
+            {KINDS.map(k => (
+              <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
+            ))}
+          </div>
+          {!isNewView && (
+            <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
+              {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
+                <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
+              ))}
+            </select>
+          )}
+          <div className="viewtog" role="group" aria-label="Layout">
+            <button aria-pressed={view === 'masonry'} onClick={() => setView('masonry')} title="Masonry" aria-label="Masonry layout">
+              <LayoutDashboard size={16} />
+            </button>
+            <button aria-pressed={view === 'grid'} onClick={() => setView('grid')} title="Grid" aria-label="Grid layout">
+              <LayoutGrid size={16} />
+            </button>
+          </div>
+          {isAdmin && !selecting && (
+            <>
+              {!favId && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
+              <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
+            </>
+          )}
+        </div>
       </div>
 
       {bellOpen && (
@@ -1086,50 +1178,6 @@ export default function GalleryPage() {
           onMarkAll={() => void markAllSeen()}
           onSeeAll={() => viewNew()}
         />
-      )}
-
-      {(folders.length > 0 || collections.length > 0 || newCount > 0) && (
-        <>
-          <div className="folders">
-            {(newCount > 0 || isNewView) && (
-              <button className="chip new" aria-pressed={isNewView} onClick={() => viewNew()}>
-                <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
-              </button>
-            )}
-            {folders.map(f => (
-              <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
-                {f.name}
-              </button>
-            ))}
-            {collections.map(c => (
-              <button
-                key={c.id}
-                className="chip fav"
-                aria-pressed={folder === `fav:${c.id}`}
-                onClick={() => setFolder(`fav:${c.id}`)}
-              >
-                {c.isDefault ? <Heart size={12} fill="currentColor" /> : <Bookmark size={12} />}
-                {c.name} <span className="cnt">{c.n}</span>
-              </button>
-            ))}
-          </div>
-          <label className="folder-pick">
-            <span className="muted">Show</span>
-            <select value={folder ?? ''} onChange={e => setFolder(e.target.value)}>
-              {(newCount > 0 || isNewView) && <option value={NEW}>✦ New ({newCount})</option>}
-              {folders.length > 0 && (
-                <optgroup label="Folders">
-                  {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
-                </optgroup>
-              )}
-              {collections.length > 0 && (
-                <optgroup label="My collections">
-                  {collections.map(c => <option key={c.id} value={`fav:${c.id}`}>{c.isDefault ? '♥' : '•'} {c.name} ({c.n})</option>)}
-                </optgroup>
-              )}
-            </select>
-          </label>
-        </>
       )}
 
       {isNewView && (
@@ -1152,37 +1200,6 @@ export default function GalleryPage() {
           <button className="btn btn-danger btn-ic" onClick={() => void deleteCollection()}><Trash2 size={13} /> Delete</button>
         </div>
       )}
-
-      <div className="tools">
-        <div className="seg" role="group" aria-label="Show">
-          {KINDS.map(k => (
-            <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
-          ))}
-        </div>
-        {!isNewView && (
-          <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
-            {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
-              <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
-            ))}
-          </select>
-        )}
-        <div className="viewtog" role="group" aria-label="Layout">
-          <button aria-pressed={view === 'masonry'} onClick={() => setView('masonry')} title="Masonry" aria-label="Masonry layout">
-            <LayoutDashboard size={16} />
-          </button>
-          <button aria-pressed={view === 'grid'} onClick={() => setView('grid')} title="Grid" aria-label="Grid layout">
-            <LayoutGrid size={16} />
-          </button>
-        </div>
-        {isAdmin && !selecting && (
-          <>
-            {!favId && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
-            <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
-            <Link href="/admin/duplicates" className="btn btn-ic"><ScanSearch size={15} /> Duplicates</Link>
-            <Link href="/admin/insights" className="btn btn-ic"><Activity size={15} /> Insights</Link>
-          </>
-        )}
-      </div>
 
       {noFolders ? (
         <p className="muted" style={{ marginTop: 24 }}>No folders have been shared with you yet.</p>
