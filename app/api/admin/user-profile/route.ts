@@ -13,7 +13,9 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const iso = (t: string | Date | null) => (t ? new Date(t).toISOString() : null);
 
-type TasteRow = { name: string; views: number; likes: number; dislikes: number; comments: number; score: number };
+type TasteRow = {
+  name: string; views: number; likes: number; dislikes: number; comments: number; seconds: number; score: number;
+};
 
 export async function GET(req: NextRequest) {
   try {
@@ -41,6 +43,13 @@ export async function GET(req: NextRequest) {
              count(*)::int AS all_views
         FROM file_views WHERE username = ${u}`;
 
+    const [time] = await q<{ period: string | number; looks: number; avg: number; all: string | number }>`
+      SELECT coalesce(sum(ms) FILTER (WHERE at > now() - make_interval(days => ${days}::int)), 0)::bigint AS period,
+             count(*) FILTER (WHERE at > now() - make_interval(days => ${days}::int))::int AS looks,
+             coalesce(avg(ms) FILTER (WHERE at > now() - make_interval(days => ${days}::int)), 0)::int AS avg,
+             coalesce(sum(ms), 0)::bigint AS all
+        FROM dwell WHERE username = ${u}`;
+
     const [saved] = await q<{ likes: number; saved: number; lists: number }>`
       SELECT count(i.file_id) FILTER (WHERE l.is_default)::int AS likes,
              count(i.file_id)::int AS saved,
@@ -65,6 +74,11 @@ export async function GET(req: NextRequest) {
       SELECT file_id, viewed_at, device_id FROM file_views
        WHERE username = ${u} ORDER BY viewed_at DESC LIMIT 60`;
 
+    const longest = await q<{ file_id: string; ms: string | number; looks: number }>`
+      SELECT file_id, sum(ms)::bigint AS ms, count(*)::int AS looks
+        FROM dwell WHERE username = ${u}
+       GROUP BY file_id ORDER BY sum(ms) DESC LIMIT 24`;
+
     const likes = await q<{ file_id: string; added_at: string | Date; list: string; is_default: boolean }>`
       SELECT i.file_id, i.added_at, l.name AS list, l.is_default
         FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
@@ -81,57 +95,68 @@ export async function GET(req: NextRequest) {
       SELECT id, at, action, target, ip, detail FROM activity_log
        WHERE actor = ${u} ORDER BY at DESC LIMIT 40`;
 
-    // resolving also fills file_meta, which the taste query below reads
     const files = await resolveFiles([
+      ...longest.map(x => x.file_id),
       ...views.map(x => x.file_id),
       ...likes.map(x => x.file_id),
       ...dislikes.map(x => x.file_id),
       ...comments.map(x => x.file_id)
-    ], 180);
+    ], 200);
 
-    /* taste over the whole history: view +1, comment +2, like +3, dislike −3 */
+    /* taste over the whole history:
+       view +1 · comment +2 · like +3 · dislike −3 · every 10s looked at +1 (max +3 per file) */
     const tasteFolders = await q<TasteRow>`
       WITH sig AS (
-        SELECT m.folder AS name, 'view' AS k, 1 AS w
+        SELECT m.folder AS name, 'view' AS k, 1 AS w, 0 AS s
           FROM file_views f JOIN file_meta m ON m.file_id = f.file_id
          WHERE f.username = ${u}
         UNION ALL
-        SELECT coalesce(substring(i.file_path from '([^/]+)/[^/]+$'), 'root'), 'like', 3
+        SELECT coalesce(substring(i.file_path from '([^/]+)/[^/]+$'), 'root'), 'like', 3, 0
           FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
          WHERE l.owner = ${u} AND l.is_default
         UNION ALL
-        SELECT coalesce(d.folder, 'root'), 'dislike', -3 FROM dislikes d WHERE d.username = ${u}
+        SELECT coalesce(d.folder, 'root'), 'dislike', -3, 0 FROM dislikes d WHERE d.username = ${u}
         UNION ALL
-        SELECT coalesce(c.folder, 'root'), 'comment', 2 FROM comments c
+        SELECT coalesce(c.folder, 'root'), 'comment', 2, 0 FROM comments c
          WHERE c.username = ${u} AND c.deleted_at IS NULL
+        UNION ALL
+        SELECT m.folder, 'time', LEAST(3, (t.total / 10000))::int, (t.total / 1000)::int
+          FROM (SELECT file_id, sum(ms) AS total FROM dwell WHERE username = ${u} GROUP BY file_id) t
+          JOIN file_meta m ON m.file_id = t.file_id
       )
       SELECT coalesce(name, 'root') AS name,
              count(*) FILTER (WHERE k = 'view')::int AS views,
              count(*) FILTER (WHERE k = 'like')::int AS likes,
              count(*) FILTER (WHERE k = 'dislike')::int AS dislikes,
              count(*) FILTER (WHERE k = 'comment')::int AS comments,
+             sum(s)::int AS seconds,
              sum(w)::int AS score
         FROM sig GROUP BY 1 ORDER BY score DESC LIMIT 10`;
 
     const tasteMedia = await q<TasteRow>`
       WITH sig AS (
-        SELECT m.media AS name, 'view' AS k, 1 AS w
+        SELECT m.media AS name, 'view' AS k, 1 AS w, 0 AS s
           FROM file_views f JOIN file_meta m ON m.file_id = f.file_id
          WHERE f.username = ${u}
         UNION ALL
-        SELECT i.media, 'like', 3
+        SELECT i.media, 'like', 3, 0
           FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
          WHERE l.owner = ${u} AND l.is_default
         UNION ALL
-        SELECT d.media, 'dislike', -3 FROM dislikes d WHERE d.username = ${u}
+        SELECT d.media, 'dislike', -3, 0 FROM dislikes d WHERE d.username = ${u}
         UNION ALL
-        SELECT c.media, 'comment', 2 FROM comments c WHERE c.username = ${u} AND c.deleted_at IS NULL
+        SELECT c.media, 'comment', 2, 0 FROM comments c WHERE c.username = ${u} AND c.deleted_at IS NULL
+        UNION ALL
+        SELECT m.media, 'time', LEAST(3, (t.total / 10000))::int, (t.total / 1000)::int
+          FROM (SELECT file_id, sum(ms) AS total FROM dwell WHERE username = ${u} GROUP BY file_id) t
+          JOIN file_meta m ON m.file_id = t.file_id
       )
       SELECT coalesce(name, 'other') AS name,
              count(*) FILTER (WHERE k = 'view')::int AS views,
              count(*) FILTER (WHERE k = 'like')::int AS likes,
              count(*) FILTER (WHERE k = 'dislike')::int AS dislikes,
              count(*) FILTER (WHERE k = 'comment')::int AS comments,
+             sum(s)::int AS seconds,
              sum(w)::int AS score
         FROM sig GROUP BY 1 ORDER BY score DESC`;
 
@@ -164,6 +189,12 @@ export async function GET(req: NextRequest) {
         comments: eng?.comments ?? 0,
         devices: devices.length
       },
+      time: {
+        periodMs: Number(time?.period ?? 0),
+        looks: time?.looks ?? 0,
+        avgMs: time?.avg ?? 0,
+        allMs: Number(time?.all ?? 0)
+      },
       taste: {
         folders: tasteFolders,
         media: tasteMedia,
@@ -182,6 +213,7 @@ export async function GET(req: NextRequest) {
         city: d.city,
         info: (() => { try { return d.info ? JSON.parse(d.info) : null; } catch { return null; } })()
       })),
+      longest: longest.map(x => ({ id: x.file_id, ms: Number(x.ms), looks: x.looks })),
       views: views.map(x => ({ id: x.file_id, at: iso(x.viewed_at), device: x.device_id })),
       likes: likes.map(x => ({ id: x.file_id, at: iso(x.added_at), list: x.list, heart: !!x.is_default })),
       dislikes: dislikes.map(x => ({ id: x.file_id, at: iso(x.created_at) })),

@@ -8,7 +8,7 @@ const ID_RE = /^[0-9a-f-]{36}$/;
 
 let ready = false;
 
-/** Devices and viewing history. Created on first use. */
+/** Devices, viewing history and time-on-file. Created on first use. */
 export async function ensureTrackingTables(): Promise<void> {
   if (ready) return;
   await ensureSchema();
@@ -39,6 +39,18 @@ export async function ensureTrackingTables(): Promise<void> {
     )`;
   await q`CREATE INDEX IF NOT EXISTS file_views_user_at ON file_views (username, viewed_at DESC)`;
   await q`CREATE INDEX IF NOT EXISTS file_views_file ON file_views (file_id)`;
+  // one row each time someone looks at a file: how many milliseconds it was on screen
+  await q`
+    CREATE TABLE IF NOT EXISTS dwell (
+      id        BIGSERIAL PRIMARY KEY,
+      username  TEXT NOT NULL,
+      file_id   TEXT NOT NULL,
+      ms        INT NOT NULL,
+      device_id TEXT,
+      at        TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+  await q`CREATE INDEX IF NOT EXISTS dwell_user_at ON dwell (username, at DESC)`;
+  await q`CREATE INDEX IF NOT EXISTS dwell_file ON dwell (file_id)`;
   ready = true;
 }
 

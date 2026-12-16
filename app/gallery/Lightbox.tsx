@@ -15,6 +15,17 @@ type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: b
 const DOCK_KEY = 'g.commentsDocked';
 const wide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
 
+/** Report how long a file was on screen. keepalive lets it finish even as the page closes. */
+function sendDwell(id: string, ms: number) {
+  if (ms < 500) return;
+  fetch('/api/track', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'dwell', items: [{ id, ms: Math.round(ms) }] }),
+    keepalive: true
+  }).catch(() => {});
+}
+
 export default function Lightbox(p: {
   current: Item;
   shown: Item;
@@ -43,17 +54,45 @@ export default function Lightbox(p: {
   const shownIsPrimary = !!vItems.find(v => v.id === shown.id)?.primary;
   const canCopy = !restricted && !!shown.original;
 
-  /* ---- panels: comments stay open on big screens once opened; stats sit on top of them ---- */
+  /* ---- panels: on big screens comments start open unless you closed them ---- */
   const [commentsOpen, setCommentsOpen] = useState<boolean>(() => {
-    try { return wide() && localStorage.getItem(DOCK_KEY) === '1'; } catch { return false; }
+    if (!wide()) return false;
+    try { return localStorage.getItem(DOCK_KEY) !== '0'; } catch { return true; }
   });
   const [statsOpen, setStatsOpen] = useState(false);
 
   const setComments = (open: boolean) => {
     setCommentsOpen(open);
     setStatsOpen(false);
-    if (wide()) { try { localStorage.setItem(DOCK_KEY, open ? '1' : ''); } catch {} }
+    if (wide()) { try { localStorage.setItem(DOCK_KEY, open ? '1' : '0'); } catch {} }
   };
+
+  /* ---- time on screen: counts only while the tab is visible and the window focused ---- */
+  useEffect(() => {
+    if (isAdmin) return;
+    const id = shown.id;
+    const active = () => !document.hidden && document.hasFocus();
+    let since: number | null = active() ? Date.now() : null;
+    let total = 0;
+
+    const pause = () => { if (since !== null) { total += Date.now() - since; since = null; } };
+    const resume = () => { if (since === null && active()) since = Date.now(); };
+    const onVis = () => (document.hidden ? pause() : resume());
+    const onLeave = () => { pause(); sendDwell(id, total); total = 0; };
+
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('blur', pause);
+    window.addEventListener('focus', resume);
+    window.addEventListener('pagehide', onLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', pause);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pagehide', onLeave);
+      pause();
+      sendDwell(id, total);
+    };
+  }, [shown.id, isAdmin]);
 
   /* ---- comments + dislike for the file on screen ---- */
   const [eng, setEng] = useState<Engage | null>(null);
@@ -252,7 +291,6 @@ export default function Lightbox(p: {
           onClose={() => setComments(false)}
         />
       ) : (
-        // keep the drawer in place while the next file's comments load
         <div className="cmts" onClick={e => e.stopPropagation()}>
           <div className="cmts-head">
             <MessageCircle size={16} /> Comments

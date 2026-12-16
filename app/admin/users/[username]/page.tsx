@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
   ArrowLeft, Eye, Heart, Bookmark, Smartphone, Monitor, Tablet, MapPin, Compass, ScrollText,
-  ThumbsDown, MessageCircle, Trash2, Ban
+  ThumbsDown, MessageCircle, Trash2, Ban, Clock, Hourglass
 } from 'lucide-react';
 import { api, ago, when, folderName, FileTile, DaysPicker, Avatar, type FileInfo } from '../../_lib/ui';
 import { LABEL } from '../../_lib/activity-panel';
@@ -16,7 +16,9 @@ type Device = {
   ip: string | null; country: string | null; city: string | null;
   info: { screen?: string; tz?: string; lang?: string; touch?: boolean; app?: boolean } | null;
 };
-type TasteRow = { name: string; views: number; likes: number; dislikes: number; comments: number; score: number };
+type TasteRow = {
+  name: string; views: number; likes: number; dislikes: number; comments: number; seconds: number; score: number;
+};
 type Profile = {
   username: string;
   account: {
@@ -29,8 +31,10 @@ type Profile = {
     views: number; files: number; allViews: number; likes: number; saved: number; lists: number;
     dislikes: number; comments: number; devices: number;
   };
+  time: { periodMs: number; looks: number; avgMs: number; allMs: number };
   taste: { folders: TasteRow[]; media: TasteRow[]; coverage: { known: number; total: number } };
   devices: Device[];
+  longest: { id: string; ms: number; looks: number }[];
   views: { id: string; at: string; device: string | null }[];
   likes: { id: string; at: string; list: string; heart: boolean }[];
   dislikes: { id: string; at: string }[];
@@ -40,6 +44,14 @@ type Profile = {
 };
 
 const MEDIA_LABEL: Record<string, string> = { image: 'Images', video: 'Videos', audio: 'Audio', other: 'Other' };
+
+function dur(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
 
 function KindIcon({ kind }: { kind: string | null }) {
   if (kind === 'phone') return <Smartphone size={16} />;
@@ -58,7 +70,10 @@ function Meter({ rows }: { rows: TasteRow[] }) {
             <i style={{ width: `${Math.max(0, r.score / max) * 100}%`, background: r.score < 0 ? '#da3633' : undefined }} />
           </span>
           <span className="num">
-            {r.views}👁 {r.likes}♥{r.comments ? ` ${r.comments}💬` : ''}{r.dislikes ? ` ${r.dislikes}👎` : ''}
+            {r.views}👁 {r.likes}♥
+            {r.seconds ? ` ${dur(r.seconds * 1000)}` : ''}
+            {r.comments ? ` ${r.comments}💬` : ''}
+            {r.dislikes ? ` ${r.dislikes}👎` : ''}
           </span>
         </div>
       ))}
@@ -155,6 +170,11 @@ export default function UserProfilePage() {
               <span className="s">{p.counts.files} files in {period} · {p.counts.allViews} all time</span>
             </div>
             <div className="stat">
+              <span className="k"><Clock size={14} /> Time spent</span>
+              <span className="v">{dur(p.time.periodMs)}</span>
+              <span className="s">avg {dur(p.time.avgMs)} a look · {dur(p.time.allMs)} all time</span>
+            </div>
+            <div className="stat">
               <span className="k"><Heart size={14} /> Likes</span>
               <span className="v">{p.counts.likes}</span>
               <span className="s">{p.counts.saved} saved in {p.counts.lists} collection{p.counts.lists === 1 ? '' : 's'}</span>
@@ -186,7 +206,7 @@ export default function UserProfilePage() {
                 <span className="muted">Not enough activity yet.</span>
               ) : (
                 <>
-                  <span className="muted">Folders — like +3, comment +2, view +1, dislike −3</span>
+                  <span className="muted">Folders — like +3, comment +2, view +1, every 10s looked +1 (max 3), dislike −3</span>
                   <Meter rows={p.taste.folders} />
                   <span className="muted" style={{ marginTop: 6 }}>Kind</span>
                   <Meter rows={p.taste.media.map(m => ({ ...m, name: MEDIA_LABEL[m.name] || m.name }))} />
@@ -195,35 +215,19 @@ export default function UserProfilePage() {
             </section>
 
             <section className="panel">
-              <h2><Smartphone size={15} /> Devices</h2>
-              {p.devices.length === 0 ? (
-                <span className="muted">No devices recorded yet — they appear after the next visit.</span>
+              <h2><Hourglass size={15} /> Looked at longest <span className="muted">all time</span></h2>
+              {p.longest.length === 0 ? (
+                <span className="muted">No viewing time recorded yet.</span>
               ) : (
-                <div className="ulist">
-                  {p.devices.map(dev => {
-                    const ipad = dev.os === 'macOS' && dev.info?.touch;
-                    return (
-                      <div className="urow" key={dev.id} style={{ padding: '10px 12px' }}>
-                        <div style={{ color: '#9ab' }}><KindIcon kind={ipad ? 'tablet' : dev.kind} /></div>
-                        <div className="umain">
-                          <div className="uname" style={{ fontSize: 13 }}>
-                            {dev.browser ?? 'Unknown browser'} · {ipad ? 'iPadOS' : dev.os ?? 'Unknown OS'}
-                            {dev.info?.app && <span className="pill pill-vo">installed app</span>}
-                          </div>
-                          <div className="umeta">
-                            <MapPin size={11} style={{ verticalAlign: '-1px' }} />{' '}
-                            {[dev.city, dev.country].filter(Boolean).join(', ') || 'location unknown'}
-                            {dev.ip ? ` · ${dev.ip}` : ''}
-                            {dev.info?.screen ? ` · screen ${dev.info.screen}` : ''}
-                            {dev.info?.tz ? ` · ${dev.info.tz}` : ''}
-                          </div>
-                          <div className="umeta">
-                            first seen {dev.firstSeen ? new Date(dev.firstSeen).toLocaleDateString() : '—'} · last seen {ago(dev.lastSeen)} · {dev.hits} visits
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="tiles">
+                  {p.longest.map(x => (
+                    <FileTile
+                      key={x.id}
+                      f={p.files[x.id] ?? null}
+                      badge={dur(x.ms)}
+                      title={`${p.files[x.id]?.name ?? 'gone'} · ${dur(x.ms)} over ${x.looks} look${x.looks === 1 ? '' : 's'}`}
+                    />
+                  ))}
                 </div>
               )}
             </section>
@@ -314,26 +318,62 @@ export default function UserProfilePage() {
             </section>
           </div>
 
-          <section className="panel">
-            <h2><ScrollText size={15} /> Account activity <span className="muted">latest 40</span></h2>
-            {p.logs.length === 0 ? (
-              <span className="muted">No activity logged.</span>
-            ) : (
-              <div className="alist">
-                {p.logs.map(e => (
-                  <div key={e.id} className={`arow${e.action === 'login_failed' ? ' bad' : ''}`}>
-                    <span className="t">{when(e.at)}</span>
-                    <span>
-                      <span className="what">{LABEL[e.action] || e.action}</span>
-                      {e.target ? <> <b>{e.target}</b></> : null}
-                      {e.detail ? <span className="muted"> · {e.detail}</span> : null}
-                    </span>
-                    <span className="ip">{e.ip}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+          <div className="dash-grid">
+            <section className="panel">
+              <h2><Smartphone size={15} /> Devices</h2>
+              {p.devices.length === 0 ? (
+                <span className="muted">No devices recorded yet — they appear after the next visit.</span>
+              ) : (
+                <div className="ulist">
+                  {p.devices.map(dev => {
+                    const ipad = dev.os === 'macOS' && dev.info?.touch;
+                    return (
+                      <div className="urow" key={dev.id} style={{ padding: '10px 12px' }}>
+                        <div style={{ color: '#9ab' }}><KindIcon kind={ipad ? 'tablet' : dev.kind} /></div>
+                        <div className="umain">
+                          <div className="uname" style={{ fontSize: 13 }}>
+                            {dev.browser ?? 'Unknown browser'} · {ipad ? 'iPadOS' : dev.os ?? 'Unknown OS'}
+                            {dev.info?.app && <span className="pill pill-vo">installed app</span>}
+                          </div>
+                          <div className="umeta">
+                            <MapPin size={11} style={{ verticalAlign: '-1px' }} />{' '}
+                            {[dev.city, dev.country].filter(Boolean).join(', ') || 'location unknown'}
+                            {dev.ip ? ` · ${dev.ip}` : ''}
+                            {dev.info?.screen ? ` · screen ${dev.info.screen}` : ''}
+                            {dev.info?.tz ? ` · ${dev.info.tz}` : ''}
+                          </div>
+                          <div className="umeta">
+                            first seen {dev.firstSeen ? new Date(dev.firstSeen).toLocaleDateString() : '—'} · last seen {ago(dev.lastSeen)} · {dev.hits} visits
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section className="panel">
+              <h2><ScrollText size={15} /> Account activity <span className="muted">latest 40</span></h2>
+              {p.logs.length === 0 ? (
+                <span className="muted">No activity logged.</span>
+              ) : (
+                <div className="alist">
+                  {p.logs.map(e => (
+                    <div key={e.id} className={`arow${e.action === 'login_failed' ? ' bad' : ''}`}>
+                      <span className="t">{when(e.at)}</span>
+                      <span>
+                        <span className="what">{LABEL[e.action] || e.action}</span>
+                        {e.target ? <> <b>{e.target}</b></> : null}
+                        {e.detail ? <span className="muted"> · {e.detail}</span> : null}
+                      </span>
+                      <span className="ip">{e.ip}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
         </>
       )}
     </main>

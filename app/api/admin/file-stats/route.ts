@@ -9,6 +9,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const STAYED_MS = 10_000;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const iso = (t: string | Date | null | undefined) => (t ? new Date(t).toISOString() : null);
@@ -42,10 +43,21 @@ export async function GET(req: NextRequest) {
              max(viewed_at) AS last
         FROM file_views WHERE file_id = ${fileId}`;
 
+    const [time] = await q<{ total: string | number; looks: number; avg: number; stayed: number }>`
+      SELECT coalesce(sum(ms), 0)::bigint AS total,
+             count(*)::int AS looks,
+             coalesce(avg(ms), 0)::int AS avg,
+             count(DISTINCT username) FILTER (WHERE ms >= ${STAYED_MS}::int)::int AS stayed
+        FROM dwell WHERE file_id = ${fileId}`;
+
     const viewers = await q<{ username: string; n: number; last: string | Date }>`
       SELECT username, count(*)::int AS n, max(viewed_at) AS last
         FROM file_views WHERE file_id = ${fileId}
        GROUP BY username ORDER BY n DESC, last DESC LIMIT 15`;
+
+    const timeBy = await q<{ username: string; ms: string | number }>`
+      SELECT username, sum(ms)::bigint AS ms FROM dwell WHERE file_id = ${fileId} GROUP BY username`;
+    const tm = new Map(timeBy.map(t => [t.username, Number(t.ms)]));
 
     let daily: { d: string; n: number }[] = [];
     try {
@@ -89,9 +101,6 @@ export async function GET(req: NextRequest) {
       SELECT count(*)::int AS n FROM versions
        WHERE group_id = (SELECT group_id FROM versions WHERE file_id = ${fileId})`;
 
-    const likes = saved.filter(s => s.is_default);
-    const otherSaves = saved.filter(s => !s.is_default);
-
     return NextResponse.json({
       file: file?.filePath ? {
         name: file.name,
@@ -109,10 +118,16 @@ export async function GET(req: NextRequest) {
         week: views?.week ?? 0,
         last: iso(views?.last)
       },
+      time: {
+        totalMs: Number(time?.total ?? 0),
+        looks: time?.looks ?? 0,
+        avgMs: time?.avg ?? 0,
+        stayed: time?.stayed ?? 0
+      },
       daily,
-      viewers: viewers.map(x => ({ username: x.username, n: x.n, last: iso(x.last) })),
-      likes: likes.map(x => ({ username: x.username, at: iso(x.at) })),
-      saves: otherSaves.map(x => ({ username: x.username, at: iso(x.at), list: x.list })),
+      viewers: viewers.map(x => ({ username: x.username, n: x.n, last: iso(x.last), ms: tm.get(x.username) ?? 0 })),
+      likes: saved.filter(s => s.is_default).map(x => ({ username: x.username, at: iso(x.at) })),
+      saves: saved.filter(s => !s.is_default).map(x => ({ username: x.username, at: iso(x.at), list: x.list })),
       dislikes: dislikes.map(x => ({ username: x.username, at: iso(x.at) })),
       comments: { n: comments?.n ?? 0, people: comments?.people ?? 0, last: iso(comments?.last) },
       reports: reports.map(r => ({ status: r.status, reason: r.reason, reporter: r.reporter, note: r.note, at: iso(r.at) }))

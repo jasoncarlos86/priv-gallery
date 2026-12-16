@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { X, Info, Eye, Heart, ThumbsDown, MessageCircle, Bookmark, Flag, Layers, Users } from 'lucide-react';
+import {
+  X, Info, Eye, Heart, ThumbsDown, MessageCircle, Bookmark, Flag, Layers, Users, Clock, Hourglass
+} from 'lucide-react';
 import { fmtSize } from './types';
 import './comments.css';
 import './stats.css';
@@ -15,8 +17,9 @@ type Stats = {
   } | null;
   versions: number;
   views: { total: number; people: number; week: number; last: string | null };
+  time: { totalMs: number; looks: number; avgMs: number; stayed: number };
   daily: { d: string; n: number }[];
-  viewers: { username: string; n: number; last: string | null }[];
+  viewers: { username: string; n: number; last: string | null; ms: number }[];
   likes: Person[];
   saves: (Person & { list: string })[];
   dislikes: Person[];
@@ -36,6 +39,15 @@ function ago(iso: string | null): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
   return new Date(iso).toLocaleDateString();
+}
+
+/** 4s · 1m 12s · 2h 5m */
+export function dur(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
 function PersonRow({ name, note }: { name: string; note: string }) {
@@ -93,7 +105,7 @@ export default function FileStats({ fileId, onClose }: { fileId: string; onClose
                 <span className="muted">
                   {s.file.width && s.file.height ? `${s.file.width}×${s.file.height}` : s.file.media}
                   {s.file.size ? ` · ${fmtSize(s.file.size)}` : ''}
-                  {s.versions > 1 ? ` · ` : ''}
+                  {s.versions > 1 ? ' · ' : ''}
                   {s.versions > 1 && <><Layers size={11} style={{ verticalAlign: '-1px' }} /> {s.versions} versions</>}
                 </span>
               </div>
@@ -104,6 +116,16 @@ export default function FileStats({ fileId, onClose }: { fileId: string; onClose
                 <span className="k"><Eye size={12} /> Views</span>
                 <span className="v">{s.views.total}</span>
                 <span className="s">{s.views.people} people</span>
+              </div>
+              <div className="fs-num">
+                <span className="k"><Clock size={12} /> Watched</span>
+                <span className="v">{dur(s.time.totalMs)}</span>
+                <span className="s">avg {dur(s.time.avgMs)} a look</span>
+              </div>
+              <div className="fs-num">
+                <span className="k"><Hourglass size={12} /> Stayed 10s+</span>
+                <span className="v">{s.time.stayed}</span>
+                <span className="s">people</span>
               </div>
               <div className="fs-num">
                 <span className="k"><Heart size={12} /> Likes</span>
@@ -159,7 +181,11 @@ export default function FileStats({ fileId, onClose }: { fileId: string; onClose
               ) : (
                 <div className="fs-people">
                   {s.viewers.map(x => (
-                    <PersonRow key={x.username} name={x.username} note={`${x.n}× · ${ago(x.last)}`} />
+                    <PersonRow
+                      key={x.username}
+                      name={x.username}
+                      note={`${x.n}×${x.ms ? ` · ${dur(x.ms)}` : ''} · ${ago(x.last)}`}
+                    />
                   ))}
                 </div>
               )}
