@@ -1,15 +1,17 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
-import { ensureTrackingTables, deviceIdOf } from '@/lib/devices';
+import { ensureTrackingTables, deviceIdOf, pruneWithRollup } from '@/lib/devices';
 import { ensureEngageTables } from '@/lib/engage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
-const MIN_MS = 500;           // shorter than this is just flicking past
-const MAX_MS = 10 * 60_000;   // longer than this is a tab left open
+const MEDIA = ['image', 'video', 'audio', 'other'];
+const MIN_MS = 500;               // shorter than this is just flicking past
+const MAX_MS = 10 * 60_000;       // longer than this is a tab left open
+const MAX_MEDIA_MS = 6 * 3600_000;
 const ok = () => NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store' } });
 
 /** Fill in folder/kind from the duplicate-scan fingerprints where we already know them. */
@@ -25,6 +27,17 @@ async function rememberMeta(ids: string[]) {
       ON CONFLICT (file_id) DO NOTHING`;
   } catch { /* best effort */ }
 }
+
+async function maybePrune() {
+  if (Math.random() < 0.02) {
+    try { await pruneWithRollup(); } catch (e) { console.warn('[prune]', e); }
+  }
+}
+
+const clampOrNull = (x: unknown, max: number): number | null => {
+  const n = Math.round(Number(x));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : null;
+};
 
 /** The gallery reports what was opened, for how long, and a few facts about the screen. */
 export async function POST(req: NextRequest) {
@@ -48,7 +61,7 @@ export async function POST(req: NextRequest) {
           SELECT ${v.username}, f, ${device} FROM unnest(${ids}::text[]) AS f`;
         await rememberMeta(ids);
       }
-      if (Math.random() < 0.02) await q`DELETE FROM file_views WHERE viewed_at < now() - interval '90 days'`;
+      await maybePrune();
       return ok();
     }
 
@@ -57,19 +70,34 @@ export async function POST(req: NextRequest) {
       const items = (Array.isArray(body.items) ? body.items : [])
         .slice(0, 20)
         .map(x => {
-          const o = (x && typeof x === 'object' ? x : {}) as { id?: unknown; ms?: unknown };
-          return { id: String(o.id ?? ''), ms: Math.round(Number(o.ms)) };
+          const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+          const played = clampOrNull(o.played, MAX_MEDIA_MS);
+          const duration = clampOrNull(o.duration, MAX_MEDIA_MS);
+          return {
+            id: String(o.id ?? ''),
+            ms: Math.round(Number(o.ms)),
+            media: typeof o.media === 'string' && MEDIA.includes(o.media) ? o.media : null,
+            played: duration ? played ?? 0 : null,
+            duration
+          };
         })
-        .filter(x => ID_RE.test(x.id) && Number.isFinite(x.ms) && x.ms >= MIN_MS)
-        .map(x => ({ id: x.id, ms: Math.min(x.ms, MAX_MS) }));
+        .filter(x => ID_RE.test(x.id) && Number.isFinite(x.ms) && (x.ms >= MIN_MS || (x.played ?? 0) > 0))
+        .map(x => ({ ...x, ms: Math.max(0, Math.min(x.ms, MAX_MS)) }));
+
       if (items.length) {
         await q`
-          INSERT INTO dwell (username, file_id, ms, device_id)
-          SELECT ${v.username}, t.i, t.m, ${device}
-            FROM unnest(${items.map(i => i.id)}::text[], ${items.map(i => i.ms)}::int[]) AS t(i, m)`;
+          INSERT INTO dwell (username, file_id, ms, device_id, media, played_ms, duration_ms)
+          SELECT ${v.username}, t.i, t.m, ${device}, t.k, t.p, t.d
+            FROM unnest(
+              ${items.map(i => i.id)}::text[],
+              ${items.map(i => i.ms)}::int[],
+              ${items.map(i => i.media)}::text[],
+              ${items.map(i => i.played)}::int[],
+              ${items.map(i => i.duration)}::int[]
+            ) AS t(i, m, k, p, d)`;
         await rememberMeta(items.map(i => i.id));
       }
-      if (Math.random() < 0.02) await q`DELETE FROM dwell WHERE at < now() - interval '90 days'`;
+      await maybePrune();
       return ok();
     }
 

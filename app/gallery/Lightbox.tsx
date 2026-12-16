@@ -1,27 +1,38 @@
 'use client';
 
-import { useEffect, useRef, useState, type AudioHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type AudioHTMLAttributes, type SyntheticEvent } from 'react';
 import {
   Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
   Copy, Check, Layers, Play, Music, FileText, Info
 } from 'lucide-react';
-import { fmtSize, LOCKED_MEDIA, type Item, type VItem } from './types';
+import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
 import Comments, { type C } from './Comments';
 import FileStats from './FileStats';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
+type Playback = { played: number; last: number | null; dur: number };
 
 const DOCK_KEY = 'g.commentsDocked';
 const wide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
 
-/** Report how long a file was on screen. keepalive lets it finish even as the page closes. */
-function sendDwell(id: string, ms: number) {
-  if (ms < 500) return;
+/** Report one look at a file. keepalive lets it finish even as the page closes. */
+function sendDwell(id: string, ms: number, media: Media, pb: Playback | null) {
+  const hasMedia = !!pb && pb.dur > 0;
+  if (ms < 500 && !(hasMedia && pb!.played > 0)) return;
   fetch('/api/track', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ op: 'dwell', items: [{ id, ms: Math.round(ms) }] }),
+    body: JSON.stringify({
+      op: 'dwell',
+      items: [{
+        id,
+        ms: Math.round(ms),
+        media,
+        played: hasMedia ? Math.round(pb!.played * 1000) : undefined,
+        duration: hasMedia ? Math.round(pb!.dur * 1000) : undefined
+      }]
+    }),
     keepalive: true
   }).catch(() => {});
 }
@@ -67,10 +78,34 @@ export default function Lightbox(p: {
     if (wide()) { try { localStorage.setItem(DOCK_KEY, open ? '1' : '0'); } catch {} }
   };
 
+  /* ---- how much of a video/audio actually played (skips and pauses don't count) ---- */
+  const playback = useRef<Playback>({ played: 0, last: null, dur: 0 });
+  const onMediaMeta = (e: SyntheticEvent<HTMLMediaElement>) => {
+    const d = e.currentTarget.duration;
+    if (Number.isFinite(d) && d > 0) playback.current.dur = d;
+  };
+  const onMediaTime = (e: SyntheticEvent<HTMLMediaElement>) => {
+    const el = e.currentTarget;
+    const t = el.currentTime;
+    const pb = playback.current;
+    if (!el.paused && !el.seeking && pb.last !== null && t > pb.last && t - pb.last < 1.5) pb.played += t - pb.last;
+    pb.last = t;
+  };
+  const onMediaSeek = (e: SyntheticEvent<HTMLMediaElement>) => { playback.current.last = e.currentTarget.currentTime; };
+  const mediaHandlers = isAdmin ? {} : {
+    onLoadedMetadata: onMediaMeta,
+    onTimeUpdate: onMediaTime,
+    onSeeking: onMediaSeek,
+    onSeeked: onMediaSeek
+  };
+
   /* ---- time on screen: counts only while the tab is visible and the window focused ---- */
   useEffect(() => {
     if (isAdmin) return;
     const id = shown.id;
+    const media = shown.media;
+    playback.current = { played: 0, last: null, dur: 0 };
+
     const active = () => !document.hidden && document.hasFocus();
     let since: number | null = active() ? Date.now() : null;
     let total = 0;
@@ -78,7 +113,12 @@ export default function Lightbox(p: {
     const pause = () => { if (since !== null) { total += Date.now() - since; since = null; } };
     const resume = () => { if (since === null && active()) since = Date.now(); };
     const onVis = () => (document.hidden ? pause() : resume());
-    const onLeave = () => { pause(); sendDwell(id, total); total = 0; };
+    const onLeave = () => {
+      pause();
+      sendDwell(id, total, media, { ...playback.current });
+      total = 0;
+      playback.current = { ...playback.current, played: 0 };
+    };
 
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('blur', pause);
@@ -90,9 +130,9 @@ export default function Lightbox(p: {
       window.removeEventListener('focus', resume);
       window.removeEventListener('pagehide', onLeave);
       pause();
-      sendDwell(id, total);
+      sendDwell(id, total, media, { ...playback.current });
     };
-  }, [shown.id, isAdmin]);
+  }, [shown.id, shown.media, isAdmin]);
 
   /* ---- comments + dislike for the file on screen ---- */
   const [eng, setEng] = useState<Engage | null>(null);
@@ -225,6 +265,7 @@ export default function Lightbox(p: {
             controls
             autoPlay
             playsInline
+            {...mediaHandlers}
             {...(restricted ? LOCKED_MEDIA : {})}
           />
         ) : shown.media === 'audio' ? (
@@ -236,6 +277,7 @@ export default function Lightbox(p: {
               src={shown.view}
               controls
               autoPlay
+              {...mediaHandlers}
               {...(restricted ? (LOCKED_MEDIA as unknown as AudioHTMLAttributes<HTMLAudioElement>) : {})}
             />
           </div>

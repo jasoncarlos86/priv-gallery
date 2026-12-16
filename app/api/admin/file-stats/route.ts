@@ -1,139 +1,257 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { q } from '@/lib/db';
-import { getViewer } from '@/lib/users';
-import { ensureTrackingTables } from '@/lib/devices';
-import { ensureEngageTables, folderLabel } from '@/lib/engage';
-import { ikClient, ikx, mediaOf, dim, errMsg, type IKFile } from '@/lib/imagekit';
+'use client';
 
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  X, Info, Eye, Heart, ThumbsDown, MessageCircle, Bookmark, Flag, Layers, Users, Clock, Hourglass, PlayCircle
+} from 'lucide-react';
+import { fmtSize } from './types';
+import './comments.css';
+import './stats.css';
 
-const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
-const STAYED_MS = 10_000;
-const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
-const iso = (t: string | Date | null | undefined) => (t ? new Date(t).toISOString() : null);
+type Person = { username: string; at: string | null };
+type Stats = {
+  file: {
+    name: string; folder: string; media: string; uploaded: string | null;
+    size: number | null; width: number | null; height: number | null;
+  } | null;
+  versions: number;
+  views: { total: number; people: number; week: number; last: string | null };
+  time: { totalMs: number; looks: number; avgMs: number; stayed: number; watchedThrough: number | null };
+  daily: { d: string; n: number }[];
+  viewers: { username: string; n: number; last: string | null; ms: number }[];
+  likes: Person[];
+  saves: (Person & { list: string })[];
+  dislikes: Person[];
+  comments: { n: number; people: number; last: string | null };
+  reports: { status: string; reason: string; reporter: string; note: string | null; at: string | null }[];
+};
 
-/** Everything known about one file, for the admin's stats panel. */
-export async function GET(req: NextRequest) {
-  try {
-    const v = await getViewer(req);
-    if (v?.role !== 'admin') return fail('forbidden', 403);
-    if (!process.env.DATABASE_URL) return fail('Stats need the database', 500);
+const REASON: Record<string, string> = {
+  broken: "Won't load", duplicate: 'Duplicate', wrong_folder: 'Wrong folder', remove: 'Remove it', other: 'Other'
+};
 
-    const fileId = new URL(req.url).searchParams.get('fileId') || '';
-    if (!ID_RE.test(fileId)) return fail('Bad file');
+function ago(iso: string | null): string {
+  if (!iso) return 'never';
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
 
-    await ensureTrackingTables();
-    await ensureEngageTables();
+/** 4s · 1m 12s · 2h 5m */
+export function dur(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
 
-    let file: IKFile | null = null;
-    const ik = ikClient();
-    if (ik) {
-      try { file = (await ikx(ik).getFileDetails(fileId)) as IKFile; } catch { file = null; }
-    }
+function PersonRow({ name, note }: { name: string; note: string }) {
+  return (
+    <Link href={`/admin/users/${encodeURIComponent(name)}`} target="_blank" className="fs-person">
+      <span className="fs-av">{(name[0] || '?').toUpperCase()}</span>
+      <span>{name}</span>
+      <span className="n">{note}</span>
+    </Link>
+  );
+}
 
-    const tzRaw = process.env.GALLERY_TZ || 'UTC';
-    const tz = /^[A-Za-z_+\-/]{1,40}$/.test(tzRaw) ? tzRaw : 'UTC';
+export default function FileStats({ fileId, onClose }: { fileId: string; onClose: () => void }) {
+  const [s, setS] = useState<Stats | null>(null);
+  const [err, setErr] = useState('');
 
-    const [views] = await q<{ total: number; people: number; week: number; last: string | Date | null }>`
-      SELECT count(*)::int AS total,
-             count(DISTINCT username)::int AS people,
-             count(*) FILTER (WHERE viewed_at > now() - interval '7 days')::int AS week,
-             max(viewed_at) AS last
-        FROM file_views WHERE file_id = ${fileId}`;
+  useEffect(() => {
+    setS(null);
+    setErr('');
+    let alive = true;
+    fetch(`/api/admin/file-stats?fileId=${encodeURIComponent(fileId)}`)
+      .then(async r => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error((d as { error?: string }).error || `Could not load (${r.status})`);
+        return d as Stats;
+      })
+      .then(d => { if (alive) setS(d); })
+      .catch(e => { if (alive) setErr((e as Error).message); });
+    return () => { alive = false; };
+  }, [fileId]);
 
-    const [time] = await q<{ total: string | number; looks: number; avg: number; stayed: number }>`
-      SELECT coalesce(sum(ms), 0)::bigint AS total,
-             count(*)::int AS looks,
-             coalesce(avg(ms), 0)::int AS avg,
-             count(DISTINCT username) FILTER (WHERE ms >= ${STAYED_MS}::int)::int AS stayed
-        FROM dwell WHERE file_id = ${fileId}`;
+  const maxDay = s ? Math.max(1, ...s.daily.map(x => x.n)) : 1;
+  const openReports = s ? s.reports.filter(r => r.status === 'open').length : 0;
+  const isPlayable = s?.file?.media === 'video' || s?.file?.media === 'audio';
 
-    const viewers = await q<{ username: string; n: number; last: string | Date }>`
-      SELECT username, count(*)::int AS n, max(viewed_at) AS last
-        FROM file_views WHERE file_id = ${fileId}
-       GROUP BY username ORDER BY n DESC, last DESC LIMIT 15`;
+  return (
+    <div className="cmts" onClick={e => e.stopPropagation()}>
+      <div className="cmts-head">
+        <Info size={16} /> Stats
+        <button className="x" onClick={onClose} aria-label="Close stats"><X size={16} /></button>
+      </div>
 
-    const timeBy = await q<{ username: string; ms: string | number }>`
-      SELECT username, sum(ms)::bigint AS ms FROM dwell WHERE file_id = ${fileId} GROUP BY username`;
-    const tm = new Map(timeBy.map(t => [t.username, Number(t.ms)]));
+      <div className="fs-body">
+        {err && <p className="gm-err" style={{ margin: 0 }}>{err}</p>}
+        {!s && !err && <p className="fs-empty">Loading…</p>}
 
-    let daily: { d: string; n: number }[] = [];
-    try {
-      daily = await q<{ d: string; n: number }>`
-        SELECT to_char(g.d, 'YYYY-MM-DD') AS d, coalesce(x.n, 0)::int AS n
-          FROM generate_series(
-                 date_trunc('day', now() AT TIME ZONE ${tz}::text) - interval '13 days',
-                 date_trunc('day', now() AT TIME ZONE ${tz}::text),
-                 interval '1 day'
-               ) AS g(d)
-          LEFT JOIN (
-            SELECT date_trunc('day', viewed_at AT TIME ZONE ${tz}::text) AS d, count(*) AS n
-              FROM file_views
-             WHERE file_id = ${fileId} AND viewed_at > now() - interval '14 days'
-             GROUP BY 1
-          ) x ON x.d = g.d
-         ORDER BY g.d`;
-    } catch (e) {
-      console.warn('[file-stats daily]', e);
-    }
+        {s && (
+          <>
+            {s.file && (
+              <div className="fs-file">
+                <b>{s.file.name}</b>
+                <span className="muted">
+                  in {s.file.folder} · uploaded {ago(s.file.uploaded)}
+                  {s.file.uploaded ? ` (${new Date(s.file.uploaded).toLocaleDateString()})` : ''}
+                </span>
+                <span className="muted">
+                  {s.file.width && s.file.height ? `${s.file.width}×${s.file.height}` : s.file.media}
+                  {s.file.size ? ` · ${fmtSize(s.file.size)}` : ''}
+                  {s.versions > 1 ? ' · ' : ''}
+                  {s.versions > 1 && <><Layers size={11} style={{ verticalAlign: '-1px' }} /> {s.versions} versions</>}
+                </span>
+              </div>
+            )}
 
-    const saved = await q<{ username: string; at: string | Date; is_default: boolean; list: string }>`
-      SELECT l.owner AS username, i.added_at AS at, l.is_default, l.name AS list
-        FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
-       WHERE i.file_id = ${fileId}
-       ORDER BY i.added_at DESC LIMIT 60`;
+            <div className="fs-nums">
+              <div className="fs-num">
+                <span className="k"><Eye size={12} /> Views</span>
+                <span className="v">{s.views.total}</span>
+                <span className="s">{s.views.people} people</span>
+              </div>
+              <div className="fs-num">
+                <span className="k"><Clock size={12} /> Watched</span>
+                <span className="v">{dur(s.time.totalMs)}</span>
+                <span className="s">avg {dur(s.time.avgMs)} a look</span>
+              </div>
+              {isPlayable ? (
+                <div className="fs-num">
+                  <span className="k"><PlayCircle size={12} /> Played</span>
+                  <span className="v">{s.time.watchedThrough == null ? '—' : `${s.time.watchedThrough}%`}</span>
+                  <span className="s">of it, on average</span>
+                </div>
+              ) : (
+                <div className="fs-num">
+                  <span className="k"><Hourglass size={12} /> Stayed 10s+</span>
+                  <span className="v">{s.time.stayed}</span>
+                  <span className="s">people</span>
+                </div>
+              )}
+              <div className="fs-num">
+                <span className="k"><Heart size={12} /> Likes</span>
+                <span className="v">{s.likes.length}</span>
+                <span className="s">{s.saves.length} other saves</span>
+              </div>
+              <div className="fs-num">
+                <span className="k"><ThumbsDown size={12} /> Dislikes</span>
+                <span className="v">{s.dislikes.length}</span>
+                <span className="s">only you see these</span>
+              </div>
+              <div className="fs-num">
+                <span className="k"><MessageCircle size={12} /> Comments</span>
+                <span className="v">{s.comments.n}</span>
+                <span className="s">{s.comments.people} people</span>
+              </div>
+              <div className="fs-num">
+                <span className="k"><Eye size={12} /> This week</span>
+                <span className="v">{s.views.week}</span>
+                <span className="s">last {ago(s.views.last)}</span>
+              </div>
+              <div className={`fs-num${openReports ? ' warn' : ''}`}>
+                <span className="k"><Flag size={12} /> Reports</span>
+                <span className="v">{s.reports.length}</span>
+                <span className="s">{openReports} open</span>
+              </div>
+            </div>
 
-    const dislikes = await q<{ username: string; at: string | Date }>`
-      SELECT username, created_at AS at FROM dislikes
-       WHERE file_id = ${fileId} ORDER BY created_at DESC LIMIT 50`;
+            {s.daily.length > 0 && (
+              <div className="fs-sec">
+                <h4><Eye size={12} /> Views, last 14 days</h4>
+                <div className="fs-bars">
+                  {s.daily.map(x => (
+                    <i
+                      key={x.d}
+                      className={x.n ? undefined : 'z'}
+                      style={{ height: `${Math.max(4, (x.n / maxDay) * 100)}%` }}
+                      title={`${x.d}: ${x.n}`}
+                    />
+                  ))}
+                </div>
+                <div className="fs-axis">
+                  <span>{s.daily[0]?.d.slice(5)}</span>
+                  <span>today</span>
+                </div>
+              </div>
+            )}
 
-    const [comments] = await q<{ n: number; people: number; last: string | Date | null }>`
-      SELECT count(*)::int AS n, count(DISTINCT username)::int AS people, max(created_at) AS last
-        FROM comments WHERE file_id = ${fileId} AND deleted_at IS NULL`;
+            <div className="fs-sec">
+              <h4><Users size={12} /> Viewed most by</h4>
+              {s.viewers.length === 0 ? (
+                <span className="fs-empty">Nobody yet. Your own views aren't counted.</span>
+              ) : (
+                <div className="fs-people">
+                  {s.viewers.map(x => (
+                    <PersonRow
+                      key={x.username}
+                      name={x.username}
+                      note={`${x.n}×${x.ms ? ` · ${dur(x.ms)}` : ''} · ${ago(x.last)}`}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
 
-    const reports = await q<{ status: string; reason: string; reporter: string; note: string | null; at: string | Date }>`
-      SELECT status, reason, reporter, note, created_at AS at FROM reports
-       WHERE file_id = ${fileId} ORDER BY created_at DESC LIMIT 20`;
+            <div className="fs-sec">
+              <h4><Heart size={12} /> Liked by</h4>
+              {s.likes.length === 0 ? (
+                <span className="fs-empty">No likes.</span>
+              ) : (
+                <div className="fs-people">
+                  {s.likes.map(x => <PersonRow key={x.username} name={x.username} note={ago(x.at)} />)}
+                </div>
+              )}
+            </div>
 
-    const [versions] = await q<{ n: number }>`
-      SELECT count(*)::int AS n FROM versions
-       WHERE group_id = (SELECT group_id FROM versions WHERE file_id = ${fileId})`;
+            {s.saves.length > 0 && (
+              <div className="fs-sec">
+                <h4><Bookmark size={12} /> Saved to collections</h4>
+                <div className="fs-people">
+                  {s.saves.map((x, i) => (
+                    <PersonRow key={`${x.username}-${i}`} name={x.username} note={`${x.list} · ${ago(x.at)}`} />
+                  ))}
+                </div>
+              </div>
+            )}
 
-    return NextResponse.json({
-      file: file?.filePath ? {
-        name: file.name,
-        folder: folderLabel(file.filePath),
-        media: mediaOf(file),
-        uploaded: iso(file.createdAt),
-        size: file.size ?? null,
-        width: dim(file.width),
-        height: dim(file.height)
-      } : null,
-      versions: versions?.n ?? 0,
-      views: {
-        total: views?.total ?? 0,
-        people: views?.people ?? 0,
-        week: views?.week ?? 0,
-        last: iso(views?.last)
-      },
-      time: {
-        totalMs: Number(time?.total ?? 0),
-        looks: time?.looks ?? 0,
-        avgMs: time?.avg ?? 0,
-        stayed: time?.stayed ?? 0
-      },
-      daily,
-      viewers: viewers.map(x => ({ username: x.username, n: x.n, last: iso(x.last), ms: tm.get(x.username) ?? 0 })),
-      likes: saved.filter(s => s.is_default).map(x => ({ username: x.username, at: iso(x.at) })),
-      saves: saved.filter(s => !s.is_default).map(x => ({ username: x.username, at: iso(x.at), list: x.list })),
-      dislikes: dislikes.map(x => ({ username: x.username, at: iso(x.at) })),
-      comments: { n: comments?.n ?? 0, people: comments?.people ?? 0, last: iso(comments?.last) },
-      reports: reports.map(r => ({ status: r.status, reason: r.reason, reporter: r.reporter, note: r.note, at: iso(r.at) }))
-    }, noStore);
-  } catch (e) {
-    console.error('[file-stats]', e);
-    return fail(errMsg(e), 500);
-  }
+            <div className="fs-sec">
+              <h4><ThumbsDown size={12} /> Disliked by</h4>
+              {s.dislikes.length === 0 ? (
+                <span className="fs-empty">No dislikes.</span>
+              ) : (
+                <div className="fs-people">
+                  {s.dislikes.map(x => <PersonRow key={x.username} name={x.username} note={ago(x.at)} />)}
+                </div>
+              )}
+            </div>
+
+            {s.reports.length > 0 && (
+              <div className="fs-sec">
+                <h4><Flag size={12} /> Reports</h4>
+                <div className="fs-people">
+                  {s.reports.map((r, i) => (
+                    <div className="fs-rep" key={i}>
+                      <span>
+                        <b>{REASON[r.reason] || r.reason}</b> — {r.reporter}
+                        <span className="muted"> · {ago(r.at)} · {r.status}</span>
+                      </span>
+                      {r.note && <span className="muted">“{r.note}”</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
 }

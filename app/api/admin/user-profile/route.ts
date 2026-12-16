@@ -4,6 +4,7 @@ import { getViewer, parseFolders } from '@/lib/users';
 import { ensureTrackingTables } from '@/lib/devices';
 import { ensureEngageTables } from '@/lib/engage';
 import { resolveFiles } from '@/lib/resolve-files';
+import { tasteFor } from '@/lib/taste';
 import { errMsg } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
@@ -12,10 +13,6 @@ export const dynamic = 'force-dynamic';
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const iso = (t: string | Date | null) => (t ? new Date(t).toISOString() : null);
-
-type TasteRow = {
-  name: string; views: number; likes: number; dislikes: number; comments: number; seconds: number; score: number;
-};
 
 export async function GET(req: NextRequest) {
   try {
@@ -49,6 +46,9 @@ export async function GET(req: NextRequest) {
              coalesce(avg(ms) FILTER (WHERE at > now() - make_interval(days => ${days}::int)), 0)::int AS avg,
              coalesce(sum(ms), 0)::bigint AS all
         FROM dwell WHERE username = ${u}`;
+
+    const [rolled] = await q<{ seconds: string | number }>`
+      SELECT coalesce(sum(seconds), 0)::bigint AS seconds FROM taste_rollup WHERE username = ${u}`;
 
     const [saved] = await q<{ likes: number; saved: number; lists: number }>`
       SELECT count(i.file_id) FILTER (WHERE l.is_default)::int AS likes,
@@ -95,6 +95,7 @@ export async function GET(req: NextRequest) {
       SELECT id, at, action, target, ip, detail FROM activity_log
        WHERE actor = ${u} ORDER BY at DESC LIMIT 40`;
 
+    // resolving also fills file_meta, which the taste query reads
     const files = await resolveFiles([
       ...longest.map(x => x.file_id),
       ...views.map(x => x.file_id),
@@ -103,62 +104,7 @@ export async function GET(req: NextRequest) {
       ...comments.map(x => x.file_id)
     ], 200);
 
-    /* taste over the whole history:
-       view +1 · comment +2 · like +3 · dislike −3 · every 10s looked at +1 (max +3 per file) */
-    const tasteFolders = await q<TasteRow>`
-      WITH sig AS (
-        SELECT m.folder AS name, 'view' AS k, 1 AS w, 0 AS s
-          FROM file_views f JOIN file_meta m ON m.file_id = f.file_id
-         WHERE f.username = ${u}
-        UNION ALL
-        SELECT coalesce(substring(i.file_path from '([^/]+)/[^/]+$'), 'root'), 'like', 3, 0
-          FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
-         WHERE l.owner = ${u} AND l.is_default
-        UNION ALL
-        SELECT coalesce(d.folder, 'root'), 'dislike', -3, 0 FROM dislikes d WHERE d.username = ${u}
-        UNION ALL
-        SELECT coalesce(c.folder, 'root'), 'comment', 2, 0 FROM comments c
-         WHERE c.username = ${u} AND c.deleted_at IS NULL
-        UNION ALL
-        SELECT m.folder, 'time', LEAST(3, (t.total / 10000))::int, (t.total / 1000)::int
-          FROM (SELECT file_id, sum(ms) AS total FROM dwell WHERE username = ${u} GROUP BY file_id) t
-          JOIN file_meta m ON m.file_id = t.file_id
-      )
-      SELECT coalesce(name, 'root') AS name,
-             count(*) FILTER (WHERE k = 'view')::int AS views,
-             count(*) FILTER (WHERE k = 'like')::int AS likes,
-             count(*) FILTER (WHERE k = 'dislike')::int AS dislikes,
-             count(*) FILTER (WHERE k = 'comment')::int AS comments,
-             sum(s)::int AS seconds,
-             sum(w)::int AS score
-        FROM sig GROUP BY 1 ORDER BY score DESC LIMIT 10`;
-
-    const tasteMedia = await q<TasteRow>`
-      WITH sig AS (
-        SELECT m.media AS name, 'view' AS k, 1 AS w, 0 AS s
-          FROM file_views f JOIN file_meta m ON m.file_id = f.file_id
-         WHERE f.username = ${u}
-        UNION ALL
-        SELECT i.media, 'like', 3, 0
-          FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
-         WHERE l.owner = ${u} AND l.is_default
-        UNION ALL
-        SELECT d.media, 'dislike', -3, 0 FROM dislikes d WHERE d.username = ${u}
-        UNION ALL
-        SELECT c.media, 'comment', 2, 0 FROM comments c WHERE c.username = ${u} AND c.deleted_at IS NULL
-        UNION ALL
-        SELECT m.media, 'time', LEAST(3, (t.total / 10000))::int, (t.total / 1000)::int
-          FROM (SELECT file_id, sum(ms) AS total FROM dwell WHERE username = ${u} GROUP BY file_id) t
-          JOIN file_meta m ON m.file_id = t.file_id
-      )
-      SELECT coalesce(name, 'other') AS name,
-             count(*) FILTER (WHERE k = 'view')::int AS views,
-             count(*) FILTER (WHERE k = 'like')::int AS likes,
-             count(*) FILTER (WHERE k = 'dislike')::int AS dislikes,
-             count(*) FILTER (WHERE k = 'comment')::int AS comments,
-             sum(s)::int AS seconds,
-             sum(w)::int AS score
-        FROM sig GROUP BY 1 ORDER BY score DESC`;
+    const taste = await tasteFor(u);
 
     const [coverage] = await q<{ known: number; total: number }>`
       SELECT count(m.file_id)::int AS known, count(*)::int AS total
@@ -193,11 +139,11 @@ export async function GET(req: NextRequest) {
         periodMs: Number(time?.period ?? 0),
         looks: time?.looks ?? 0,
         avgMs: time?.avg ?? 0,
-        allMs: Number(time?.all ?? 0)
+        allMs: Number(time?.all ?? 0) + Number(rolled?.seconds ?? 0) * 1000
       },
       taste: {
-        folders: tasteFolders,
-        media: tasteMedia,
+        folders: taste.folders,
+        media: taste.media,
         coverage: { known: coverage?.known ?? 0, total: coverage?.total ?? 0 }
       },
       devices: devices.map(d => ({

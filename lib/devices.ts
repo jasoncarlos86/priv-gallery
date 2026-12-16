@@ -2,13 +2,14 @@ import { randomUUID } from 'crypto';
 import type { NextRequest, NextResponse } from 'next/server';
 import { q, ensureSchema } from './db';
 import { clientIp } from './ip';
+import { ensureEngageTables } from './engage';
 
 export const DEVICE_COOKIE = 'gdev';
 const ID_RE = /^[0-9a-f-]{36}$/;
 
 let ready = false;
 
-/** Devices, viewing history and time-on-file. Created on first use. */
+/** Devices, viewing history, time-on-file and the long-term taste summary. Created on first use. */
 export async function ensureTrackingTables(): Promise<void> {
   if (ready) return;
   await ensureSchema();
@@ -39,7 +40,8 @@ export async function ensureTrackingTables(): Promise<void> {
     )`;
   await q`CREATE INDEX IF NOT EXISTS file_views_user_at ON file_views (username, viewed_at DESC)`;
   await q`CREATE INDEX IF NOT EXISTS file_views_file ON file_views (file_id)`;
-  // one row each time someone looks at a file: how many milliseconds it was on screen
+
+  // one row per look: time on screen, plus how much of a video/audio actually played
   await q`
     CREATE TABLE IF NOT EXISTS dwell (
       id        BIGSERIAL PRIMARY KEY,
@@ -49,9 +51,68 @@ export async function ensureTrackingTables(): Promise<void> {
       device_id TEXT,
       at        TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  await q`ALTER TABLE dwell ADD COLUMN IF NOT EXISTS media TEXT`;
+  await q`ALTER TABLE dwell ADD COLUMN IF NOT EXISTS played_ms INT`;
+  await q`ALTER TABLE dwell ADD COLUMN IF NOT EXISTS duration_ms INT`;
   await q`CREATE INDEX IF NOT EXISTS dwell_user_at ON dwell (username, at DESC)`;
   await q`CREATE INDEX IF NOT EXISTS dwell_file ON dwell (file_id)`;
+
+  // what's left of a user's history after the detailed rows are pruned
+  await q`
+    CREATE TABLE IF NOT EXISTS taste_rollup (
+      username   TEXT NOT NULL,
+      folder     TEXT NOT NULL,
+      media      TEXT NOT NULL,
+      views      INT NOT NULL DEFAULT 0,
+      seconds    BIGINT NOT NULL DEFAULT 0,
+      points     INT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (username, folder, media)
+    )`;
   ready = true;
+}
+
+/**
+ * Remove views and looks older than 90 days, folding them into taste_rollup first
+ * so a user's long-term taste survives. Folders we never learned are kept as '?'.
+ */
+export async function pruneWithRollup(): Promise<void> {
+  await ensureTrackingTables();
+  await ensureEngageTables();
+  await q`
+    WITH old AS (
+      DELETE FROM file_views WHERE viewed_at < now() - interval '90 days'
+      RETURNING username, file_id
+    )
+    INSERT INTO taste_rollup (username, folder, media, views)
+    SELECT o.username, coalesce(m.folder, '?'), coalesce(m.media, '?'), count(*)::int
+      FROM old o LEFT JOIN file_meta m ON m.file_id = o.file_id
+     GROUP BY 1, 2, 3
+    ON CONFLICT (username, folder, media) DO UPDATE
+       SET views = taste_rollup.views + EXCLUDED.views, updated_at = now()`;
+  await q`
+    WITH old AS (
+      DELETE FROM dwell WHERE at < now() - interval '90 days'
+      RETURNING username, file_id, ms, media, played_ms, duration_ms
+    )
+    INSERT INTO taste_rollup (username, folder, media, seconds, points)
+    SELECT o.username, coalesce(m.folder, '?'), coalesce(o.media, m.media, '?'),
+           (sum(o.ms) / 1000)::bigint,
+           sum(CASE
+                 WHEN o.duration_ms > 0 THEN
+                   CASE WHEN o.played_ms::float / o.duration_ms >= 0.8 THEN 3
+                        WHEN o.played_ms::float / o.duration_ms >= 0.5 THEN 2
+                        WHEN o.played_ms::float / o.duration_ms >= 0.25 THEN 1
+                        ELSE 0 END
+                 WHEN o.ms >= 30000 THEN 2
+                 WHEN o.ms >= 10000 THEN 1
+                 ELSE 0 END)::int
+      FROM old o LEFT JOIN file_meta m ON m.file_id = o.file_id
+     GROUP BY 1, 2, 3
+    ON CONFLICT (username, folder, media) DO UPDATE
+       SET seconds = taste_rollup.seconds + EXCLUDED.seconds,
+           points = taste_rollup.points + EXCLUDED.points,
+           updated_at = now()`;
 }
 
 export type Kind = 'phone' | 'tablet' | 'desktop';

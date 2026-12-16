@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  Users, Eye, Heart, Flag, LogIn, ShieldAlert, TrendingUp, Gauge, MessageCircle, ThumbsDown, Trash2
+  Users, Eye, Heart, Flag, LogIn, ShieldAlert, TrendingUp, Gauge, MessageCircle, ThumbsDown, Trash2,
+  Clock, Hourglass, PlayCircle
 } from 'lucide-react';
 import { api, ago, usageDue, FileTile, DaysPicker, Avatar, type FileInfo } from './_lib/ui';
 
@@ -13,17 +14,20 @@ type Dash = {
   users: { total: number; suspended: number; viewonly: number };
   active: { today: number; period: number };
   views: { today: number; period: number; people: number };
+  time: { totalMs: number; todayMs: number; perPersonMs: number };
   likes: number;
   comments: number;
   dislikes: number;
   logins: { ok: number; bad: number };
   openReports: number;
   daily: { d: string; n: number; people: number }[];
-  mostActive: { username: string; views: number; files: number; likes: number; comments: number; last: string }[];
+  mostActive: { username: string; views: number; files: number; likes: number; comments: number; ms: number; last: string }[];
   topViewed: { id: string; n: number; people: number }[];
   topLiked: { id: string; n: number }[];
   topCommented: { id: string; n: number; people: number }[];
   topDisliked: { id: string; n: number }[];
+  heldImages: { id: string; ms: number; people: number }[];
+  watchedThrough: { id: string; pct: number; people: number }[];
   recentComments: { id: string; fileId: string; username: string; body: string; at: string }[];
   sharing: { username: string; n: number; cities: number }[];
   files: Record<string, FileInfo>;
@@ -37,6 +41,14 @@ const OLD_TABS: Record<string, string> = {
   trash: '/admin/settings?tab=trash',
   usage: '/admin/settings?tab=usage'
 };
+
+function dur(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
 
 function TileGrid({ rows, files, badge, empty }: {
   rows: { id: string }[];
@@ -123,6 +135,11 @@ export default function DashboardPage() {
               <span className="s">{d.views.today} today · by {d.views.people} people</span>
             </div>
             <div className="stat">
+              <span className="k"><Clock size={14} /> Time spent</span>
+              <span className="v">{dur(d.time.totalMs)}</span>
+              <span className="s">{dur(d.time.todayMs)} today · {dur(d.time.perPersonMs)} per person</span>
+            </div>
+            <div className="stat">
               <span className="k"><Heart size={14} /> Likes</span>
               <span className="v">{d.likes}</span>
               <span className="s">in {period}</span>
@@ -190,11 +207,32 @@ export default function DashboardPage() {
                       <Avatar name={m.username} />
                       <span>{m.username}</span>
                       <span className="muted">{ago(m.last)}</span>
-                      <span className="n">{m.views} 👁 · {m.likes} ♥ · {m.comments} 💬</span>
+                      <span className="n">{m.views} 👁 · {dur(m.ms)} · {m.likes} ♥ · {m.comments} 💬</span>
                     </Link>
                   ))}
                 </div>
               )}
+            </section>
+          </div>
+
+          <div className="dash-grid">
+            <section className="panel">
+              <h2><Hourglass size={15} /> Held attention <span className="muted">avg time · people</span></h2>
+              <TileGrid
+                rows={d.heldImages}
+                files={d.files}
+                badge={i => `${dur(d.heldImages[i].ms)} · ${d.heldImages[i].people}p`}
+                empty="No viewing time recorded yet."
+              />
+            </section>
+            <section className="panel">
+              <h2><PlayCircle size={15} /> Watched through <span className="muted">avg played · people</span></h2>
+              <TileGrid
+                rows={d.watchedThrough}
+                files={d.files}
+                badge={i => `${d.watchedThrough[i].pct}% · ${d.watchedThrough[i].people}p`}
+                empty="No videos played yet."
+              />
             </section>
           </div>
 
