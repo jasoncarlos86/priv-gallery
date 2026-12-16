@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  X, Info, Eye, Heart, ThumbsDown, MessageCircle, Bookmark, Flag, Layers, Users, Clock, Hourglass
+  X, Info, Eye, Heart, ThumbsDown, MessageCircle, Bookmark, Flag, Layers, Users, Clock, Hourglass, PlayCircle
 } from 'lucide-react';
 import { fmtSize } from './types';
 import './comments.css';
@@ -17,7 +17,7 @@ type Stats = {
   } | null;
   versions: number;
   views: { total: number; people: number; week: number; last: string | null };
-  time: { totalMs: number; looks: number; avgMs: number; stayed: number };
+  time: { totalMs: number; looks: number; avgMs: number; stayed: number; watchedThrough: number | null };
   daily: { d: string; n: number }[];
   viewers: { username: string; n: number; last: string | null; ms: number }[];
   likes: Person[];
@@ -81,6 +81,7 @@ export default function FileStats({ fileId, onClose }: { fileId: string; onClose
 
   const maxDay = s ? Math.max(1, ...s.daily.map(x => x.n)) : 1;
   const openReports = s ? s.reports.filter(r => r.status === 'open').length : 0;
+  const isPlayable = s?.file?.media === 'video' || s?.file?.media === 'audio';
 
   return (
     <div className="cmts" onClick={e => e.stopPropagation()}>
@@ -122,11 +123,19 @@ export default function FileStats({ fileId, onClose }: { fileId: string; onClose
                 <span className="v">{dur(s.time.totalMs)}</span>
                 <span className="s">avg {dur(s.time.avgMs)} a look</span>
               </div>
-              <div className="fs-num">
-                <span className="k"><Hourglass size={12} /> Stayed 10s+</span>
-                <span className="v">{s.time.stayed}</span>
-                <span className="s">people</span>
-              </div>
+              {isPlayable ? (
+                <div className="fs-num">
+                  <span className="k"><PlayCircle size={12} /> Played</span>
+                  <span className="v">{s.time.watchedThrough == null ? '—' : `${s.time.watchedThrough}%`}</span>
+                  <span className="s">of it, on average</span>
+                </div>
+              ) : (
+                <div className="fs-num">
+                  <span className="k"><Hourglass size={12} /> Stayed 10s+</span>
+                  <span className="v">{s.time.stayed}</span>
+                  <span className="s">people</span>
+                </div>
+              )}
               <div className="fs-num">
                 <span className="k"><Heart size={12} /> Likes</span>
                 <span className="v">{s.likes.length}</span>
