@@ -32,8 +32,8 @@ import { BulkTagSheet, loadAllTags } from './TagSheets';
 /** A search is shown like a folder whose key is "q:<text>"; a tag like "tag:<id>". */
 const SEARCH = 'q:';
 const TAG = 'tag:';
-const isSearchKey = (f: string | null): f is string => !!f && f.startsWith(SEARCH);
-const isTagKey = (f: string | null): f is string => !!f && f.startsWith(TAG);
+const isSearchKey = (f: string | null): boolean => !!f && f.startsWith(SEARCH);
+const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 
 function monthLabel(ym: string): string {
   const d = new Date(`${ym}-01T12:00:00`);
@@ -494,8 +494,8 @@ export default function GalleryPage() {
 
   /** Where to land: the asked-for place if it opens, else the first folder that does. */
   const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
-    if (isSearchKey(want) && want.length > SEARCH.length + 1) return want;
-    if (isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
+    if (want !== null && isSearchKey(want) && want.length > SEARCH.length + 1) return want;
+    if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
     const valid = new Set([NEW, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
