@@ -14,8 +14,10 @@ type TF = {
   RawImage: { read(src: string): Promise<unknown> };
 };
 
-// typed as plain string so TypeScript doesn't try to resolve the URL as a package
-const CDN: string = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
+// One fixed version and its exact file — no surprises when a new version comes out.
+// Typed as plain string so TypeScript doesn't try to resolve the URL as a package.
+const ENGINE_VERSION = '3.7.6';
+const ENGINE: string = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${ENGINE_VERSION}/dist/transformers.min.js`;
 
 export const MODELS: { id: string; label: string }[] = [
   { id: 'Xenova/clip-vit-base-patch32', label: 'Fast (B/32) · ~150 MB' },
@@ -43,6 +45,27 @@ function rows(t: Tensor): Float32Array[] {
   return out;
 }
 
+/**
+ * Load the engine. A browser remembers a failed import of a URL until the page reloads,
+ * so a retry uses a slightly different address.
+ */
+async function importEngine(): Promise<TF> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const url: string = attempt === 0 ? ENGINE : `${ENGINE}?retry=${Date.now()}`;
+    try {
+      return (await import(/* webpackIgnore: true */ url)) as TF;
+    } catch (e) {
+      last = e;
+      await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
+    }
+  }
+  throw new Error(
+    `Could not load the model engine from jsDelivr (${(last as Error)?.message || 'network error'}). ` +
+    'Check your connection, then reload this page with Cmd/Ctrl + Shift + R.'
+  );
+}
+
 let tfOnce: Promise<TF> | null = null;
 const loaded = new Map<string, Promise<Clip>>();
 
@@ -52,7 +75,7 @@ export function loadClip(model: string, onProgress?: (msg: string) => void): Pro
 
   const p = (async () => {
     onProgress?.('Loading the model engine…');
-    if (!tfOnce) tfOnce = import(/* webpackIgnore: true */ CDN) as Promise<TF>;
+    if (!tfOnce) tfOnce = importEngine();
     const tf = await tfOnce;
     tf.env.allowLocalModels = false;
 
