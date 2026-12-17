@@ -1,11 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Wand2 } from 'lucide-react';
-import { isValidFolderName } from '@/lib/folder-names';
-import { api, sleep, Sheet } from './ui';
+import { Wand2, Lock, FolderPlus } from 'lucide-react';
+import { isValidFolderName, safeFolderName } from '@/lib/folder-names';
+import { api, sleep, ago, Sheet, genPassword } from './ui';
 
-type FRow = { name: string; path: string; valid: boolean; suggestion: string };
+type FRow = { name: string; path: string; valid: boolean; suggestion: string; locked: boolean };
+type LockInfo = {
+  path: string;
+  changedAt: string;
+  grants: { username: string; via: string; at: string }[];
+};
 
 export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
   const [rows, setRows] = useState<FRow[]>([]);
@@ -13,6 +18,8 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
   const [err, setErr] = useState('');
   const [renaming, setRenaming] = useState<FRow | null>(null);
   const [fixing, setFixing] = useState<FRow | null>(null);
+  const [locking, setLocking] = useState<FRow | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -29,27 +36,31 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
   useEffect(() => { void refresh(); }, [refresh]);
 
   const bad = rows.filter(r => !r.valid).length;
+  const lockedCount = rows.filter(r => r.locked).length;
 
   return (
     <>
       <div className="tools">
         <span className="muted">
           {rows.length} folder{rows.length === 1 ? '' : 's'}
+          {lockedCount > 0 && ` · ${lockedCount} locked`}
           {bad > 0 && ` · ${bad} need${bad === 1 ? 's' : ''} renaming before uploads or restores work`}
         </span>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
+        <span style={{ marginLeft: 'auto' }} />
+        <button className="btn btn-primary btn-ic" onClick={() => setCreating(true)}><FolderPlus size={14} /> New folder</button>
+        <button className="btn" onClick={() => void refresh()}>Refresh</button>
       </div>
 
       <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
-        <b>Fix file names</b> (on each folder below) cleans names with spaces or % signs,
-        or renames every file camera-style — IMG_20261212_143022.jpg, VID_…mp4. It shows a preview first.
+        <b>Lock</b> a folder with a code: people who can see it get its name with a 🔒 and must enter the code once.
+        You can also let specific people in without a code. <b>Fix file names</b> cleans names or renames files camera-style.
       </p>
 
       {bad > 0 && (
         <p className="hint">
           ImageKit only accepts letters, numbers, <code>-</code> and <code>_</code> in folder names it writes to.
-          Folders with spaces or commas still show in the gallery, but nothing can be uploaded or restored into them
-          until they're renamed. Renaming here moves every file across and keeps users' access and collections.
+          Folders with spaces or commas still show in the gallery, but nothing can be uploaded, moved or restored into them
+          until they're renamed. Renaming here moves every file across and keeps users' access, locks and collections.
         </p>
       )}
 
@@ -63,14 +74,18 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
             <div className="urow" key={r.path}>
               <div className="umain">
                 <div className="uname">
-                  {r.name}
+                  {r.locked && <Lock size={14} />} {r.name}
                   {r.valid
                     ? <span className="pill pill-active">OK</span>
                     : <span className="pill pill-suspended">⚠ unsupported name</span>}
+                  {r.locked && <span className="pill pill-vo">Locked</span>}
                 </div>
                 <div className="umeta">{r.path}</div>
               </div>
               <div className="uacts">
+                <button className={`btn btn-ic${r.locked ? ' btn-primary' : ''}`} onClick={() => setLocking(r)}>
+                  <Lock size={13} /> {r.locked ? 'Lock settings' : 'Lock'}
+                </button>
                 <button className="btn btn-ic" onClick={() => setFixing(r)}><Wand2 size={13} /> Fix file names</button>
                 <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename folder</button>
               </div>
@@ -79,6 +94,19 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
         </div>
       )}
 
+      {creating && (
+        <NewFolder
+          onClose={() => setCreating(false)}
+          onDone={async () => { setCreating(false); await refresh(); onChange?.(); }}
+        />
+      )}
+      {locking && (
+        <LockSheet
+          row={locking}
+          onClose={() => setLocking(null)}
+          onDone={async () => { await refresh(); onChange?.(); }}
+        />
+      )}
       {renaming && (
         <RenameFolder
           row={renaming}
@@ -88,6 +116,188 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
       )}
       {fixing && <FixNames row={fixing} onClose={() => setFixing(null)} />}
     </>
+  );
+}
+
+function NewFolder({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const safe = safeFolderName(name);
+
+  async function go(e: React.FormEvent) {
+    e.preventDefault();
+    if (!safe) return;
+    setBusy(true); setErr('');
+    try {
+      await api('/api/admin/folders', { method: 'POST', body: JSON.stringify({ op: 'create', name: safe }) });
+      await onDone();
+    } catch (x) {
+      setErr((x as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title="New folder" onClose={() => { if (!busy) onClose(); }}>
+      <form onSubmit={go}>
+        <div className="field">
+          <label>Name</label>
+          <input value={name} onChange={e => setName(e.target.value)} autoFocus disabled={busy} placeholder="e.g. 18 Dec 2026" />
+          {name && <span className="muted">Will be created as “{safe || '…'}”</span>}
+        </div>
+        {err && <p className="gm-err">{err}</p>}
+        <div className="gm-acts">
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy || !safe}>{busy ? 'Creating…' : 'Create'}</button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+function LockSheet({ row, onClose, onDone }: { row: FRow; onClose: () => void; onDone: () => Promise<void> }) {
+  const [info, setInfo] = useState<LockInfo | null>(null);
+  const [users, setUsers] = useState<string[]>([]);
+  const [code, setCode] = useState('');
+  const [allowed, setAllowed] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api<{ locks: LockInfo[]; users: string[] }>('/api/admin/locks');
+      const mine = d.locks.find(l => l.path === row.path) || null;
+      setInfo(mine);
+      setUsers(d.users);
+      setAllowed(new Set((mine?.grants ?? []).filter(g => g.via === 'admin').map(g => g.username)));
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }, [row.path]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const locked = !!info;
+  const byCode = (info?.grants ?? []).filter(g => g.via === 'code');
+
+  async function call(body: Record<string, unknown>, ok: string) {
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      await api('/api/admin/locks', { method: 'POST', body: JSON.stringify({ path: row.path, ...body }) });
+      setMsg(ok);
+      setCode('');
+      await load();
+      await onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title={`${locked ? '🔒 ' : ''}${row.name}`} onClose={() => { if (!busy) onClose(); }} wide>
+      <div className="field">
+        <label>{locked ? 'Change the code' : 'Lock with a code'}</label>
+        <div className="field-row">
+          <input value={code} onChange={e => setCode(e.target.value.slice(0, 64))} placeholder="4 or more characters" autoComplete="off" disabled={busy} />
+          <button type="button" className="btn" onClick={() => setCode(genPassword().slice(0, 6))} disabled={busy}>Generate</button>
+          <button
+            className="btn btn-primary"
+            disabled={busy || code.trim().length < 4}
+            onClick={() => void call({ op: 'set', code: code.trim() }, locked ? 'Code changed — people who used the old code must enter the new one.' : 'Folder locked.')}
+          >
+            {locked ? 'Change' : 'Lock'}
+          </button>
+        </div>
+        <span className="muted">The code isn't shown again — note it down before sharing it.</span>
+      </div>
+
+      {locked && (
+        <>
+          <div className="field">
+            <label>Let in without a code</label>
+            {users.length === 0 ? (
+              <span className="muted">No users yet.</span>
+            ) : (
+              <div className="fpick">
+                {users.map(u => (
+                  <label key={u} className="fopt">
+                    <input
+                      type="checkbox"
+                      checked={allowed.has(u)}
+                      disabled={busy}
+                      onChange={e => setAllowed(prev => {
+                        const n = new Set(prev);
+                        if (e.target.checked) n.add(u); else n.delete(u);
+                        return n;
+                      })}
+                    />
+                    <span>{u}</span>
+                  </label>
+                ))}
+                <div className="fpick-acts">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => void call({ op: 'grants', usernames: [...allowed] }, 'Saved.')}
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="field">
+            <label>Opened with the code</label>
+            {byCode.length === 0 ? (
+              <span className="muted">Nobody yet.</span>
+            ) : (
+              <div className="ulist">
+                {byCode.map(g => (
+                  <div className="urow" key={g.username} style={{ padding: '8px 12px' }}>
+                    <div className="umain">
+                      <div className="uname" style={{ fontSize: 13 }}>{g.username}</div>
+                      <div className="umeta">opened {ago(g.at)}</div>
+                    </div>
+                    <div className="uacts">
+                      <button className="btn" disabled={busy} onClick={() => void call({ op: 'revoke', username: g.username }, `${g.username} is locked out again.`)}>
+                        Lock out
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {msg && <p className="okmsg">{msg}</p>}
+      {err && <p className="gm-err">{err}</p>}
+
+      <div className="gm-acts">
+        {locked && (
+          <button
+            className="btn btn-danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm(`Remove the lock from “${row.name}”? Everyone who can see it will be able to open it.`)) {
+                void call({ op: 'remove' }, 'Lock removed.');
+              }
+            }}
+            style={{ marginRight: 'auto' }}
+          >
+            Remove lock
+          </button>
+        )}
+        <button className="btn" onClick={onClose} disabled={busy}>Close</button>
+      </div>
+    </Sheet>
   );
 }
 
