@@ -15,7 +15,8 @@ export type Item = {
   original: string;
 };
 export type VItem = Item & { primary: boolean };
-export type Folder = { name: string; path: string };
+/** locked: the folder has a code. open: this viewer may go in. */
+export type Folder = { name: string; path: string; locked?: boolean; open?: boolean };
 export type Collection = { id: string; name: string; n: number; thumb: string; isDefault?: boolean };
 export type Kind = 'all' | 'image' | 'video' | 'audio';
 export type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
@@ -71,6 +72,9 @@ export const REASONS: { key: string; label: string }[] = [
 export const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as string[]).includes(v);
 export const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
 export const favIdOf = (f: string | null): string | null => (f && f.startsWith('fav:') ? f.slice(4) : null);
+
+/** A folder this viewer can go into right now. */
+export const canOpen = (f: Folder) => !f.locked || f.open !== false;
 
 /** The address without the signature — what cache purging expects. */
 export const bareUrl = (u: string) => u.split('?')[0];

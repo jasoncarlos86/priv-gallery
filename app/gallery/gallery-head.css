@@ -34,6 +34,11 @@
 }
 .row-sep { flex: 0 0 auto; width: 1px; align-self: stretch; margin: 5px 4px; background: #ffffff1f; }
 
+/* a folder that needs a code */
+.chip.locked { opacity: .65; border-style: dashed; }
+.chip.locked:hover { opacity: 1; }
+.chip svg { vertical-align: -2px; }
+
 @media (max-width: 640px) {
   .ghead > .tools {
     flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;

@@ -21,8 +21,16 @@ export const LABEL: Record<string, string> = {
   user_folders: 'changed folder access for',
   user_mute: 'stopped from commenting:',
   user_unmute: 'allowed to comment again:',
+  folder_create: 'created folder',
   folder_rename: 'renamed a folder to',
+  folder_lock: 'locked folder',
+  folder_code_change: 'changed the code of',
+  folder_lock_remove: 'removed the lock from',
+  folder_grants: 'changed who can open',
+  folder_unlock: 'opened locked folder',
+  folder_unlock_failed: 'entered a wrong code for',
   file_rename: 'renamed',
+  file_move: 'moved',
   file_trash: 'moved to trash',
   file_restore: 'restored from trash',
   file_purge: 'permanently deleted',
@@ -32,25 +40,42 @@ export const LABEL: Record<string, string> = {
   file_version_unlink: 'unlinked a version:',
   comment_delete: 'deleted a comment by',
   trash_empty: 'emptied the trash —',
+  archive_restore: 'restored from archive',
+  archive_trash: 'trashed from archive',
+  autoclean_trash: 'moved to trash',
+  autoclean_archive: 'archived',
+  autoclean_mode: 'set auto-clean to',
   report_create: 'reported',
   report_dismiss: 'dismissed reports on',
-  report_trash: 'trashed reported file',
+  report_trash: 'trashed reported',
+  report_reopen: 'reopened reports on',
   unlock: 'cleared the lockout for'
 };
+
+const isLockAction = (a: string) =>
+  a === 'folder_lock' || a === 'folder_code_change' || a === 'folder_lock_remove' ||
+  a === 'folder_grants' || a === 'folder_unlock' || a === 'folder_unlock_failed';
 
 const FILTERS: { key: string; label: string; match: (a: string) => boolean }[] = [
   { key: 'all', label: 'All', match: () => true },
   { key: 'logins', label: 'Sign-ins', match: a => a === 'login' || a === 'logout' || a === 'login_failed' },
-  { key: 'failed', label: 'Failed', match: a => a === 'login_failed' },
+  { key: 'failed', label: 'Failed', match: a => a === 'login_failed' || a === 'folder_unlock_failed' },
   { key: 'users', label: 'Users', match: a => (a.startsWith('user_') && a !== 'user_mute' && a !== 'user_unmute') || a === 'unlock' },
-  { key: 'files', label: 'Files', match: a => a.startsWith('file_') || a === 'trash_empty' || a === 'folder_rename' },
+  {
+    key: 'files', label: 'Files',
+    match: a => a.startsWith('file_') || a.startsWith('archive_') || a.startsWith('autoclean_') ||
+      a === 'trash_empty' || a === 'folder_rename' || a === 'folder_create'
+  },
+  { key: 'locks', label: 'Locks', match: isLockAction },
   { key: 'comments', label: 'Comments', match: a => a === 'comment_delete' || a === 'user_mute' || a === 'user_unmute' },
   { key: 'reports', label: 'Reports', match: a => a.startsWith('report_') }
 ];
 
 const isAdminAction = (a: string) =>
-  a.startsWith('user_') || a.startsWith('file_') || a === 'trash_empty' || a === 'unlock' ||
-  a === 'report_dismiss' || a === 'report_trash' || a === 'folder_rename' || a === 'comment_delete';
+  a.startsWith('user_') || a.startsWith('file_') || a.startsWith('archive_') || a.startsWith('autoclean_') ||
+  a === 'trash_empty' || a === 'unlock' || a === 'report_dismiss' || a === 'report_trash' || a === 'report_reopen' ||
+  a === 'folder_rename' || a === 'folder_create' || a === 'comment_delete' ||
+  a === 'folder_lock' || a === 'folder_code_change' || a === 'folder_lock_remove' || a === 'folder_grants';
 
 export default function ActivityPanel() {
   const [events, setEvents] = useState<Ev[]>([]);
@@ -124,12 +149,15 @@ export default function ActivityPanel() {
       ) : (
         <div className="alist">
           {shown.map(e => (
-            <div key={e.id} className={`arow${e.action === 'login_failed' ? ' bad' : ''}${isAdminAction(e.action) ? ' admin' : ''}`}>
+            <div
+              key={e.id}
+              className={`arow${e.action === 'login_failed' || e.action === 'folder_unlock_failed' ? ' bad' : ''}${isAdminAction(e.action) ? ' admin' : ''}`}
+            >
               <span className="t">{when(e.at)}</span>
               <span>
-                {e.actor
+                {e.actor && e.actor !== 'auto-clean'
                   ? <Link href={`/admin/users/${encodeURIComponent(e.actor)}`} style={{ color: 'inherit' }}><b>{e.actor}</b></Link>
-                  : <b>—</b>}{' '}
+                  : <b>{e.actor ?? '—'}</b>}{' '}
                 <span className="what">{LABEL[e.action] || e.action}</span>
                 {e.target ? <> <b>{e.target}</b></> : null}
                 {e.detail ? <span className="muted"> · {e.detail}</span> : null}

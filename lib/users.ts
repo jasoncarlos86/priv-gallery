@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { COOKIE, readSession } from './auth';
 import { q, ensureSchema } from './db';
+import { lockStateFor } from './locks';
 
 export type UserRow = {
   id: number;
@@ -23,7 +24,14 @@ export type Viewer = {
   id?: number;
   expiresAt?: string | null;
   restricted?: boolean;
+  /** What this viewer may open right now — folder access minus locked folders. Pass to canSee(). */
   folders?: string[] | null;
+  /** Folder access as the admin set it, ignoring locks (null = all folders). */
+  baseFolders?: string[] | null;
+  /** Every locked folder. */
+  lockPaths?: string[];
+  /** Locked folders this viewer hasn't been let into. */
+  lockedOut?: string[];
 };
 
 const toIso = (v: unknown): string | null =>
@@ -40,10 +48,27 @@ export function parseFolders(v: unknown): string[] | null {
   }
 }
 
+/**
+ * An access list that can also say "everything" and "except these".
+ * Plain arrays and null keep working exactly as before.
+ */
+type Access = string[] & { all?: boolean; deny?: string[] };
+
+const under = (p: string, f: string) => p === f || p.startsWith(f + '/');
+
+function withDeny(base: string[] | null, deny: string[]): string[] {
+  const a = (base ? [...base] : []) as Access;
+  if (!base) a.all = true;
+  a.deny = deny;
+  return a;
+}
+
 export function canSee(folders: string[] | null | undefined, path: string): boolean {
-  if (!folders) return true;
   const p = path || '/';
-  return folders.some(f => p === f || p.startsWith(f + '/'));
+  const a = folders as Access | null | undefined;
+  if (a?.deny?.some(d => under(p, d))) return false;
+  if (!a || a.all) return true;
+  return a.some(f => under(p, f));
 }
 
 /* ---------- the admin lives in the USERS env var, never in the DB ---------- */
@@ -98,7 +123,9 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   if (!s) return null;
 
   if (s.r === 'admin') {
-    return isEnvAdmin(s.u) ? { username: s.u, role: 'admin', restricted: false, folders: null } : null;
+    return isEnvAdmin(s.u)
+      ? { username: s.u, role: 'admin', restricted: false, folders: null, baseFolders: null, lockedOut: [] }
+      : null;
   }
 
   if (typeof s.id !== 'number') return null;
@@ -110,13 +137,19 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   if (!live || live.status !== 'active') return null;
   if (live.session_version !== s.v) return null;
 
+  const base = parseFolders(live.allowed_folders);
+  const locks = await lockStateFor(live.username);
+
   return {
     username: live.username,
     role: 'user',
     id: live.id,
     expiresAt: toIso(live.expires_at),
     restricted: !!live.restricted,
-    folders: parseFolders(live.allowed_folders)
+    folders: locks.lockedOut.length ? withDeny(base, locks.lockedOut) : base,
+    baseFolders: base,
+    lockPaths: locks.lockPaths,
+    lockedOut: locks.lockedOut
   };
 }
 

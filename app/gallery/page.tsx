@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil
+  Layers, Sparkles, Bell, Pencil, Lock, LockOpen, FolderPlus, FolderInput
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -13,7 +13,7 @@ import {
   type Restore, type BellState, type NewResp,
   NEW, PAGE, AHEAD, RESTORE_CAP, HEARTBEAT, MIN_CHECK_GAP, STALE_MS,
   KINDS, KIND_KEYS, SORT_LABELS, SORT_KEYS, NOUN,
-  isKind, isSort, favIdOf, bareUrl, remember, writeUrl, watermark, pauseAll
+  isKind, isSort, favIdOf, canOpen, bareUrl, remember, writeUrl, watermark, pauseAll
 } from './types';
 import Masonry from './Masonry';
 import Tile from './Tile';
@@ -24,6 +24,7 @@ import LinkSheet from './LinkSheet';
 import ReportSheet from './ReportSheet';
 import SaveSheet, { type SaveResult } from './SaveSheet';
 import TrashConfirm from './TrashConfirm';
+import { UnlockSheet, NewFolderSheet, MoveSheet } from './FolderSheets';
 
 export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
@@ -54,8 +55,11 @@ export default function GalleryPage() {
   const [deleting, setDeleting] = useState(false);
   const [delErr, setDelErr] = useState('');
   const [linkFor, setLinkFor] = useState<Item[] | null>(null);
+  const [moveFor, setMoveFor] = useState<string[] | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [unlockFor, setUnlockFor] = useState<Folder | null>(null);
   const [reportFor, setReportFor] = useState<Item | null>(null);
   const [saveFor, setSaveFor] = useState<Item | null>(null);
   const [openReports, setOpenReports] = useState(0);
@@ -137,6 +141,9 @@ export default function GalleryPage() {
     setReportFor(null);
     setSaveFor(null);
     setLinkFor(null);
+    setMoveFor(null);
+    setUnlockFor(null);
+    setNewFolderOpen(false);
     setBellOpen(false);
     setUploadOpen(false);
     setItems([]);
@@ -439,6 +446,14 @@ export default function GalleryPage() {
     };
   }, [open, loadFavIds]);
 
+  /** Where to land: the asked-for place if it opens, else the first folder that does. */
+  const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
+    const valid = new Set([NEW, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
+    if (want !== null && valid.has(want)) return want;
+    const first = list.find(canOpen)?.path;
+    return first ?? (cols.length ? `fav:${cols[0].id}` : '');
+  };
+
   const reloadFolders = useCallback(async (prefer?: string) => {
     try {
       const [r, cols] = await Promise.all([fetch('/api/images?folders=1'), reloadLists()]);
@@ -446,12 +461,7 @@ export default function GalleryPage() {
       const d: { folders?: Folder[] } = r.ok ? await r.json() : { folders: [] };
       const list = d.folders || [];
       setFolders(list);
-      const valid = new Set([NEW, ...list.map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
-      setFolder(cur => {
-        const want = prefer ?? cur;
-        if (want !== null && valid.has(want)) return want;
-        return list.length ? list[0].path : cols.length ? `fav:${cols[0].id}` : '';
-      });
+      setFolder(cur => pickStart(prefer ?? cur, list, cols));
     } catch {}
   }, [kick, reloadLists]);
 
@@ -473,12 +483,7 @@ export default function GalleryPage() {
         if (want === null) {
           try { want = localStorage.getItem('g.folder'); } catch {}
         }
-        const valid = new Set([NEW, ...list.map(x => x.path), ...cols.map(c => `fav:${c.id}`)]);
-        setFolder(
-          want !== null && valid.has(want)
-            ? want
-            : list.length ? list[0].path : cols.length ? `fav:${cols[0].id}` : ''
-        );
+        setFolder(pickStart(want, list, cols));
       })
       .catch(() => setFolder(''));
   }, [kick]);
@@ -848,6 +853,15 @@ export default function GalleryPage() {
     setToast(`Linked ${totalInGroup} versions`);
   }
 
+  function onMoved(ids: string[], to: string) {
+    setMoveFor(null);
+    const inFolder = folder !== null && folder !== NEW && !favIdOf(folder);
+    if (inFolder && to !== folder) dropItems(new Set(ids));
+    exitSelect();
+    setToast(`Moved ${ids.length} to ${to.split('/').pop() || 'root'}`);
+    void reloadFolders();
+  }
+
   async function doDelete(ids: string[]) {
     setDeleting(true);
     setDelErr('');
@@ -932,10 +946,7 @@ export default function GalleryPage() {
       setSeenIds(new Set());
       setBell({ loading: false, err: '', items: [], count: 0, capped: false });
       if (d.since) setNewSince(d.since);
-      if (isNewView) {
-        const first = folders[0]?.path ?? (collections[0] ? `fav:${collections[0].id}` : '');
-        setFolder(first);
-      }
+      if (isNewView) setFolder(pickStart(null, folders, collections));
     } catch {
       setToast('Could not save — try again');
     }
@@ -1005,6 +1016,13 @@ export default function GalleryPage() {
     try { sessionStorage.removeItem('g.scroll'); } catch {}
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     window.location.href = '/login';
+  }
+
+  /** Go into a folder — or ask for its code. */
+  function pickFolder(path: string) {
+    const f = folders.find(x => x.path === path);
+    if (f && !canOpen(f)) { setUnlockFor(f); return; }
+    setFolder(path);
   }
 
   if (ended) {
@@ -1095,11 +1113,20 @@ export default function GalleryPage() {
               {folders.length > 0 && (
                 <>
                   <span className="row-label">Folders:</span>
-                  {folders.map(f => (
-                    <button key={f.path} className="chip" aria-pressed={folder === f.path} onClick={() => setFolder(f.path)}>
-                      {f.name}
-                    </button>
-                  ))}
+                  {folders.map(f => {
+                    const shut = !canOpen(f);
+                    return (
+                      <button
+                        key={f.path}
+                        className={`chip${shut ? ' locked' : ''}`}
+                        aria-pressed={folder === f.path}
+                        onClick={() => pickFolder(f.path)}
+                        title={shut ? 'Locked — enter the code to open' : f.locked ? 'Locked folder (open for you)' : f.name}
+                      >
+                        {f.locked && (shut ? <Lock size={12} /> : <LockOpen size={12} />)} {f.name}
+                      </button>
+                    );
+                  })}
                 </>
               )}
               {collections.length > 0 && (
@@ -1122,11 +1149,13 @@ export default function GalleryPage() {
             </div>
             <label className="folder-pick">
               <span className="muted">Folder</span>
-              <select value={folder ?? ''} onChange={e => setFolder(e.target.value)}>
+              <select value={folder ?? ''} onChange={e => pickFolder(e.target.value)}>
                 {showNewChip && <option value={NEW}>✦ New ({newCount})</option>}
                 {folders.length > 0 && (
                   <optgroup label="Folders">
-                    {folders.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+                    {folders.map(f => (
+                      <option key={f.path} value={f.path}>{canOpen(f) ? '' : '🔒 '}{f.name}</option>
+                    ))}
                   </optgroup>
                 )}
                 {collections.length > 0 && (
@@ -1163,6 +1192,7 @@ export default function GalleryPage() {
           {isAdmin && !selecting && (
             <>
               {!favId && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
+              <button className="btn btn-ic" onClick={() => setNewFolderOpen(true)} title="New folder"><FolderPlus size={15} /> Folder</button>
               <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
             </>
           )}
@@ -1238,6 +1268,14 @@ export default function GalleryPage() {
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
           <button
             className="btn btn-ic"
+            disabled={!selected.size || selected.size > 200}
+            title={selected.size > 200 ? 'Up to 200 at a time' : 'Move to another folder'}
+            onClick={() => setMoveFor([...selected])}
+          >
+            <FolderInput size={14} /> Move to…
+          </button>
+          <button
+            className="btn btn-ic"
             disabled={selected.size < 2 || selected.size > 50}
             title={selected.size > 50 ? 'Up to 50 at a time' : 'Pick 2 or more'}
             onClick={() => setLinkFor(items.filter(i => selected.has(i.id)))}
@@ -1293,6 +1331,31 @@ export default function GalleryPage() {
       )}
 
       {linkFor && <LinkSheet picked={linkFor} onClose={() => setLinkFor(null)} onLinked={onLinked} />}
+
+      {moveFor && (
+        <MoveSheet
+          ids={moveFor}
+          folders={folders}
+          current={folder}
+          onClose={() => setMoveFor(null)}
+          onMoved={onMoved}
+        />
+      )}
+
+      {newFolderOpen && (
+        <NewFolderSheet
+          onClose={() => setNewFolderOpen(false)}
+          onCreated={path => { setNewFolderOpen(false); setToast('Folder created'); void reloadFolders(path); }}
+        />
+      )}
+
+      {unlockFor && (
+        <UnlockSheet
+          folder={unlockFor}
+          onClose={() => setUnlockFor(null)}
+          onUnlocked={() => { const p = unlockFor.path; setUnlockFor(null); void reloadFolders(p); }}
+        />
+      )}
 
       {uploadOpen && (
         <UploadSheet folders={folders} current={folder} onClose={() => setUploadOpen(false)} onUploaded={onUploaded} />

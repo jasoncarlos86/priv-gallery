@@ -3,6 +3,7 @@ import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
 import { versionInfo } from '@/lib/versions';
+import { allLocks, under } from '@/lib/locks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,11 +24,19 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 export async function GET(req: NextRequest) {
   let restricted = false;
   let folders: string[] | null = null;
+  let baseFolders: string[] | null = null;
+  let lockPaths: string[] = [];
+  let lockedOut: string[] = [];
   try {
     const viewer = await getViewer(req);
     if (!viewer) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     restricted = !!viewer.restricted;
     folders = viewer.folders ?? null;
+    baseFolders = viewer.baseFolders ?? null;
+    lockedOut = viewer.lockedOut ?? [];
+    lockPaths = viewer.role === 'admin'
+      ? (process.env.DATABASE_URL ? await allLocks().catch(() => []) : [])
+      : viewer.lockPaths ?? [];
   } catch (e) {
     console.error('[images auth]', e);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
@@ -39,7 +48,7 @@ export async function GET(req: NextRequest) {
   const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
 
-  /* ---- folder list: only what this viewer may see ---- */
+  /* ---- folder list: what this viewer may see, locked ones marked ---- */
   if (searchParams.get('folders') === '1') {
     try {
       const raw = (await ik.listFiles({
@@ -48,7 +57,12 @@ export async function GET(req: NextRequest) {
       const list = raw
         .filter(f => f.type === 'folder')
         .map(f => ({ name: f.name, path: cleanPath(f.folderPath || `${root}/${f.name}`) }))
-        .filter(f => !isTrashPath(f.path) && canSee(folders, f.path));
+        .filter(f => !isTrashPath(f.path) && canSee(baseFolders, f.path))
+        .map(f => ({
+          ...f,
+          locked: lockPaths.some(l => under(f.path, l)),
+          open: !lockedOut.some(l => under(f.path, l))
+        }));
       return NextResponse.json({ folders: list }, noStore);
     } catch (e) {
       console.error('[imagekit folders]', e instanceof Error ? e.message : e);
@@ -60,7 +74,8 @@ export async function GET(req: NextRequest) {
   const folder = asked && asked.startsWith(root) && !isTrashPath(asked) ? asked : root;
 
   if (!canSee(folders, folder || '/')) {
-    return NextResponse.json({ error: 'no_access' }, { status: 403 });
+    const isLocked = lockedOut.some(l => under(folder || '/', l));
+    return NextResponse.json({ error: isLocked ? 'locked' : 'no_access' }, { status: 403 });
   }
 
   const k = searchParams.get('kind');
