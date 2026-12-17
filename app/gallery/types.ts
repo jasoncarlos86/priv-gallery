@@ -13,6 +13,7 @@ export type Item = {
   thumb: string;
   view: string;
   original: string;
+  reason?: string;
 };
 export type VItem = Item & { primary: boolean };
 /**

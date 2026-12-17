@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ScanSearch } from 'lucide-react';
 import FoldersPanel from '../_lib/folders-panel';
+import TagsPanel from '../_lib/tags-panel';
 import TrashPanel from '../_lib/trash-panel';
 import ArchivePanel from '../_lib/archive-panel';
 import AutoCleanPanel from '../_lib/autoclean-panel';
@@ -11,9 +12,10 @@ import PostersPanel from '../_lib/posters-panel';
 import BackupPanel from '../_lib/backup-panel';
 import UsagePanel from '../_lib/usage-panel';
 
-type Tab = 'folders' | 'trash' | 'archive' | 'autoclean' | 'thumbnails' | 'backup' | 'usage';
+type Tab = 'folders' | 'tags' | 'trash' | 'archive' | 'autoclean' | 'thumbnails' | 'backup' | 'usage';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'folders', label: 'Folders' },
+  { key: 'tags', label: 'Tags' },
   { key: 'trash', label: 'Trash' },
   { key: 'archive', label: 'Archive' },
   { key: 'autoclean', label: 'Auto-clean' },
@@ -54,6 +56,7 @@ export default function SettingsPage() {
       </div>
 
       {tab === 'folders' && <FoldersPanel />}
+      {tab === 'tags' && <TagsPanel />}
       {tab === 'trash' && <TrashPanel />}
       {tab === 'archive' && <ArchivePanel />}
       {tab === 'autoclean' && <AutoCleanPanel />}

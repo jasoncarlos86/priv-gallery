@@ -29,6 +29,8 @@ export const LABEL: Record<string, string> = {
   folder_grants: 'changed who can open',
   folder_unlock: 'opened locked folder',
   folder_unlock_failed: 'entered a wrong code for',
+  folder_schedule: 'scheduled folder',
+  folder_schedule_remove: 'opened scheduled folder now:',
   file_rename: 'renamed',
   file_move: 'moved',
   file_trash: 'moved to trash',
@@ -38,6 +40,8 @@ export const LABEL: Record<string, string> = {
   file_version_link: 'linked as versions:',
   file_version_main: 'changed the main version to',
   file_version_unlink: 'unlinked a version:',
+  tag_add: 'tagged with',
+  tag_delete: 'deleted tag',
   comment_delete: 'deleted a comment by',
   trash_empty: 'emptied the trash —',
   archive_restore: 'restored from archive',
@@ -45,6 +49,7 @@ export const LABEL: Record<string, string> = {
   autoclean_trash: 'moved to trash',
   autoclean_archive: 'archived',
   autoclean_mode: 'set auto-clean to',
+  backup_download: 'downloaded a backup —',
   report_create: 'reported',
   report_dismiss: 'dismissed reports on',
   report_trash: 'trashed reported',
@@ -54,7 +59,8 @@ export const LABEL: Record<string, string> = {
 
 const isLockAction = (a: string) =>
   a === 'folder_lock' || a === 'folder_code_change' || a === 'folder_lock_remove' ||
-  a === 'folder_grants' || a === 'folder_unlock' || a === 'folder_unlock_failed';
+  a === 'folder_grants' || a === 'folder_unlock' || a === 'folder_unlock_failed' ||
+  a === 'folder_schedule' || a === 'folder_schedule_remove';
 
 const FILTERS: { key: string; label: string; match: (a: string) => boolean }[] = [
   { key: 'all', label: 'All', match: () => true },
@@ -63,19 +69,20 @@ const FILTERS: { key: string; label: string; match: (a: string) => boolean }[] =
   { key: 'users', label: 'Users', match: a => (a.startsWith('user_') && a !== 'user_mute' && a !== 'user_unmute') || a === 'unlock' },
   {
     key: 'files', label: 'Files',
-    match: a => a.startsWith('file_') || a.startsWith('archive_') || a.startsWith('autoclean_') ||
-      a === 'trash_empty' || a === 'folder_rename' || a === 'folder_create'
+    match: a => a.startsWith('file_') || a.startsWith('archive_') || a.startsWith('autoclean_') || a.startsWith('tag_') ||
+      a === 'trash_empty' || a === 'folder_rename' || a === 'folder_create' || a === 'backup_download'
   },
-  { key: 'locks', label: 'Locks', match: isLockAction },
+  { key: 'locks', label: 'Locks & schedules', match: isLockAction },
   { key: 'comments', label: 'Comments', match: a => a === 'comment_delete' || a === 'user_mute' || a === 'user_unmute' },
   { key: 'reports', label: 'Reports', match: a => a.startsWith('report_') }
 ];
 
 const isAdminAction = (a: string) =>
   a.startsWith('user_') || a.startsWith('file_') || a.startsWith('archive_') || a.startsWith('autoclean_') ||
+  a.startsWith('tag_') || a === 'backup_download' ||
   a === 'trash_empty' || a === 'unlock' || a === 'report_dismiss' || a === 'report_trash' || a === 'report_reopen' ||
   a === 'folder_rename' || a === 'folder_create' || a === 'comment_delete' ||
-  a === 'folder_lock' || a === 'folder_code_change' || a === 'folder_lock_remove' || a === 'folder_grants';
+  (isLockAction(a) && a !== 'folder_unlock' && a !== 'folder_unlock_failed');
 
 export default function ActivityPanel() {
   const [events, setEvents] = useState<Ev[]>([]);

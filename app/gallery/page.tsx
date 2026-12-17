@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -19,7 +19,7 @@ import Masonry from './Masonry';
 import Tile from './Tile';
 import Lightbox from './Lightbox';
 import BellPanel, { type Note, type NotesState, type BellTab } from './BellPanel';
-import FolderBar from './FolderBar';
+import FolderBar, { FORYOU } from './FolderBar';
 import SearchBox from './SearchBox';
 import UploadSheet from './UploadSheet';
 import LinkSheet from './LinkSheet';
@@ -99,6 +99,7 @@ export default function GalleryPage() {
   const restricted = !!me && me.role !== 'admin' && me.restricted === true;
   const favId = favIdOf(folder);
   const isNewView = folder === NEW;
+  const isForYou = folder === FORYOU;
   const isSearch = isSearchKey(folder);
   const isTagView = isTagKey(folder);
   const searchText = isSearch ? (folder as string).slice(SEARCH.length) : '';
@@ -108,7 +109,7 @@ export default function GalleryPage() {
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
-  const isPlainFolder = folder !== null && !isNewView && !favId && !isSearch && !isTagView;
+  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isTagView;
 
   const isNewItem = useCallback((it: Item) => {
     if (seenIds.has(it.id)) return false;
@@ -496,10 +497,10 @@ export default function GalleryPage() {
   const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
     if (want !== null && isSearchKey(want) && want.length > SEARCH.length + 1) return want;
     if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
-    const valid = new Set([NEW, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
+    const valid = new Set([NEW, FORYOU, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
-    return first ?? (cols.length ? `fav:${cols[0].id}` : '');
+    return first ?? (cols.length ? `fav:${cols[0].id}` : FORYOU);
   };
 
   const reloadFolders = useCallback(async (prefer?: string) => {
@@ -551,6 +552,7 @@ export default function GalleryPage() {
       const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort });
       let url: string;
       if (q.folder === NEW) url = `/api/whatsnew?items=1&${qs}`;
+      else if (q.folder === FORYOU) url = `/api/foryou?${qs}`;
       else if (isSearchKey(q.folder)) { qs.set('q', q.folder.slice(SEARCH.length)); url = `/api/search?${qs}`; }
       else if (isTagKey(q.folder)) { qs.set('tag', q.folder.slice(TAG.length)); url = `/api/tags/items?${qs}`; }
       else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
@@ -642,6 +644,7 @@ export default function GalleryPage() {
     const fid = favIdOf(folder);
     let countUrl: string;
     if (folder === NEW) countUrl = `/api/whatsnew?kind=${kind}`;
+    else if (folder === FORYOU) countUrl = `/api/foryou?count=1&kind=${kind}`;
     else if (isSearchKey(folder)) {
       countUrl = `/api/search?${new URLSearchParams({ count: '1', kind, q: folder.slice(SEARCH.length) })}`;
     } else if (isTagKey(folder)) {
@@ -1130,17 +1133,18 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
-  /** Go into a folder, collection or tag — or explain why a folder won't open yet. */
+  /** Go into a folder, collection, tag or For you — or explain why a folder won't open yet. */
   function pickFolder(key: string) {
     const f = folders.find(x => x.path === key);
     if (f && isWaiting(f)) { setToast(`“${f.name}” opens ${fmtOpens(f.opensAt as string)}`); return; }
     if (f && !canOpen(f)) { setUnlockFor(f); return; }
+    if (key === folder && key === FORYOU) { setReloadTick(t => t + 1); return; }
     setFolder(key);
   }
 
   /* ---------------- month headings (only where dates mean something) ---------------- */
   const groups = useMemo(() => {
-    const dated = !favId && (sort === 'newest' || sort === 'oldest' || isTagView);
+    const dated = !favId && !isForYou && (sort === 'newest' || sort === 'oldest' || isTagView);
     if (!dated) return [{ key: 'all', label: '', start: 0, items }];
     const out: { key: string; label: string; start: number; items: Item[] }[] = [];
     items.forEach((it, i) => {
@@ -1150,7 +1154,7 @@ export default function GalleryPage() {
       else out.push({ key: ym, label: ym === 'undated' ? 'Undated' : monthLabel(ym), start: i, items: [it] });
     });
     return out;
-  }, [items, favId, sort, isTagView]);
+  }, [items, favId, sort, isTagView, isForYou]);
 
   if (ended) {
     return (
@@ -1179,7 +1183,7 @@ export default function GalleryPage() {
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
   const showNewChip = newCount > 0 || isNewView;
   const bellCount = newCount + notes.unread;
-  const fixedOrder = isNewView || isSearch || isTagView;
+  const fixedOrder = isNewView || isSearch || isTagView || isForYou;
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -1295,6 +1299,13 @@ export default function GalleryPage() {
         </div>
       )}
 
+      {isForYou && (
+        <div className="newbar">
+          <span className="nb-title"><Compass size={15} /> For you</span>
+          <span className="muted">picked from what you like, look at and save — the more you use the gallery, the better it gets</span>
+        </div>
+      )}
+
       {isTagView && (
         <div className="newbar">
           <span className="nb-title"><Hash size={15} /> {currentTag ? currentTag.name : 'Tag'}</span>
@@ -1335,6 +1346,7 @@ export default function GalleryPage() {
       {!busy && done && !items.length && !err && !noFolders && (
         <p className="muted" style={{ marginTop: 24 }}>
           {isNewView ? 'Nothing new right now.'
+            : isForYou ? 'Nothing to pick from yet.'
             : isSearch ? `No matches for “${searchText}”.`
             : isTagView ? 'Nothing with this tag that you can see.'
             : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
@@ -1344,6 +1356,7 @@ export default function GalleryPage() {
       {(busy || restoring) && (
         <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>
           {restoring ? `Restoring your place… ${items.length}`
+            : isForYou && !items.length ? 'Picking for you…'
             : (isNewView || isSearch) && !items.length ? (isSearch ? 'Searching every folder…' : 'Checking every folder…')
             : 'Loading…'}
         </p>

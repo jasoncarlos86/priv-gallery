@@ -25,7 +25,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
         if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate(); }
       }}
-      title={it.name}
+      title={it.reason ? `${it.name} — ${it.reason}` : it.name}
       aria-label={it.name}
       aria-pressed={selecting ? selected : undefined}
     >
@@ -34,6 +34,18 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
       {it.media === 'audio' && <span className="badge"><Music size={10} /></span>}
       {it.versions && it.versions > 1 ? <span className="badge-v"><Layers size={10} /> {it.versions}</span> : null}
       {!selecting && isNew && <span className="badge-new">NEW</span>}
+      {!selecting && it.reason && (
+        <span
+          style={{
+            position: 'absolute', left: 6, bottom: 6, maxWidth: 'calc(100% - 46px)',
+            padding: '2px 7px', borderRadius: 999, background: '#000b', color: '#ddd',
+            font: '600 10px system-ui', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+            pointerEvents: 'none', backdropFilter: 'blur(4px)'
+          }}
+        >
+          {it.reason}
+        </span>
+      )}
       {!selecting && (
         <button
           type="button"

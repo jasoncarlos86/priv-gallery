@@ -4,6 +4,7 @@ import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, cleanPath, folderOf, dim, type IKFile } from '@/lib/imagekit';
 import { allFolders, filesIn, pool } from '@/lib/walk';
 import { versionInfo, type VersionInfo } from '@/lib/versions';
+import { ensureLockTables, under } from '@/lib/locks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,8 +48,21 @@ async function sinceFor(username: string): Promise<Date> {
   return fallback;
 }
 
-/** Files created after the mark, across every folder this viewer can see, newest first. */
-async function newFiles(ik: IK, root: string, folders: string[] | null, sinceMs: number, key: string) {
+/** Scheduled folders that opened after this person's mark — everything in them counts as new. */
+async function openedSince(since: Date): Promise<string[]> {
+  if (!process.env.DATABASE_URL) return [];
+  try {
+    await ensureLockTables();
+    const rows = await q<{ path: string }>`
+      SELECT path FROM folder_schedules WHERE opens_at <= now() AND opens_at > ${since.toISOString()}::timestamptz`;
+    return rows.map(r => r.path);
+  } catch {
+    return [];
+  }
+}
+
+/** Files created after the mark (or anything in a freshly opened folder), newest first. */
+async function newFiles(ik: IK, root: string, folders: string[] | null, sinceMs: number, opened: string[], key: string) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
 
@@ -58,11 +72,12 @@ async function newFiles(ik: IK, root: string, folders: string[] | null, sinceMs:
   let capped = false;
 
   await pool(visible, 4, async path => {
+    const cut = opened.some(o => under(path, o)) ? -Infinity : sinceMs;
     for (let skip = 0; skip < PER_FOLDER_MAX; skip += 100) {
       const { files, raw } = await filesIn(ik, path, { sort: 'DESC_CREATED', skip, limit: 100 });
       let stop = false;
       for (const f of files) {
-        if (!f.createdAt || Date.parse(f.createdAt) <= sinceMs) { stop = true; break; }
+        if (!f.createdAt || Date.parse(f.createdAt) <= cut) { stop = true; break; }
         out.push(f);
       }
       if (stop || raw < 100) return;
@@ -111,9 +126,13 @@ export async function GET(req: NextRequest) {
     const folders = v.folders ?? null;
     const restricted = !!v.restricted;
     const since = await sinceFor(v.username);
+    const opened = await openedSince(since);
     const vinfo = await versionInfo();
 
-    const { files, capped } = await newFiles(ik, root, folders, since.getTime(), `${v.username}|${since.getTime()}`);
+    const { files, capped } = await newFiles(
+      ik, root, folders, since.getTime(), opened,
+      `${v.username}|${since.getTime()}|${opened.join(',')}`
+    );
     const visible = files.filter(f =>
       !vinfo.hidden.has(f.fileId) &&
       canSee(folders, folderOf(f.filePath)) &&

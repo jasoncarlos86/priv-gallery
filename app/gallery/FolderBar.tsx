@@ -1,8 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash } from 'lucide-react';
+import {
+  Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass
+} from 'lucide-react';
 import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Tag } from './types';
+
+export const FORYOU = 'foryou';
 
 function Cover({ f }: { f: Folder }) {
   const [broken, setBroken] = useState(false);
@@ -12,7 +16,7 @@ function Cover({ f }: { f: Folder }) {
   return <img src={f.cover} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} />;
 }
 
-/** Folder cards on one row; New, collections and tags on the next. */
+/** Folder cards on one row; For you, New, collections and tags on the next. */
 export default function FolderBar({ folders, collections, tags, current, newCount, showNew, onPick, onNew }: {
   folders: Folder[];
   collections: Collection[];
@@ -23,8 +27,6 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
   onPick: (key: string) => void;
   onNew: () => void;
 }) {
-  const hasSecondRow = collections.length > 0 || tags.length > 0 || showNew;
-
   return (
     <>
       {folders.length > 0 && (
@@ -61,48 +63,49 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         </div>
       )}
 
-      {hasSecondRow && (
-        <div className="crow">
-          {showNew && (
-            <button className="chip new" aria-pressed={current === NEW} onClick={onNew}>
-              <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
-            </button>
-          )}
-          {collections.length > 0 && (
-            <>
-              {showNew && <span className="row-sep" aria-hidden />}
-              <span className="row-label">Collections:</span>
-              {collections.map(c => (
-                <button
-                  key={c.id}
-                  className="chip fav"
-                  aria-pressed={current === `fav:${c.id}`}
-                  onClick={() => onPick(`fav:${c.id}`)}
-                >
-                  {c.isDefault ? <Heart size={12} fill="currentColor" /> : <Bookmark size={12} />}
-                  {c.name} <span className="cnt">{c.n}</span>
-                </button>
-              ))}
-            </>
-          )}
-          {tags.length > 0 && (
-            <>
-              {(showNew || collections.length > 0) && <span className="row-sep" aria-hidden />}
-              <span className="row-label">Tags:</span>
-              {tags.map(t => (
-                <button
-                  key={t.id}
-                  className="chip tagc"
-                  aria-pressed={current === `tag:${t.id}`}
-                  onClick={() => onPick(`tag:${t.id}`)}
-                >
-                  <Hash size={11} />{t.name} <span className="cnt">{t.n}</span>
-                </button>
-              ))}
-            </>
-          )}
-        </div>
-      )}
+      <div className="crow">
+        <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
+          <Compass size={13} /> For you
+        </button>
+        {showNew && (
+          <button className="chip new" aria-pressed={current === NEW} onClick={onNew}>
+            <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
+          </button>
+        )}
+        {collections.length > 0 && (
+          <>
+            <span className="row-sep" aria-hidden />
+            <span className="row-label">Collections:</span>
+            {collections.map(c => (
+              <button
+                key={c.id}
+                className="chip fav"
+                aria-pressed={current === `fav:${c.id}`}
+                onClick={() => onPick(`fav:${c.id}`)}
+              >
+                {c.isDefault ? <Heart size={12} fill="currentColor" /> : <Bookmark size={12} />}
+                {c.name} <span className="cnt">{c.n}</span>
+              </button>
+            ))}
+          </>
+        )}
+        {tags.length > 0 && (
+          <>
+            <span className="row-sep" aria-hidden />
+            <span className="row-label">Tags:</span>
+            {tags.map(t => (
+              <button
+                key={t.id}
+                className="chip tagc"
+                aria-pressed={current === `tag:${t.id}`}
+                onClick={() => onPick(`tag:${t.id}`)}
+              >
+                <Hash size={11} />{t.name} <span className="cnt">{t.n}</span>
+              </button>
+            ))}
+          </>
+        )}
+      </div>
     </>
   );
 }

@@ -63,8 +63,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true }, noStore);
     }
 
+    // open right away — kept as "opened now" so its files show up as new for everyone
     if (op === 'remove') {
-      await q`DELETE FROM folder_schedules WHERE path = ${path}`;
+      await q`UPDATE folder_schedules SET opens_at = now(), hidden = false WHERE path = ${path} AND opens_at > now()`;
       await invalidateCounts();
       await logEvent({ actor: admin, action: 'folder_schedule_remove', target: name, ip: clientIp(req) });
       return NextResponse.json({ ok: true }, noStore);
