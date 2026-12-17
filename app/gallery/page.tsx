@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -29,12 +29,26 @@ import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
 import { BulkTagSheet, loadAllTags } from './TagSheets';
 import IntroTour from './IntroTour';
+import { loadClipText, packVector } from '@/lib/clip-client';
 
-/** A search is shown like a folder whose key is "q:<text>"; a tag like "tag:<id>". */
+/*
+ * Views that aren't folders are kept in the same "folder" key:
+ *   q:<text>      search by names & folders
+ *   smart:<text>  smart search — describe the picture
+ *   tag:<id>      one tag
+ *   sim:<fileId>  pictures like one picture
+ */
 const SEARCH = 'q:';
+const SMART = 'smart:';
 const TAG = 'tag:';
+const SIM = 'sim:';
 const isSearchKey = (f: string | null): boolean => !!f && f.startsWith(SEARCH);
+const isSmartKey = (f: string | null): boolean => !!f && f.startsWith(SMART);
 const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
+const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
+
+const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Auto-tag.';
+const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Auto-tag.';
 
 function monthLabel(ym: string): string {
   const d = new Date(`${ym}-01T12:00:00`);
@@ -64,6 +78,10 @@ export default function GalleryPage() {
   const [ended, setEnded] = useState(false);
   const [shield, setShield] = useState(false);
   const [toast, setToast] = useState('');
+
+  const [smart, setSmart] = useState(false);
+  const [smartMsg, setSmartMsg] = useState('');
+  const [simFrom, setSimFrom] = useState<Item | null>(null);
 
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -102,15 +120,18 @@ export default function GalleryPage() {
   const isNewView = folder === NEW;
   const isForYou = folder === FORYOU;
   const isSearch = isSearchKey(folder);
+  const isSmart = isSmartKey(folder);
   const isTagView = isTagKey(folder);
-  const searchText = isSearch ? (folder as string).slice(SEARCH.length) : '';
+  const isSimView = isSimKey(folder);
+  const searchText = isSearch ? (folder as string).slice(SEARCH.length)
+    : isSmart ? (folder as string).slice(SMART.length) : '';
   const currentTag = isTagView ? tags.find(t => t.id === (folder as string).slice(TAG.length)) || null : null;
   const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
   const currentId = open !== null ? items[open]?.id : undefined;
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
-  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isTagView;
+  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView;
 
   const isNewItem = useCallback((it: Item) => {
     if (seenIds.has(it.id)) return false;
@@ -133,6 +154,8 @@ export default function GalleryPage() {
   const lastCheckRef = useRef(0);
   const loadedAtRef = useRef(Date.now());
   const beforeSearchRef = useRef<string | null>(null);
+  const smartModelRef = useRef<string | null>(null);
+  const smartVecRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
@@ -142,10 +165,29 @@ export default function GalleryPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => { setSmart(remember<'1' | '0'>('g.smart', '0', ['1', '0']) === '1'); }, []);
+
   const nearBottom = () => {
     const el = sentinel.current;
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
+
+  /** Words → a packed direction, using the same model the pictures were read with. */
+  const smartVector = useCallback(async (text: string): Promise<string> => {
+    const hit = smartVecRef.current.get(text);
+    if (hit) return hit;
+    if (!smartModelRef.current) {
+      const r = await fetch('/api/smartsearch?model=1');
+      const d = (await r.json().catch(() => ({}))) as { model?: string };
+      smartModelRef.current = d.model || 'Xenova/clip-vit-base-patch32';
+    }
+    const clip = await loadClipText(smartModelRef.current, setSmartMsg);
+    const [vec] = await clip.texts([`a photo of ${text}`]);
+    const packed = packVector(vec);
+    smartVecRef.current.set(text, packed);
+    setSmartMsg('');
+    return packed;
+  }, []);
 
   /* ================= access control ================= */
 
@@ -496,8 +538,9 @@ export default function GalleryPage() {
 
   /** Where to land: the asked-for place if it opens, else the first folder that does. */
   const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
-    if (want !== null && isSearchKey(want) && want.length > SEARCH.length + 1) return want;
+    if (want !== null && (isSearchKey(want) || isSmartKey(want)) && want.length > SMART.length + 1) return want;
     if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
+    if (want !== null && isSimKey(want) && /^[A-Za-z0-9_-]{6,64}$/.test(want.slice(SIM.length))) return want;
     const valid = new Set([NEW, FORYOU, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
@@ -555,7 +598,12 @@ export default function GalleryPage() {
       if (q.folder === NEW) url = `/api/whatsnew?items=1&${qs}`;
       else if (q.folder === FORYOU) url = `/api/foryou?${qs}`;
       else if (isSearchKey(q.folder)) { qs.set('q', q.folder.slice(SEARCH.length)); url = `/api/search?${qs}`; }
+      else if (isSmartKey(q.folder)) {
+        qs.set('v', await smartVector(q.folder.slice(SMART.length)));
+        url = `/api/smartsearch?${qs}`;
+      }
       else if (isTagKey(q.folder)) { qs.set('tag', q.folder.slice(TAG.length)); url = `/api/tags/items?${qs}`; }
+      else if (isSimKey(q.folder)) { qs.set('fileId', q.folder.slice(SIM.length)); url = `/api/similar?${qs}`; }
       else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
       else { if (q.folder) qs.set('folder', q.folder); url = `/api/images?${qs}`; }
 
@@ -576,8 +624,9 @@ export default function GalleryPage() {
         return;
       }
 
-      const data: { items: Item[]; nextSkip: number | null } = await res.json();
+      const data: { items: Item[]; nextSkip: number | null; notIndexed?: boolean } = await res.json();
       if (keyRef.current !== key || endedRef.current) return;
+      if (data.notIndexed) setErr(isSmartKey(q.folder) ? NOT_INDEXED_SMART : NOT_INDEXED_SIM);
 
       const fresh = data.items.filter(i => !idsRef.current.has(i.id));
       fresh.forEach(i => idsRef.current.add(i.id));
@@ -585,8 +634,9 @@ export default function GalleryPage() {
 
       skipRef.current = data.nextSkip !== null && data.nextSkip > from ? data.nextSkip : null;
       if (skipRef.current === null) setDone(true);
-    } catch {
-      setErr('Network error');
+    } catch (e) {
+      setErr(isSmartKey(q.folder) && e instanceof Error ? e.message : 'Network error');
+      skipRef.current = null;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -595,7 +645,7 @@ export default function GalleryPage() {
         requestAnimationFrame(() => { if (nearBottom()) void loadRef.current(); });
       }
     }
-  }, [kick, reloadFolders]);
+  }, [kick, reloadFolders, smartVector]);
 
   loadRef.current = loadMore;
 
@@ -639,24 +689,31 @@ export default function GalleryPage() {
       s: sort === 'newest' ? null : sort,
       v: restoreRef.current?.openId ?? null
     });
-    if (!isSearchKey(folder)) { try { localStorage.setItem('g.folder', folder); } catch {} }
+    if (!isSearchKey(folder) && !isSmartKey(folder) && !isSimKey(folder)) {
+      try { localStorage.setItem('g.folder', folder); } catch {}
+    }
 
     setTotal(null);
     const fid = favIdOf(folder);
-    let countUrl: string;
-    if (folder === NEW) countUrl = `/api/whatsnew?kind=${kind}`;
-    else if (folder === FORYOU) countUrl = `/api/foryou?count=1&kind=${kind}`;
+    let countReq: Promise<Response>;
+    if (folder === NEW) countReq = fetch(`/api/whatsnew?kind=${kind}`);
+    else if (folder === FORYOU) countReq = fetch(`/api/foryou?count=1&kind=${kind}`);
     else if (isSearchKey(folder)) {
-      countUrl = `/api/search?${new URLSearchParams({ count: '1', kind, q: folder.slice(SEARCH.length) })}`;
+      countReq = fetch(`/api/search?${new URLSearchParams({ count: '1', kind, q: folder.slice(SEARCH.length) })}`);
+    } else if (isSmartKey(folder)) {
+      countReq = smartVector(folder.slice(SMART.length))
+        .then(v => fetch(`/api/smartsearch?${new URLSearchParams({ count: '1', kind, v })}`));
     } else if (isTagKey(folder)) {
-      countUrl = `/api/tags/items?${new URLSearchParams({ count: '1', kind, tag: folder.slice(TAG.length) })}`;
+      countReq = fetch(`/api/tags/items?${new URLSearchParams({ count: '1', kind, tag: folder.slice(TAG.length) })}`);
+    } else if (isSimKey(folder)) {
+      countReq = fetch(`/api/similar?${new URLSearchParams({ count: '1', kind, fileId: folder.slice(SIM.length) })}`);
     } else {
       const qs = new URLSearchParams({ count: '1', kind });
       if (fid) qs.set('list', fid);
       else if (folder) qs.set('folder', folder);
-      countUrl = fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`;
+      countReq = fetch(fid ? `/api/favorites/items?${qs}` : `/api/images?${qs}`);
     }
-    fetch(countUrl)
+    countReq
       .then(r2 => {
         if (r2.status === 401) { kick(); return {}; }
         return r2.ok ? r2.json() : {};
@@ -668,7 +725,7 @@ export default function GalleryPage() {
       .catch(() => {});
 
     void loadMore();
-  }, [folder, kind, sort, reloadTick, loadMore, kick]);
+  }, [folder, kind, sort, reloadTick, loadMore, kick, smartVector]);
 
   /* ---------------- restore ---------------- */
   useEffect(() => {
@@ -788,6 +845,14 @@ export default function GalleryPage() {
     setFolder(TAG + t.id);
   }
 
+  /** "Similar" in the viewer: leave it and show pictures like this one. */
+  function showSimilar(it: Item) {
+    lbPushedRef.current = false;
+    setOpen(null);
+    setSimFrom(it);
+    setFolder(SIM + it.id);
+  }
+
   /* ---------------- bell panel ---------------- */
   const openBell = useCallback(async () => {
     if (bellOpen) { setBellOpen(false); return; }
@@ -849,14 +914,23 @@ export default function GalleryPage() {
   }
 
   /* ---------------- search ---------------- */
+  const inSearch = (f: string | null) => isSearchKey(f) || isSmartKey(f);
+
   function onSearch(text: string) {
     if (text.replace(/\s/g, '').length >= 2) {
-      if (!isSearchKey(folder)) beforeSearchRef.current = folder;
-      setFolder(SEARCH + text);
-    } else if (isSearchKey(folder)) {
+      if (!inSearch(folder)) beforeSearchRef.current = folder;
+      setFolder((smart ? SMART : SEARCH) + text);
+    } else if (inSearch(folder)) {
       const back = beforeSearchRef.current;
-      setFolder(back && !isSearchKey(back) ? back : pickStart(null, folders, collections));
+      setFolder(back && !inSearch(back) ? back : pickStart(null, folders, collections));
     }
+  }
+
+  function toggleSmart() {
+    const next = !smart;
+    setSmart(next);
+    try { localStorage.setItem('g.smart', next ? '1' : '0'); } catch {}
+    if (searchText) setFolder((next ? SMART : SEARCH) + searchText);
   }
 
   /* ---------------- versions of the open item ---------------- */
@@ -1144,8 +1218,9 @@ export default function GalleryPage() {
   }
 
   /* ---------------- month headings (only where dates mean something) ---------------- */
+  const ranked = isForYou || isSmart || isSimView;
   const groups = useMemo(() => {
-    const dated = !favId && !isForYou && (sort === 'newest' || sort === 'oldest' || isTagView);
+    const dated = !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView);
     if (!dated) return [{ key: 'all', label: '', start: 0, items }];
     const out: { key: string; label: string; start: number; items: Item[] }[] = [];
     items.forEach((it, i) => {
@@ -1155,7 +1230,7 @@ export default function GalleryPage() {
       else out.push({ key: ym, label: ym === 'undated' ? 'Undated' : monthLabel(ym), start: i, items: [it] });
     });
     return out;
-  }, [items, favId, sort, isTagView, isForYou]);
+  }, [items, favId, sort, isTagView, ranked]);
 
   if (ended) {
     return (
@@ -1184,7 +1259,7 @@ export default function GalleryPage() {
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
   const showNewChip = newCount > 0 || isNewView;
   const bellCount = newCount + notes.unread;
-  const fixedOrder = isNewView || isSearch || isTagView || isForYou;
+  const fixedOrder = isNewView || isSearch || isTagView || ranked;
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -1253,7 +1328,7 @@ export default function GalleryPage() {
         />
 
         <div className="tools">
-          <SearchBox value={searchText} onSearch={onSearch} />
+          <SearchBox value={searchText} smart={smart} onSearch={onSearch} onToggleSmart={toggleSmart} />
           <div className="seg" role="group" aria-label="Show">
             {KINDS.map(k => (
               <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
@@ -1315,6 +1390,23 @@ export default function GalleryPage() {
         </div>
       )}
 
+      {isSmart && (
+        <div className="newbar">
+          <span className="nb-title"><Sparkles size={15} /> “{searchText}”</span>
+          <span className="muted">smart search — pictures that match your description, best first</span>
+        </div>
+      )}
+
+      {isSimView && (
+        <div className="newbar">
+          {simFrom?.thumb && (
+            <img src={simFrom.thumb} alt="" style={{ width: 34, height: 34, borderRadius: 7, objectFit: 'cover' }} draggable={false} />
+          )}
+          <span className="nb-title"><Images size={15} /> Like this picture</span>
+          <span className="muted">closest first, from every folder you can see</span>
+        </div>
+      )}
+
       {isTagView && (
         <div className="newbar">
           <span className="nb-title"><Hash size={15} /> {currentTag ? currentTag.name : 'Tag'}</span>
@@ -1357,6 +1449,8 @@ export default function GalleryPage() {
           {isNewView ? 'Nothing new right now.'
             : isForYou ? 'Nothing to pick from yet.'
             : isSearch ? `No matches for “${searchText}”.`
+            : isSmart ? `Nothing matched “${searchText}”. Try describing it differently.`
+            : isSimView ? 'No pictures close enough to this one.'
             : isTagView ? 'Nothing with this tag that you can see.'
             : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
             : `No ${noun} in this folder.`}
@@ -1365,8 +1459,10 @@ export default function GalleryPage() {
       {(busy || restoring) && (
         <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>
           {restoring ? `Restoring your place… ${items.length}`
+            : smartMsg ? smartMsg
             : isForYou && !items.length ? 'Picking for you…'
-            : (isNewView || isSearch) && !items.length ? (isSearch ? 'Searching every folder…' : 'Checking every folder…')
+            : isSimView && !items.length ? 'Finding pictures like this one…'
+            : (isNewView || isSearch || isSmart) && !items.length ? (isNewView ? 'Checking every folder…' : 'Searching…')
             : 'Loading…'}
         </p>
       )}
@@ -1441,6 +1537,7 @@ export default function GalleryPage() {
           onPickVersion={v => setAlt(v.id === current.id ? null : v)}
           onVersionAction={(op, id) => void versionAction(op, id)}
           onTag={showTag}
+          onSimilar={showSimilar}
         />
       )}
 

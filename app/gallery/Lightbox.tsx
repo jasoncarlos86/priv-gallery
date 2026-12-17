@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type AudioHTMLAttributes, type SyntheticEvent } from 'react';
 import {
   Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
-  Copy, Check, Layers, Play, Pause, Music, FileText, Info
+  Copy, Check, Layers, Play, Pause, Music, FileText, Info, Images
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
 import Comments, { type C } from './Comments';
@@ -63,6 +63,7 @@ export default function Lightbox(p: {
   onPickVersion: (v: VItem) => void;
   onVersionAction: (op: 'primary' | 'unlink', fileId: string) => void;
   onTag: (t: { id: string; name: string }) => void;
+  onSimilar?: (it: Item) => void;
 }) {
   const { current, shown, alt, vItems, isAdmin, restricted } = p;
   const hasV = vItems.length > 1;
@@ -285,6 +286,11 @@ export default function Lightbox(p: {
           <MessageCircle size={17} />
           {nComments > 0 && <span className="cnt">{nComments}</span>}
         </button>
+        {p.onSimilar && shown.media === 'image' && (
+          <button className="lb-icon" onClick={() => p.onSimilar?.(shown)} title="Pictures like this one">
+            <Images size={17} />
+          </button>
+        )}
         <button className="lb-icon" onClick={p.onCollections} title="Add to other collections">
           <BookmarkPlus size={18} />
         </button>

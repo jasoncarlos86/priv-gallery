@@ -11,9 +11,9 @@ import { api } from './ui';
 type Pending = { id: string; name: string; thumb: string };
 type State = {
   groups: string; threshold: number; model: string; suggested: string; version: string;
-  total: number; done: number; autoTags: number; pending: Pending[];
+  total: number; done: number; indexed: number; autoTags: number; pending: Pending[];
 };
-type Result = { fileId: string; picks: { name: string; score: number }[] };
+type Result = { fileId: string; picks: { name: string; score: number }[]; vec?: number[] };
 type PreviewRow = { p: Pending; scores: GroupScore[] | null; error?: string };
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -132,7 +132,11 @@ export default function AutoTagPanel() {
           setMsg(`Looking at ${p.name}`);
           try {
             const img = await clip.image(p.thumb);
-            batch.push({ fileId: p.id, picks: pickTags(img, gs, vecs, cur.threshold) });
+            batch.push({
+              fileId: p.id,
+              picks: pickTags(img, gs, vecs, cur.threshold),
+              vec: Array.from(img, x => Math.round(x * 1e5) / 1e5)
+            });
             setMade(m => ({ ...m, looked: m.looked + 1 }));
           } catch (e) {
             setMade(m => ({ ...m, failed: m.failed + 1 }));
@@ -180,7 +184,9 @@ export default function AutoTagPanel() {
   return (
     <>
       <div className="tools">
-        <span className="muted">{s ? `${s.done} of ${s.total} pictures looked at · ${s.autoTags} auto tags` : ''}</span>
+        <span className="muted">
+          {s ? `${s.done} of ${s.total} pictures done · ${s.autoTags} auto tags · ${s.indexed} ready for Similar & smart search` : ''}
+        </span>
         <span style={{ marginLeft: 'auto' }} />
         {running ? (
           <button className="btn btn-ic" onClick={() => { stopRef.current = true; }}><Square size={13} /> Stop</button>

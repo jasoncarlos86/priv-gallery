@@ -6,6 +6,7 @@ import { ikClient, mediaOf, signedUrl, dim, errMsg } from '@/lib/imagekit';
 import { allFiles } from '@/lib/library';
 import { ensureTagTables, cleanTag } from '@/lib/tags';
 import { DEFAULT_GROUPS } from '@/lib/autotag-groups';
+import { ensureEmbedTable, toVector, EMBED_MODELS } from '@/lib/embeds';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -15,20 +16,20 @@ export const maxDuration = 60;
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const PENDING_BATCH = 300;
-const MODELS = ['Xenova/clip-vit-base-patch32', 'Xenova/clip-vit-base-patch16'];
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 let colsReady = false;
 async function getConfig() {
   await ensureTagTables();
+  await ensureEmbedTable();
   if (!colsReady) {
     await q`ALTER TABLE autotag_config ADD COLUMN IF NOT EXISTS model TEXT NOT NULL DEFAULT 'Xenova/clip-vit-base-patch32'`;
     colsReady = true;
   }
   const [r] = await q<{ groups: string; threshold: number; model: string }>`
     SELECT groups, threshold, model FROM autotag_config WHERE id = 1`;
-  return r ?? { groups: DEFAULT_GROUPS, threshold: 0.6, model: MODELS[0] };
+  return r ?? { groups: DEFAULT_GROUPS, threshold: 0.6, model: EMBED_MODELS[0] };
 }
 
 /** New label groups or a different model make every picture worth another look; the threshold doesn't. */
@@ -64,9 +65,12 @@ export async function GET(req: NextRequest) {
     const version = versionOf(cfg.groups, cfg.model);
     const done = new Set((await q<{ file_id: string }>`
       SELECT file_id FROM autotag_done WHERE version = ${version}`).map(r => r.file_id));
+    const embedded = new Set((await q<{ file_id: string }>`
+      SELECT file_id FROM image_embeds WHERE model = ${cfg.model}`).map(r => r.file_id));
     const [auto] = await q<{ n: number }>`SELECT count(*)::int AS n FROM file_tags WHERE source = 'auto'`;
 
-    const left = images.filter(f => !done.has(f.fileId));
+    // a picture is finished once it's been tagged with these labels AND has its direction saved
+    const left = images.filter(f => !done.has(f.fileId) || !embedded.has(f.fileId));
     return NextResponse.json({
       groups: cfg.groups,
       threshold: cfg.threshold,
@@ -75,6 +79,7 @@ export async function GET(req: NextRequest) {
       version,
       total: images.length,
       done: images.length - left.length,
+      indexed: images.filter(f => embedded.has(f.fileId)).length,
       autoTags: auto?.n ?? 0,
       pending: left.slice(0, PENDING_BATCH).map(f => ({ id: f.fileId, name: f.name, thumb: thumbOf(ik, f.filePath) }))
     }, noStore);
@@ -84,14 +89,14 @@ export async function GET(req: NextRequest) {
   }
 }
 
-type Result = { fileId?: unknown; picks?: unknown };
+type Result = { fileId?: unknown; picks?: unknown; vec?: unknown };
 
 export async function POST(req: NextRequest) {
   try {
     const v = await getViewer(req);
     if (v?.role !== 'admin') return fail('forbidden', 403);
     if (!process.env.DATABASE_URL) return fail('Auto-tagging needs the database', 500);
-    await getConfig();
+    const cfg = await getConfig();
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
@@ -100,7 +105,7 @@ export async function POST(req: NextRequest) {
     if (op === 'config') {
       const groups = String(body?.groups ?? '').slice(0, 12000);
       const threshold = Math.min(0.95, Math.max(0.3, Number(body?.threshold) || 0.6));
-      const model = MODELS.includes(String(body?.model)) ? String(body?.model) : MODELS[0];
+      const model = EMBED_MODELS.includes(String(body?.model)) ? String(body?.model) : EMBED_MODELS[0];
       if (!groups.trim()) return fail('Write at least one group');
       await q`
         INSERT INTO autotag_config (id, groups, threshold, model, updated_at)
@@ -110,7 +115,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, version: versionOf(groups, model) }, noStore);
     }
 
-    /* tags the browser worked out for a batch of pictures */
+    /* tags (and the picture's direction) the browser worked out for a batch */
     if (op === 'apply') {
       const version = String(body?.version ?? '');
       if (!/^[0-9a-f]{12}$/.test(version)) return fail('Bad version');
@@ -153,6 +158,13 @@ export async function POST(req: NextRequest) {
               RETURNING 1`;
             added += rows.length;
           }
+
+          const vec = Array.isArray(r.vec) ? toVector(r.vec as number[]) : null;
+          if (vec) {
+            await q`
+              INSERT INTO image_embeds (file_id, model, vec) VALUES (${fileId}, ${cfg.model}, ${vec}::vector)
+              ON CONFLICT (file_id) DO UPDATE SET model = EXCLUDED.model, vec = EXCLUDED.vec, at = now()`;
+          }
         }
         await q`
           INSERT INTO autotag_done (file_id, version) VALUES (${fileId}, ${version})
@@ -167,7 +179,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true }, noStore);
     }
 
-    /* undo everything the auto-tagger did */
+    /* undo everything the auto-tagger did (the pictures' directions stay for Similar and smart search) */
     if (op === 'clear') {
       const removed = await q`DELETE FROM file_tags WHERE source = 'auto' RETURNING 1`;
       await q`DELETE FROM autotag_done`;

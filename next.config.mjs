@@ -6,38 +6,32 @@ const ikOrigin = (() => {
 })();
 const isDev = process.env.NODE_ENV !== 'production';
 
-/** The strict rules for every page. */
+// The image model's engine — only this exact version's folder, nothing else on jsDelivr.
+// Keep in step with ENGINE_VERSION in lib/clip-client.ts.
+const ENGINE = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6/';
+// Where the model files themselves download from.
+const MODEL_HOSTS = ['https://huggingface.co', 'https://*.huggingface.co', 'https://*.hf.co'];
+
+/** Every page: strict, plus just enough for smart search's text model. */
 const base = {
   'default-src': ["'self'"],
   'img-src': ["'self'", 'data:', 'blob:', ikOrigin],
   'media-src': ["'self'", 'blob:', ikOrigin],
-  'script-src': ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : [])],
+  'script-src': ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", ENGINE, ...(isDev ? ["'unsafe-eval'"] : [])],
   'style-src': ["'self'", "'unsafe-inline'"],
   'font-src': ["'self'", 'data:'],
   // uploads go straight from the browser to ImageKit
-  'connect-src': ["'self'", 'https://upload.imagekit.io'],
+  'connect-src': ["'self'", 'https://upload.imagekit.io', ENGINE, ...MODEL_HOSTS],
   'frame-ancestors': ["'none'"],
   'base-uri': ["'self'"],
   'form-action': ["'self'"],
   'object-src': ["'none'"]
 };
 
-/**
- * Admin pages only: auto-tagging runs an image model in the browser.
- * It downloads the model from Hugging Face, its engine from jsDelivr,
- * needs WebAssembly, and reads small thumbnails from ImageKit.
- */
+/** Admin pages: the auto-tagger also reads small thumbnails from ImageKit. */
 const admin = {
   ...base,
-  'script-src': [...base['script-src'], "'wasm-unsafe-eval'", 'https://cdn.jsdelivr.net'],
-  'connect-src': [
-    ...base['connect-src'],
-    ikOrigin,
-    'https://cdn.jsdelivr.net',
-    'https://huggingface.co',
-    'https://*.huggingface.co',
-    'https://*.hf.co'
-  ]
+  'connect-src': [...base['connect-src'], ikOrigin]
 };
 
 const toCsp = rules =>
@@ -57,7 +51,7 @@ const nextConfig = {
   async headers() {
     return [
       { source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: toCsp(base) }, ...common] },
-      // listed last so it replaces the strict policy on admin pages
+      // listed last so it replaces the general policy on admin pages
       { source: '/admin/:path*', headers: [{ key: 'Content-Security-Policy', value: toCsp(admin) }] }
     ];
   }
