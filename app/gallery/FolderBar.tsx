@@ -1,12 +1,61 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass
+  Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass,
+  ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Tag } from './types';
+import './scrollrow.css';
 
 export const FORYOU = 'foryou';
+
+/** A row that scrolls sideways, with ‹ › when there's more in that direction. */
+function ScrollRow({ className, label, children }: { className: string; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [can, setCan] = useState({ l: false, r: false });
+
+  const update = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const l = el.scrollLeft > 4;
+    const r = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setCan(c => (c.l === l && c.r === r ? c : { l, r }));
+  }, []);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => { el.removeEventListener('scroll', update); ro.disconnect(); };
+  }, [update]);
+
+  useEffect(() => { update(); });
+
+  const go = (dir: number) => {
+    const el = ref.current;
+    if (el) el.scrollBy({ left: dir * Math.max(200, el.clientWidth * 0.8), behavior: 'smooth' });
+  };
+
+  return (
+    <div className={`srow${can.l ? ' fl' : ''}${can.r ? ' fr' : ''}`}>
+      {can.l && (
+        <button className="srow-btn l" onClick={() => go(-1)} aria-label={`Scroll ${label} left`}>
+          <ChevronLeft size={18} />
+        </button>
+      )}
+      <div ref={ref} className={className} aria-label={label}>{children}</div>
+      {can.r && (
+        <button className="srow-btn r" onClick={() => go(1)} aria-label={`Scroll ${label} right`}>
+          <ChevronRight size={18} />
+        </button>
+      )}
+    </div>
+  );
+}
 
 function Cover({ f }: { f: Folder }) {
   const [broken, setBroken] = useState(false);
@@ -30,7 +79,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
   return (
     <>
       {folders.length > 0 && (
-        <div className="fcards" aria-label="Folders">
+        <ScrollRow className="fcards" label="folders">
           <span className="row-label">Folders:</span>
           {folders.map(f => {
             const shut = !canOpen(f);
@@ -60,10 +109,10 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
               </button>
             );
           })}
-        </div>
+        </ScrollRow>
       )}
 
-      <div className="crow">
+      <ScrollRow className="crow" label="collections and tags">
         <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
           <Compass size={13} /> For you
         </button>
@@ -105,7 +154,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
             ))}
           </>
         )}
-      </div>
+      </ScrollRow>
     </>
   );
 }

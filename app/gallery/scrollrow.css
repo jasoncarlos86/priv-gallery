@@ -1,0 +1,24 @@
+/* A sideways-scrolling row with ‹ › buttons and soft edges when there's more to see. */
+.srow { position: relative; margin-bottom: 8px; }
+.srow > .fcards, .srow > .crow { margin-bottom: 0; }
+
+.srow.fl::before, .srow.fr::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 40px; z-index: 1; pointer-events: none;
+}
+.srow.fl::before { left: 0; background: linear-gradient(90deg, rgba(14, 14, 14, .95), transparent); }
+.srow.fr::after { right: 0; background: linear-gradient(270deg, rgba(14, 14, 14, .95), transparent); }
+
+.srow-btn {
+  position: absolute; top: 50%; z-index: 2; transform: translateY(-50%);
+  width: 30px; height: 30px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid #ffffff2a; background: #161616f0; color: #eee;
+  cursor: pointer; box-shadow: 0 2px 10px #0009;
+}
+.srow-btn:hover { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+.srow-btn.l { left: 2px; }
+.srow-btn.r { right: 2px; }
+
+/* touch screens scroll with a finger — no buttons needed */
+@media (hover: none) {
+  .srow-btn { display: none; }
+}

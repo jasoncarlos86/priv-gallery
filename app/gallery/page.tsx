@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -28,6 +28,7 @@ import SaveSheet, { type SaveResult } from './SaveSheet';
 import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
 import { BulkTagSheet, loadAllTags } from './TagSheets';
+import IntroTour from './IntroTour';
 
 /** A search is shown like a folder whose key is "q:<text>"; a tag like "tag:<id>". */
 const SEARCH = 'q:';
@@ -1212,6 +1213,14 @@ export default function GalleryPage() {
           {me && <span className="muted who">{me.username}</span>}
           <button
             className="icon-btn"
+            onClick={() => window.dispatchEvent(new Event('gallery:tour'))}
+            title="How to use the gallery"
+            aria-label="Help"
+          >
+            <CircleHelp size={16} />
+          </button>
+          <button
+            className="icon-btn"
             onClick={() => void openBell()}
             aria-expanded={bellOpen}
             aria-haspopup="dialog"
@@ -1474,6 +1483,7 @@ export default function GalleryPage() {
 
       {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}
       {saveFor && <SaveSheet item={saveFor} onClose={onSaveClosed} />}
+      {me && !ended && <IntroTour me={me} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   );

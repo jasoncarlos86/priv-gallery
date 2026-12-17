@@ -9,6 +9,7 @@ import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './type
 import Comments, { type C } from './Comments';
 import FileStats from './FileStats';
 import { TagStrip } from './TagSheets';
+import CoverButton from './CoverButton';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
@@ -287,6 +288,7 @@ export default function Lightbox(p: {
         <button className="lb-icon" onClick={p.onCollections} title="Add to other collections">
           <BookmarkPlus size={18} />
         </button>
+        {isAdmin && (shown.media === 'image' || shown.media === 'video') && <CoverButton fileId={shown.id} />}
         {isAdmin && (
           <button
             className={`lb-icon${showStats ? ' on' : ''}`}
