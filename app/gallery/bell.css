@@ -1,0 +1,27 @@
+/* Bell: tabs for uploads vs replies & mentions, and the notification rows. */
+.bp-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 9px; background: #ffffff0d; }
+.bp-tabs button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 8px; border: 0; border-radius: 7px; background: transparent;
+  color: #bbb; font: 600 12px system-ui; cursor: pointer;
+}
+.bp-tabs button[aria-pressed="true"] { background: #1f6feb; color: #fff; }
+.bp-tabs .n { min-width: 16px; padding: 0 5px; border-radius: 8px; background: #da3633; color: #fff; font-size: 10px; line-height: 16px; }
+
+.notes { display: grid; gap: 2px; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
+.note {
+  width: 100%; display: flex; gap: 10px; align-items: center; padding: 7px;
+  border: 0; border-radius: 9px; background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.note:hover { background: #ffffff0d; }
+.note.unread { background: #1f6feb1a; }
+.note .th {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 7px; overflow: hidden;
+  background: #262626; display: grid; place-items: center; color: #888;
+}
+.note .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.note .tx { min-width: 0; display: grid; gap: 2px; font-size: 13px; }
+.note .tx .s { font-size: 12px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note .tx .t { font-size: 11px; opacity: .5; }
+.note .dotu { flex: 0 0 auto; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: #1f6feb; }

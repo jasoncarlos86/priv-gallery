@@ -18,7 +18,7 @@ import {
 import Masonry from './Masonry';
 import Tile from './Tile';
 import Lightbox from './Lightbox';
-import BellPanel from './BellPanel';
+import BellPanel, { type Note, type NotesState, type BellTab } from './BellPanel';
 import FolderBar from './FolderBar';
 import SearchBox from './SearchBox';
 import UploadSheet from './UploadSheet';
@@ -78,7 +78,9 @@ export default function GalleryPage() {
   const [newSince, setNewSince] = useState<string | null>(null);
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
   const [bellOpen, setBellOpen] = useState(false);
+  const [bellTab, setBellTab] = useState<BellTab>('uploads');
   const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
+  const [notes, setNotes] = useState<NotesState>({ loading: false, err: '', unread: 0, items: [] });
   const pendingSeen = useRef<Set<string>>(new Set());
 
   const pendingViews = useRef<Set<string>>(new Set());
@@ -255,7 +257,7 @@ export default function GalleryPage() {
   }, []);
   useEffect(() => { loadFavIds(); }, [loadFavIds]);
 
-  /* ================= what's new ================= */
+  /* ================= what's new + replies & mentions ================= */
   const applyNew = useCallback((d: NewResp) => {
     setNewCount(d.count ?? 0);
     if (d.since) setNewSince(d.since);
@@ -269,11 +271,26 @@ export default function GalleryPage() {
       .catch(() => {});
   }, [applyNew]);
 
+  const loadNotes = useCallback(async () => {
+    setNotes(n => ({ ...n, loading: true, err: '' }));
+    try {
+      const r = await fetch('/api/notifications', { cache: 'no-store' });
+      const d = (await r.json().catch(() => ({}))) as { unread?: number; items?: Note[]; error?: string };
+      if (!r.ok) throw new Error(d.error || 'Could not load');
+      setNotes({ loading: false, err: '', unread: d.unread ?? 0, items: d.items ?? [] });
+    } catch (e) {
+      setNotes(n => ({ ...n, loading: false, err: (e as Error).message }));
+    }
+  }, []);
+
   useEffect(() => {
     loadNew();
-    const t = setInterval(() => { if (!document.hidden) loadNew(); }, 5 * 60_000);
-    return () => clearInterval(t);
-  }, [loadNew]);
+    void loadNotes();
+    const t = setInterval(() => { if (!document.hidden) { loadNew(); void loadNotes(); } }, 5 * 60_000);
+    const onBack = () => { if (!document.hidden) void loadNotes(); };
+    document.addEventListener('visibilitychange', onBack);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onBack); };
+  }, [loadNew, loadNotes]);
 
   /* ================= send seen / viewed ids in small batches ================= */
   const flushAll = useCallback(() => {
@@ -725,11 +742,27 @@ export default function GalleryPage() {
     void checkAccess();
   }, [open, items, checkAccess]);
 
+  /** Open a file that may live in another folder: switch there and keep loading until it's found. */
+  function goToFile(fileId: string, folderPath: string) {
+    setBellOpen(false);
+    const idx = items.findIndex(i => i.id === fileId);
+    if (idx >= 0) { openAt(idx); return; }
+    restoreRef.current = { initial: true, key: '', y: 0, n: 0, openId: fileId };
+    restoringRef.current = true;
+    setRestoring(true);
+    window.scrollTo({ top: 0 });
+    const target = folderPath && folderPath !== '/' ? folderPath : '';
+    if (folder === target) setReloadTick(t => t + 1);
+    else setFolder(target);
+  }
+
   /* ---------------- bell panel ---------------- */
   const openBell = useCallback(async () => {
     if (bellOpen) { setBellOpen(false); return; }
+    setBellTab(notes.unread > 0 ? 'notes' : 'uploads');
     setBellOpen(true);
     flushAll();
+    void loadNotes();
     setBell(b => ({ ...b, loading: true, err: '' }));
     try {
       const r = await fetch('/api/whatsnew?preview=12');
@@ -741,7 +774,7 @@ export default function GalleryPage() {
     } catch (e) {
       setBell(b => ({ ...b, loading: false, err: (e as Error).message }));
     }
-  }, [bellOpen, kick, flushAll, applyNew]);
+  }, [bellOpen, notes.unread, kick, flushAll, applyNew, loadNotes]);
 
   useEffect(() => {
     if (!bellOpen) return;
@@ -749,6 +782,23 @@ export default function GalleryPage() {
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [bellOpen]);
+
+  function markNotesRead(ids?: string[]) {
+    setNotes(n => {
+      const items2 = n.items.map(x => (!ids || ids.includes(x.id) ? { ...x, read: true } : x));
+      return { ...n, items: items2, unread: items2.filter(x => !x.read).length };
+    });
+    fetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ids ? { ids } : {})
+    }).catch(() => {});
+  }
+
+  function onPickNote(n: Note) {
+    if (!n.read) markNotesRead([n.id]);
+    goToFile(n.fileId, n.folder);
+  }
 
   function viewNew(openId?: string) {
     setBellOpen(false);
@@ -1092,6 +1142,7 @@ export default function GalleryPage() {
   const noFolders = folder === '' && folders.length === 0 && collections.length === 0 && !isAdmin;
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
   const showNewChip = newCount > 0 || isNewView;
+  const bellCount = newCount + notes.unread;
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -1123,11 +1174,11 @@ export default function GalleryPage() {
             onClick={() => void openBell()}
             aria-expanded={bellOpen}
             aria-haspopup="dialog"
-            title={newCount ? `${newCount} new` : 'Nothing new'}
-            aria-label="New uploads"
+            title={notes.unread ? `${notes.unread} replies & mentions` : newCount ? `${newCount} new` : 'Nothing new'}
+            aria-label="Notifications"
           >
             <Bell size={16} />
-            {newCount > 0 && <span className="dot">{newCount > 99 ? '99+' : newCount}</span>}
+            {bellCount > 0 && <span className="dot">{bellCount > 99 ? '99+' : bellCount}</span>}
           </button>
           {isAdmin && (
             <Link href={openReports > 0 ? '/admin/reports' : '/admin'} className="btn btn-ic" title="Admin panel">
@@ -1183,12 +1234,17 @@ export default function GalleryPage() {
 
       {bellOpen && (
         <BellPanel
+          tab={bellTab}
+          onTab={setBellTab}
           bell={bell}
+          notes={notes}
           sinceLabel={sinceLabel}
           onClose={() => setBellOpen(false)}
           onPick={id => viewNew(id)}
           onMarkAll={() => void markAllSeen()}
           onSeeAll={() => viewNew()}
+          onPickNote={onPickNote}
+          onReadAll={() => markNotesRead()}
         />
       )}
 

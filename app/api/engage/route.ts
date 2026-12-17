@@ -3,6 +3,7 @@ import { q } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, ikx, mediaOf, isTrashPath, folderOf, errMsg, type IKFile } from '@/lib/imagekit';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
+import { notifyComment, adminNames } from '@/lib/notify';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -29,19 +30,29 @@ async function visibleFile(fileId: string, folders: string[] | null): Promise<IK
   }
 }
 
-type CRow = { id: string; username: string; body: string; created_at: string | Date };
+type CRow = { id: string; username: string; body: string; created_at: string | Date; parent_id: string | null };
 const toComment = (c: CRow, me: string) => ({
-  id: c.id, username: c.username, body: c.body, at: new Date(c.created_at).toISOString(), mine: c.username === me
+  id: c.id,
+  username: c.username,
+  body: c.body,
+  at: new Date(c.created_at).toISOString(),
+  mine: c.username === me,
+  parentId: c.parent_id
 });
 
 export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
     if (!v) return fail('unauthorized', 401);
+    const sp = new URL(req.url).searchParams;
+
+    // names offered when someone types "@": the admin (commenters come from the thread itself)
+    if (sp.get('people') === '1') {
+      return NextResponse.json({ admins: adminNames() }, noStore);
+    }
+
     if (!process.env.DATABASE_URL) return NextResponse.json({ comments: [], disliked: false, muted: false }, noStore);
     await ensureEngageTables();
-
-    const sp = new URL(req.url).searchParams;
 
     if (sp.get('mine') === '1') {
       const rows = await q<{ file_id: string }>`
@@ -56,7 +67,7 @@ export async function GET(req: NextRequest) {
     if (v.folders && !(await visibleFile(fileId, v.folders))) return fail('File not found', 404);
 
     const comments = await q<CRow>`
-      SELECT id::text AS id, username, body, created_at
+      SELECT id::text AS id, username, body, created_at, parent_id::text AS parent_id
         FROM comments
        WHERE file_id = ${fileId} AND deleted_at IS NULL
        ORDER BY created_at ASC
@@ -104,7 +115,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ disliked: false }, noStore);
     }
 
-    /* new comment */
+    /* new comment, or a reply */
     if (op === 'comment') {
       const fileId = String(body?.fileId ?? '');
       if (!ID_RE.test(fileId)) return fail('Bad file');
@@ -123,10 +134,33 @@ export async function POST(req: NextRequest) {
       const d = await visibleFile(fileId, v.folders ?? null);
       if (!d) return fail('File not found', 404);
 
+      // replies hang off the first comment of the thread; the person answered still gets told
+      let rootId: string | null = null;
+      let replyTo: string | null = null;
+      const parentRaw = body?.parentId == null ? '' : String(body.parentId);
+      if (parentRaw) {
+        if (!/^\d+$/.test(parentRaw)) return fail('Bad reply');
+        const [p] = await q<{ id: string; username: string; parent_id: string | null }>`
+          SELECT id::text AS id, username, parent_id::text AS parent_id FROM comments
+           WHERE id = ${parentRaw}::bigint AND file_id = ${fileId} AND deleted_at IS NULL`;
+        if (!p) return fail('That comment is gone', 404);
+        rootId = p.parent_id ?? p.id;
+        replyTo = p.username;
+      }
+
       const [row] = await q<CRow>`
-        INSERT INTO comments (file_id, username, body, folder, media)
-        VALUES (${fileId}, ${v.username}, ${text}, ${folderLabel(d.filePath)}, ${mediaOf(d)})
-        RETURNING id::text AS id, username, body, created_at`;
+        INSERT INTO comments (file_id, username, body, folder, media, parent_id)
+        VALUES (${fileId}, ${v.username}, ${text}, ${folderLabel(d.filePath)}, ${mediaOf(d)}, ${rootId}::bigint)
+        RETURNING id::text AS id, username, body, created_at, parent_id::text AS parent_id`;
+
+      try {
+        await notifyComment({
+          actor: v.username, fileId, filePath: d.filePath, media: mediaOf(d),
+          commentId: row.id, text, replyTo
+        });
+      } catch (e) {
+        console.warn('[notify]', e);
+      }
       return NextResponse.json({ comment: toComment(row, v.username) }, noStore);
     }
 
@@ -139,6 +173,7 @@ export async function POST(req: NextRequest) {
       if (!row) return fail('Comment not found', 404);
       if (!isAdmin && row.username !== v.username) return fail('forbidden', 403);
       await q`UPDATE comments SET deleted_at = now(), deleted_by = ${v.username} WHERE id = ${id}::bigint`;
+      await q`DELETE FROM notifications WHERE comment_id = ${id}::bigint`;
       if (isAdmin && row.username !== v.username) {
         await logEvent({
           actor: v.username, action: 'comment_delete', target: row.username,

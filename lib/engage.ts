@@ -2,7 +2,7 @@ import { q, ensureSchema } from './db';
 
 let ready = false;
 
-/** Dislikes, comments, comment mutes, and a small cache of where each file lives. */
+/** Dislikes, comments (with replies), comment mutes, notifications, and a cache of where each file lives. */
 export async function ensureEngageTables(): Promise<void> {
   if (ready) return;
   await ensureSchema();
@@ -28,6 +28,8 @@ export async function ensureEngageTables(): Promise<void> {
       deleted_at TIMESTAMPTZ,
       deleted_by TEXT
     )`;
+  // a reply points at the first comment of its thread
+  await q`ALTER TABLE comments ADD COLUMN IF NOT EXISTS parent_id BIGINT`;
   await q`CREATE INDEX IF NOT EXISTS comments_file ON comments (file_id, created_at)`;
   await q`CREATE INDEX IF NOT EXISTS comments_user ON comments (username, created_at DESC)`;
   await q`
@@ -36,6 +38,22 @@ export async function ensureEngageTables(): Promise<void> {
       muted_by TEXT,
       muted_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  // replies and @mentions waiting in someone's bell (username stored lower-case)
+  await q`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id         BIGSERIAL PRIMARY KEY,
+      username   TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      actor      TEXT,
+      file_id    TEXT,
+      file_path  TEXT,
+      media      TEXT,
+      comment_id BIGINT,
+      snippet    TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      read_at    TIMESTAMPTZ
+    )`;
+  await q`CREATE INDEX IF NOT EXISTS notifications_user ON notifications (username, created_at DESC)`;
   // folder + kind per file, so taste can be worked out over the whole history
   await q`
     CREATE TABLE IF NOT EXISTS file_meta (

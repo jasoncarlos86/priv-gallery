@@ -1,4 +1,4 @@
-/* Lightbox: dislike button state, the side drawer, and the docked desktop layout. */
+/* Lightbox: dislike button state, the side drawer, threads, mentions and the docked desktop layout. */
 .lb-icon .cnt { font: 700 10px system-ui; margin-left: 3px; }
 .lb-icon.with-cnt { display: inline-flex; align-items: center; padding: 0 9px; }
 .lb-icon.lb-dis-on { color: #ffb35c; background: #b3610040; }
@@ -27,22 +27,38 @@
 }
 .cmts-empty { font-size: 13px; opacity: .6; text-align: center; margin-top: 20px; }
 .cmt { display: grid; gap: 3px; font-size: 13px; }
+.cmt.reply { margin: -4px 0 0 16px; padding-left: 10px; border-left: 2px solid #ffffff14; }
 .cmt .who { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
 .cmt .who b { font-weight: 600; }
 .cmt .who .me { color: #79b8ff; }
 .cmt .body { white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+.cmt .mention { color: #79b8ff; font-weight: 600; }
 .cmt .acts { display: flex; gap: 12px; }
 .cmt .acts button {
   display: inline-flex; align-items: center; gap: 4px;
   background: none; border: 0; padding: 0; color: #888; font-size: 11px; cursor: pointer;
 }
-.cmt .acts button:hover { color: #ff9b93; }
+.cmt .acts button:hover { color: #ddd; }
+.cmt .acts button.danger:hover { color: #ff9b93; }
 .cmts-note { padding: 8px 12px; font-size: 12px; color: #e3b341; border-top: 1px solid #ffffff12; }
+
+.cmts-replying {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px 0;
+  font-size: 12px; color: #9ab;
+}
+.cmts-replying button {
+  margin-left: auto; display: grid; place-items: center; width: 22px; height: 22px;
+  border: 0; border-radius: 6px; background: transparent; color: #aaa; cursor: pointer;
+}
+.cmts-replying button:hover { background: #ffffff14; color: #fff; }
+
 .cmts-form {
+  position: relative;
   display: flex; gap: 8px; align-items: flex-end;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   border-top: 1px solid #ffffff12;
 }
+.cmts-replying + .cmts-form { border-top: 0; padding-top: 6px; }
 .cmts-form textarea {
   flex: 1; resize: none; min-height: 40px; max-height: 120px; padding: 9px 11px;
   border-radius: 10px; border: 1px solid #3a3a3a; background: #0f0f0f; color: #eee; font: 14px system-ui;
@@ -52,6 +68,23 @@
   border: 0; border-radius: 10px; background: #1f6feb; color: #fff; cursor: pointer;
 }
 .cmts-form .send:disabled { opacity: .45; cursor: default; }
+
+/* @name suggestions, just above the text box */
+.mention-pop {
+  position: absolute; left: 12px; bottom: calc(100% - 4px); z-index: 2;
+  min-width: 180px; max-width: calc(100% - 24px);
+  display: grid; padding: 4px; border-radius: 10px;
+  background: #1c1c1c; border: 1px solid #333; box-shadow: 0 8px 24px #0008;
+}
+.mention-pop button {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 0; border-radius: 7px;
+  background: transparent; color: #ddd; font: 13px system-ui; text-align: left; cursor: pointer;
+}
+.mention-pop button:hover, .mention-pop button.on { background: #1f6feb33; color: #fff; }
+.mention-pop .av {
+  width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  background: linear-gradient(135deg, #1f6feb, #a371f7); color: #fff; font: 700 10px system-ui;
+}
 
 /* phones: the drawer is a bottom sheet */
 @media (max-width: 640px) {
