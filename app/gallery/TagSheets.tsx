@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, X, Hash, Tags } from 'lucide-react';
 import type { Tag } from './types';
 
-type T = { id: string; name: string };
+type T = { id: string; name: string; source?: string };
 
 async function post<R = Record<string, unknown>>(body: Record<string, unknown>): Promise<R> {
   const r = await fetch('/api/tags', {
@@ -99,7 +99,12 @@ export function TagStrip({ fileId, isAdmin, onTag }: {
   return (
     <div className="lb-tags" onClick={e => e.stopPropagation()}>
       {tags.map(t => (
-        <span key={t.id} className="tagchip">
+        <span
+          key={t.id}
+          className="tagchip"
+          style={t.source === 'auto' ? { borderStyle: 'dashed', opacity: 0.85 } : undefined}
+          title={t.source === 'auto' ? 'Added automatically' : undefined}
+        >
           <button className="tc-name" onClick={() => onTag(t)} title={`Everything tagged #${t.name}`}>
             <Hash size={11} />{t.name}
           </button>

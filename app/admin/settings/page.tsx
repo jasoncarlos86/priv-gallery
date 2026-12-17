@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ScanSearch } from 'lucide-react';
 import FoldersPanel from '../_lib/folders-panel';
 import TagsPanel from '../_lib/tags-panel';
+import AutoTagPanel from '../_lib/autotag-panel';
 import TrashPanel from '../_lib/trash-panel';
 import ArchivePanel from '../_lib/archive-panel';
 import AutoCleanPanel from '../_lib/autoclean-panel';
@@ -12,10 +13,11 @@ import PostersPanel from '../_lib/posters-panel';
 import BackupPanel from '../_lib/backup-panel';
 import UsagePanel from '../_lib/usage-panel';
 
-type Tab = 'folders' | 'tags' | 'trash' | 'archive' | 'autoclean' | 'thumbnails' | 'backup' | 'usage';
+type Tab = 'folders' | 'tags' | 'autotag' | 'trash' | 'archive' | 'autoclean' | 'thumbnails' | 'backup' | 'usage';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'folders', label: 'Folders' },
   { key: 'tags', label: 'Tags' },
+  { key: 'autotag', label: 'Auto-tag' },
   { key: 'trash', label: 'Trash' },
   { key: 'archive', label: 'Archive' },
   { key: 'autoclean', label: 'Auto-clean' },
@@ -57,6 +59,7 @@ export default function SettingsPage() {
 
       {tab === 'folders' && <FoldersPanel />}
       {tab === 'tags' && <TagsPanel />}
+      {tab === 'autotag' && <AutoTagPanel />}
       {tab === 'trash' && <TrashPanel />}
       {tab === 'archive' && <ArchivePanel />}
       {tab === 'autoclean' && <AutoCleanPanel />}

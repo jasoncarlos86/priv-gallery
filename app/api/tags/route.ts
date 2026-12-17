@@ -30,11 +30,11 @@ export async function GET(req: NextRequest) {
     const fileId = sp.get('fileId') || '';
     if (fileId) {
       if (!ID_RE.test(fileId)) return fail('Bad file');
-      const rows = await q<{ id: string; name: string }>`
-        SELECT t.id::text AS id, t.name
+      const rows = await q<{ id: string; name: string; source: string }>`
+        SELECT t.id::text AS id, t.name, ft.source
           FROM file_tags ft JOIN tags t ON t.id = ft.tag_id
          WHERE ft.file_id = ${fileId}
-         ORDER BY t.name`;
+         ORDER BY ft.source DESC, t.name`;
       return NextResponse.json({ tags: rows }, noStore);
     }
 
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
       .filter((x): x is string => typeof x === 'string' && ID_RE.test(x)))].slice(0, 200);
     const tagId = String(body?.tagId ?? '');
 
-    /* put tags (new or existing) on files */
+    /* put tags (new or existing) on files — a person's choice always counts as manual */
     if (op === 'add') {
       const names = [...new Set((Array.isArray(body?.names) ? body!.names : [])
         .map(n => cleanTag(String(n))).filter(Boolean))].slice(0, 10);
@@ -104,8 +104,8 @@ export async function POST(req: NextRequest) {
 
       for (const t of tags) {
         await q`
-          INSERT INTO file_tags (tag_id, file_id, file_path, file_name, media, width, height, size, created)
-          SELECT ${t.id}::bigint, f.id, f.p, f.n, f.m, f.w, f.h, f.s, f.c
+          INSERT INTO file_tags (tag_id, file_id, file_path, file_name, media, width, height, size, created, source)
+          SELECT ${t.id}::bigint, f.id, f.p, f.n, f.m, f.w, f.h, f.s, f.c, 'manual'
             FROM unnest(
               ${files.map(f => f.fileId)}::text[],
               ${files.map(f => f.filePath)}::text[],
@@ -117,7 +117,10 @@ export async function POST(req: NextRequest) {
               ${files.map(f => f.createdAt ?? null)}::timestamptz[]
             ) AS f(id, p, n, m, w, h, s, c)
           ON CONFLICT (tag_id, file_id) DO UPDATE
-             SET file_path = EXCLUDED.file_path, file_name = EXCLUDED.file_name`;
+             SET file_path = EXCLUDED.file_path, file_name = EXCLUDED.file_name, source = 'manual'`;
+        await q`
+          DELETE FROM autotag_rejects
+           WHERE tag_id = ${t.id}::bigint AND file_id = ANY(${files.map(f => f.fileId)}::text[])`;
       }
       await logEvent({
         actor: v.username, action: 'tag_add', target: names.map(n => `#${n}`).join(' '),
@@ -126,8 +129,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, tags }, noStore);
     }
 
+    /* take a tag off — if the auto-tagger put it there, it won't put it back */
     if (op === 'remove') {
       if (!/^\d+$/.test(tagId) || !fileIds.length) return fail('Bad request');
+      await q`
+        INSERT INTO autotag_rejects (file_id, tag_id)
+        SELECT file_id, tag_id FROM file_tags
+         WHERE tag_id = ${tagId}::bigint AND file_id = ANY(${fileIds}::text[]) AND source = 'auto'
+        ON CONFLICT DO NOTHING`;
       await q`DELETE FROM file_tags WHERE tag_id = ${tagId}::bigint AND file_id = ANY(${fileIds}::text[])`;
       return NextResponse.json({ ok: true }, noStore);
     }
