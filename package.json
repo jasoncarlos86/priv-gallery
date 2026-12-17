@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
-    "imagekit": "^5.2.0",
+    "@imagekit/nodejs": "^7.15.0",
     "jose": "^5.9.6",
     "next": "^15.0.0",
     "react": "^18.3.1",

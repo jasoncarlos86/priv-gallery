@@ -1,5 +1,6 @@
-import { createHash } from 'crypto';
-import ImageKit from 'imagekit';
+import { createHash, createHmac, randomUUID } from 'crypto';
+import IKSdk from '@imagekit/nodejs';
+import type ImageKit from 'imagekit'; // the shape the rest of the gallery expects (types/imagekit.d.ts)
 
 export const TRASH = '/_trash';
 export const ARCHIVE = '/_archive';
@@ -20,19 +21,145 @@ export type IKFile = {
   createdAt?: string;
 };
 
+/* ======================================================================
+   The ImageKit client.
+   Links (plain and signed) come from the official @imagekit/nodejs package.
+   Everything else talks to ImageKit's REST API directly — the same calls
+   the old "imagekit" package made — so the rest of the gallery doesn't change.
+   ====================================================================== */
+
+type Tr = Record<string, string>[];
+type Query = Record<string, unknown>;
+
+const API = 'https://api.imagekit.io';
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** "320" → 320 (the new link builder prefers numbers); anything else as given. */
+function normTr(tr?: Tr) {
+  return tr?.map(step =>
+    Object.fromEntries(Object.entries(step).map(([k, v]) => [k, /^\d+(\.\d+)?$/.test(String(v)) ? Number(v) : v]))
+  );
+}
+
+class ImageKitClient {
+  private readonly auth: string;
+  private readonly sdk: IKSdk;
+
+  constructor(private readonly privateKey: string, private readonly urlEndpoint: string) {
+    this.auth = `Basic ${Buffer.from(`${privateKey}:`).toString('base64')}`;
+    this.sdk = new IKSdk({ privateKey });
+  }
+
+  /** One REST call. Busy (429) and server (5xx) answers are tried again twice. */
+  private async call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, o: { query?: Query; body?: unknown } = {}): Promise<T> {
+    const u = new URL(API + path);
+    for (const [k, v] of Object.entries(o.query ?? {})) {
+      if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, String(v));
+    }
+    const init: RequestInit = {
+      method,
+      headers: {
+        Authorization: this.auth,
+        Accept: 'application/json',
+        ...(o.body !== undefined ? { 'Content-Type': 'application/json' } : {})
+      },
+      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+      cache: 'no-store'
+    };
+
+    for (let attempt = 0; ; attempt++) {
+      const r = await fetch(u, init);
+      if ((r.status === 429 || r.status >= 500) && attempt < 2) {
+        await pause(600 * (attempt + 1));
+        continue;
+      }
+      const text = await r.text();
+      let data: unknown = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      if (!r.ok) {
+        const msg = data && typeof data === 'object' && 'message' in data
+          ? String((data as { message: unknown }).message)
+          : `ImageKit error ${r.status}`;
+        throw Object.assign(new Error(msg), { status: r.status });
+      }
+      return data as T;
+    }
+  }
+
+  /* ---- what the old package offered, by the same names ---- */
+
+  listFiles(options: Query) {
+    return this.call<unknown[]>('GET', '/v1/files', { query: options });
+  }
+
+  getFileDetails(fileId: string) {
+    return this.call('GET', `/v1/files/${encodeURIComponent(fileId)}/details`);
+  }
+
+  moveFile(o: { sourceFilePath: string; destinationPath: string }) {
+    return this.call('POST', '/v1/files/move', { body: o });
+  }
+
+  renameFile(o: { filePath: string; newFileName: string; purgeCache?: boolean }) {
+    return this.call('PUT', '/v1/files/rename', { body: o });
+  }
+
+  createFolder(o: { folderName: string; parentFolderPath: string }) {
+    return this.call('POST', '/v1/folder', { body: o });
+  }
+
+  deleteFolder(folderPath: string) {
+    return this.call('DELETE', '/v1/folder', { body: { folderPath } });
+  }
+
+  deleteFile(fileId: string) {
+    return this.call('DELETE', `/v1/files/${encodeURIComponent(fileId)}`);
+  }
+
+  purgeCache(url: string) {
+    return this.call('POST', '/v1/files/purge', { body: { url } });
+  }
+
+  /** For browser uploads: a one-time token, valid 30 minutes, signed with the private key. */
+  getAuthenticationParameters(token?: string, expire?: number) {
+    const t = token || randomUUID();
+    const e = expire || Math.floor(Date.now() / 1000) + 1800;
+    return { token: t, expire: e, signature: createHmac('sha1', this.privateKey).update(`${t}${e}`).digest('hex') };
+  }
+
+  /** A delivery link — signed and expiring when asked. */
+  url(o: { path?: string; src?: string; transformation?: Tr; signed?: boolean; expireSeconds?: number }): string {
+    return this.sdk.helper.buildSrc({
+      urlEndpoint: this.urlEndpoint,
+      src: o.path ?? o.src ?? '',
+      ...(o.transformation ? { transformation: normTr(o.transformation) } : {}),
+      ...(o.signed ? { signed: true, ...(o.expireSeconds ? { expiresIn: o.expireSeconds } : {}) } : {})
+    } as never) as string;
+  }
+}
+
+/** Anything the gallery asks for that isn't built above fails loudly, by name. */
+function guarded(c: ImageKitClient): ImageKit {
+  return new Proxy(c, {
+    get(t, prop, recv) {
+      if (typeof prop !== 'string' || prop === 'then' || prop in t) return Reflect.get(t, prop, recv);
+      return () => Promise.reject(new Error(`ImageKit: "${prop}" isn't supported yet — tell Claude which page showed this`));
+    }
+  }) as unknown as ImageKit;
+}
+
 let cached: ImageKit | null = null;
 
 export function ikClient(): ImageKit | null {
   if (cached) return cached;
-  const publicKey = process.env.IMAGEKIT_PUBLIC_KEY;
   const privateKey = process.env.IMAGEKIT_PRIVATE_KEY;
   const urlEndpoint = process.env.IMAGEKIT_URL_ENDPOINT;
-  if (!publicKey || !privateKey || !urlEndpoint) return null;
-  cached = new ImageKit({ publicKey, privateKey, urlEndpoint });
+  if (!process.env.IMAGEKIT_PUBLIC_KEY || !privateKey || !urlEndpoint) return null;
+  cached = guarded(new ImageKitClient(privateKey, urlEndpoint));
   return cached;
 }
 
-/** Loosely typed handle for calls whose SDK typings vary between versions. */
+/** Loosely typed handle for the calls beyond listing files and building links. */
 export type IKExtra = {
   getFileDetails(fileId: string): Promise<unknown>;
   moveFile(opts: { sourceFilePath: string; destinationPath: string }): Promise<unknown>;
@@ -47,6 +174,8 @@ export const ikx = (ik: ImageKit) => ik as unknown as IKExtra;
 
 export const errMsg = (e: unknown): string =>
   e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : 'failed';
+
+/* ---------------- files and folders ---------------- */
 
 const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i;
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|ogv)$/i;
@@ -109,8 +238,6 @@ function expireSeconds(): number {
   const end = (Math.floor(now / block) + 2) * block;
   return end - now;
 }
-
-type Tr = Record<string, string>[];
 
 /** A signed, expiring ImageKit URL for a path. */
 export function signedUrl(ik: ImageKit, path: string, transformation?: Tr): string {
