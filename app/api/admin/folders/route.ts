@@ -4,7 +4,8 @@ import { getViewer, parseFolders } from '@/lib/users';
 import { ikClient, ikx, cleanPath, isTrashPath, errMsg, type IKFile } from '@/lib/imagekit';
 import { isValidFolderName, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { invalidateCounts } from '@/lib/counts';
-import { ensureLockTables, allLocks } from '@/lib/locks';
+import { ensureLockTables, allLocks, upcoming } from '@/lib/locks';
+import { ensureTagTables } from '@/lib/tags';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -39,18 +40,23 @@ export async function GET(req: NextRequest) {
     const raw = (await ik.listFiles({
       path: root || '/', type: 'folder', limit: 100, sort: 'ASC_NAME'
     } as never)) as unknown as IKFile[];
-    const locked = new Set(process.env.DATABASE_URL ? await allLocks().catch(() => []) : []);
+    const db = !!process.env.DATABASE_URL;
+    const locked = new Set(db ? await allLocks().catch(() => []) : []);
+    const waits = new Map((db ? await upcoming().catch(() => []) : []).map(w => [w.path, w]));
 
     const folders = raw
       .filter(f => f.type === 'folder')
       .map(f => {
         const path = cleanPath(f.folderPath || `${root}/${f.name}`);
+        const w = waits.get(path);
         return {
           name: f.name,
           path,
           valid: isValidFolderPath(path),
           suggestion: safeFolderName(f.name),
-          locked: locked.has(path)
+          locked: locked.has(path),
+          opensAt: w?.opensAt ?? null,
+          hiddenUntil: !!w?.hidden
         };
       })
       .filter(f => !isTrashPath(f.path));
@@ -150,10 +156,16 @@ export async function POST(req: NextRequest) {
           UPDATE fav_items
              SET file_path = ${toPath}::text || substr(file_path, ${from.length + 1}::int)
            WHERE starts_with(file_path, ${from + '/'}::text)`;
-        // a locked folder stays locked under its new name
+        // locks, schedules and tags follow the new name
         await ensureLockTables();
         await q`UPDATE folder_locks SET path = ${toPath} WHERE path = ${from}`;
         await q`UPDATE folder_grants SET path = ${toPath} WHERE path = ${from}`;
+        await q`UPDATE folder_schedules SET path = ${toPath} WHERE path = ${from}`;
+        await ensureTagTables();
+        await q`
+          UPDATE file_tags
+             SET file_path = ${toPath}::text || substr(file_path, ${from.length + 1}::int)
+           WHERE starts_with(file_path, ${from + '/'}::text)`;
       }
 
       await invalidateCounts();

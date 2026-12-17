@@ -4,16 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
 import {
-  type Item, type VItem, type Folder, type Collection, type Kind, type Sort, type View, type Me,
+  type Item, type VItem, type Folder, type Collection, type Tag, type Kind, type Sort, type View, type Me,
   type Restore, type BellState, type NewResp,
   NEW, PAGE, AHEAD, RESTORE_CAP, HEARTBEAT, MIN_CHECK_GAP, STALE_MS,
   KINDS, KIND_KEYS, SORT_LABELS, SORT_KEYS, NOUN,
-  isKind, isSort, favIdOf, canOpen, bareUrl, remember, writeUrl, watermark, pauseAll
+  isKind, isSort, favIdOf, canOpen, isWaiting, fmtOpens, bareUrl, remember, writeUrl, watermark, pauseAll
 } from './types';
 import Masonry from './Masonry';
 import Tile from './Tile';
@@ -27,10 +27,13 @@ import ReportSheet from './ReportSheet';
 import SaveSheet, { type SaveResult } from './SaveSheet';
 import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
+import { BulkTagSheet, loadAllTags } from './TagSheets';
 
-/** A search is shown like a folder whose key is "q:<text>". */
+/** A search is shown like a folder whose key is "q:<text>"; a tag like "tag:<id>". */
 const SEARCH = 'q:';
+const TAG = 'tag:';
 const isSearchKey = (f: string | null): f is string => !!f && f.startsWith(SEARCH);
+const isTagKey = (f: string | null): f is string => !!f && f.startsWith(TAG);
 
 function monthLabel(ym: string): string {
   const d = new Date(`${ym}-01T12:00:00`);
@@ -41,6 +44,7 @@ export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
   const [favIds, setFavIds] = useState<Set<string>>(new Set());
   const [folder, setFolder] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>('all');
@@ -67,6 +71,7 @@ export default function GalleryPage() {
   const [delErr, setDelErr] = useState('');
   const [linkFor, setLinkFor] = useState<Item[] | null>(null);
   const [moveFor, setMoveFor] = useState<string[] | null>(null);
+  const [tagFor, setTagFor] = useState<string[] | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [unlockFor, setUnlockFor] = useState<Folder | null>(null);
@@ -95,12 +100,15 @@ export default function GalleryPage() {
   const favId = favIdOf(folder);
   const isNewView = folder === NEW;
   const isSearch = isSearchKey(folder);
+  const isTagView = isTagKey(folder);
   const searchText = isSearch ? (folder as string).slice(SEARCH.length) : '';
+  const currentTag = isTagView ? tags.find(t => t.id === (folder as string).slice(TAG.length)) || null : null;
   const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
   const currentId = open !== null ? items[open]?.id : undefined;
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
+  const isPlainFolder = folder !== null && !isNewView && !favId && !isSearch && !isTagView;
 
   const isNewItem = useCallback((it: Item) => {
     if (seenIds.has(it.id)) return false;
@@ -157,6 +165,7 @@ export default function GalleryPage() {
     setSaveFor(null);
     setLinkFor(null);
     setMoveFor(null);
+    setTagFor(null);
     setUnlockFor(null);
     setBellOpen(false);
     setUploadOpen(false);
@@ -256,6 +265,14 @@ export default function GalleryPage() {
       .catch(() => {});
   }, []);
   useEffect(() => { loadFavIds(); }, [loadFavIds]);
+
+  /* ================= tags ================= */
+  const loadTags = useCallback(() => { void loadAllTags(true).then(setTags); }, []);
+  useEffect(() => {
+    loadTags();
+    window.addEventListener('gallery:tags', loadTags);
+    return () => window.removeEventListener('gallery:tags', loadTags);
+  }, [loadTags]);
 
   /* ================= what's new + replies & mentions ================= */
   const applyNew = useCallback((d: NewResp) => {
@@ -478,6 +495,7 @@ export default function GalleryPage() {
   /** Where to land: the asked-for place if it opens, else the first folder that does. */
   const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
     if (isSearchKey(want) && want.length > SEARCH.length + 1) return want;
+    if (isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
     const valid = new Set([NEW, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
@@ -534,6 +552,7 @@ export default function GalleryPage() {
       let url: string;
       if (q.folder === NEW) url = `/api/whatsnew?items=1&${qs}`;
       else if (isSearchKey(q.folder)) { qs.set('q', q.folder.slice(SEARCH.length)); url = `/api/search?${qs}`; }
+      else if (isTagKey(q.folder)) { qs.set('tag', q.folder.slice(TAG.length)); url = `/api/tags/items?${qs}`; }
       else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
       else { if (q.folder) qs.set('folder', q.folder); url = `/api/images?${qs}`; }
 
@@ -625,6 +644,8 @@ export default function GalleryPage() {
     if (folder === NEW) countUrl = `/api/whatsnew?kind=${kind}`;
     else if (isSearchKey(folder)) {
       countUrl = `/api/search?${new URLSearchParams({ count: '1', kind, q: folder.slice(SEARCH.length) })}`;
+    } else if (isTagKey(folder)) {
+      countUrl = `/api/tags/items?${new URLSearchParams({ count: '1', kind, tag: folder.slice(TAG.length) })}`;
     } else {
       const qs = new URLSearchParams({ count: '1', kind });
       if (fid) qs.set('list', fid);
@@ -754,6 +775,13 @@ export default function GalleryPage() {
     const target = folderPath && folderPath !== '/' ? folderPath : '';
     if (folder === target) setReloadTick(t => t + 1);
     else setFolder(target);
+  }
+
+  /** A tag in the viewer was clicked: leave the viewer and show everything with that tag. */
+  function showTag(t: { id: string; name: string }) {
+    lbPushedRef.current = false;
+    setOpen(null);
+    setFolder(TAG + t.id);
   }
 
   /* ---------------- bell panel ---------------- */
@@ -932,11 +960,18 @@ export default function GalleryPage() {
 
   function onMoved(ids: string[], to: string) {
     setMoveFor(null);
-    const inFolder = folder !== null && folder !== NEW && !favIdOf(folder) && !isSearchKey(folder);
-    if (inFolder && to !== folder) dropItems(new Set(ids));
+    if (isPlainFolder && to !== folder) dropItems(new Set(ids));
     exitSelect();
     setToast(`Moved ${ids.length} to ${to.split('/').pop() || 'root'}`);
     void reloadFolders();
+  }
+
+  function onTagged(names: string[]) {
+    const n = tagFor?.length ?? 0;
+    setTagFor(null);
+    exitSelect();
+    setToast(`Tagged ${n} with ${names.map(x => `#${x}`).join(' ')}`);
+    loadTags();
   }
 
   async function doDelete(ids: string[]) {
@@ -1095,16 +1130,17 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
-  /** Go into a folder or collection — or ask for a locked folder's code. */
-  function pickFolder(path: string) {
-    const f = folders.find(x => x.path === path);
+  /** Go into a folder, collection or tag — or explain why a folder won't open yet. */
+  function pickFolder(key: string) {
+    const f = folders.find(x => x.path === key);
+    if (f && isWaiting(f)) { setToast(`“${f.name}” opens ${fmtOpens(f.opensAt as string)}`); return; }
     if (f && !canOpen(f)) { setUnlockFor(f); return; }
-    setFolder(path);
+    setFolder(key);
   }
 
   /* ---------------- month headings (only where dates mean something) ---------------- */
   const groups = useMemo(() => {
-    const dated = !favId && (sort === 'newest' || sort === 'oldest');
+    const dated = !favId && (sort === 'newest' || sort === 'oldest' || isTagView);
     if (!dated) return [{ key: 'all', label: '', start: 0, items }];
     const out: { key: string; label: string; start: number; items: Item[] }[] = [];
     items.forEach((it, i) => {
@@ -1114,7 +1150,7 @@ export default function GalleryPage() {
       else out.push({ key: ym, label: ym === 'undated' ? 'Undated' : monthLabel(ym), start: i, items: [it] });
     });
     return out;
-  }, [items, favId, sort]);
+  }, [items, favId, sort, isTagView]);
 
   if (ended) {
     return (
@@ -1143,6 +1179,7 @@ export default function GalleryPage() {
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
   const showNewChip = newCount > 0 || isNewView;
   const bellCount = newCount + notes.unread;
+  const fixedOrder = isNewView || isSearch || isTagView;
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -1194,6 +1231,7 @@ export default function GalleryPage() {
         <FolderBar
           folders={folders}
           collections={collections}
+          tags={tags}
           current={folder}
           newCount={newCount}
           showNew={showNewChip}
@@ -1208,7 +1246,7 @@ export default function GalleryPage() {
               <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
             ))}
           </div>
-          {!isNewView && !isSearch && (
+          {!fixedOrder && (
             <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
               {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
                 <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
@@ -1225,7 +1263,7 @@ export default function GalleryPage() {
           </div>
           {isAdmin && !selecting && (
             <>
-              {!favId && !isSearch && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
+              {isPlainFolder && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
               <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
             </>
           )}
@@ -1254,6 +1292,13 @@ export default function GalleryPage() {
           <span className="muted">{newCount} unopened · from every folder you can see</span>
           <span style={{ marginLeft: 'auto' }} />
           <button className="btn btn-ic" onClick={() => void markAllSeen()}><Check size={14} /> Mark all as seen</button>
+        </div>
+      )}
+
+      {isTagView && (
+        <div className="newbar">
+          <span className="nb-title"><Hash size={15} /> {currentTag ? currentTag.name : 'Tag'}</span>
+          <span className="muted">from every folder you can see</span>
         </div>
       )}
 
@@ -1291,6 +1336,7 @@ export default function GalleryPage() {
         <p className="muted" style={{ marginTop: 24 }}>
           {isNewView ? 'Nothing new right now.'
             : isSearch ? `No matches for “${searchText}”.`
+            : isTagView ? 'Nothing with this tag that you can see.'
             : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
             : `No ${noun} in this folder.`}
         </p>
@@ -1314,6 +1360,14 @@ export default function GalleryPage() {
           <span className="grow" />
           <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>All {items.length}</button>
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
+          <button
+            className="btn btn-ic"
+            disabled={!selected.size || selected.size > 200}
+            title={selected.size > 200 ? 'Up to 200 at a time' : 'Tag the selected files'}
+            onClick={() => setTagFor([...selected])}
+          >
+            <Tags size={14} /> Tag…
+          </button>
           <button
             className="btn btn-ic"
             disabled={!selected.size || selected.size > 200}
@@ -1364,6 +1418,7 @@ export default function GalleryPage() {
           onTrash={() => { setDelErr(''); setConfirm({ ids: [shown.id] }); }}
           onPickVersion={v => setAlt(v.id === current.id ? null : v)}
           onVersionAction={(op, id) => void versionAction(op, id)}
+          onTag={showTag}
         />
       )}
 
@@ -1389,6 +1444,8 @@ export default function GalleryPage() {
           onMoved={onMoved}
         />
       )}
+
+      {tagFor && <BulkTagSheet ids={tagFor} onClose={() => setTagFor(null)} onDone={onTagged} />}
 
       {unlockFor && (
         <UnlockSheet

@@ -8,6 +8,7 @@ import {
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
 import Comments, { type C } from './Comments';
 import FileStats from './FileStats';
+import { TagStrip } from './TagSheets';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
@@ -60,6 +61,7 @@ export default function Lightbox(p: {
   onTrash: () => void;
   onPickVersion: (v: VItem) => void;
   onVersionAction: (op: 'primary' | 'unlink', fileId: string) => void;
+  onTag: (t: { id: string; name: string }) => void;
 }) {
   const { current, shown, alt, vItems, isAdmin, restricted } = p;
   const hasV = vItems.length > 1;
@@ -210,7 +212,7 @@ export default function Lightbox(p: {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.target as HTMLElement;
-    if (t.closest('video, audio, button, a, input, select, textarea, .vbar, .cmts')) { touch.current = null; return; }
+    if (t.closest('video, audio, button, a, input, select, textarea, .vbar, .cmts, .lb-tags')) { touch.current = null; return; }
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
   const onTouchEnd = (e: React.TouchEvent) => {
@@ -374,6 +376,8 @@ export default function Lightbox(p: {
           )}
         </div>
       )}
+
+      <TagStrip fileId={shown.id} isAdmin={isAdmin} onTag={p.onTag} />
 
       {showComments && (eng ? (
         <Comments

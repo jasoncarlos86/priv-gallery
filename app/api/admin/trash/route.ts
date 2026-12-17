@@ -50,6 +50,7 @@ async function purgeOne(ik: ImageKit, row: TrashRow): Promise<void> {
   }
   await q`DELETE FROM trash WHERE file_id = ${row.file_id}`;
   await q`DELETE FROM fav_items WHERE file_id = ${row.file_id}`; // gone for good: drop it from collections
+  try { await q`DELETE FROM file_tags WHERE file_id = ${row.file_id}`; } catch { /* no tags table yet */ }
 }
 
 async function restoreOne(ik: ImageKit, row: TrashRow): Promise<void> {

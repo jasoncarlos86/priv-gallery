@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { COOKIE, readSession } from './auth';
 import { q, ensureSchema } from './db';
-import { lockStateFor } from './locks';
+import { lockStateFor, type Waiting } from './locks';
 
 export type UserRow = {
   id: number;
@@ -24,14 +24,16 @@ export type Viewer = {
   id?: number;
   expiresAt?: string | null;
   restricted?: boolean;
-  /** What this viewer may open right now — folder access minus locked folders. Pass to canSee(). */
+  /** What this viewer may open right now — folder access minus locked/unopened folders. Pass to canSee(). */
   folders?: string[] | null;
   /** Folder access as the admin set it, ignoring locks (null = all folders). */
   baseFolders?: string[] | null;
   /** Every locked folder. */
   lockPaths?: string[];
-  /** Locked folders this viewer hasn't been let into. */
+  /** Folders this viewer can't open right now. */
   lockedOut?: string[];
+  /** Scheduled folders that haven't opened yet. */
+  waiting?: Waiting[];
 };
 
 const toIso = (v: unknown): string | null =>
@@ -124,7 +126,7 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
 
   if (s.r === 'admin') {
     return isEnvAdmin(s.u)
-      ? { username: s.u, role: 'admin', restricted: false, folders: null, baseFolders: null, lockedOut: [] }
+      ? { username: s.u, role: 'admin', restricted: false, folders: null, baseFolders: null, lockedOut: [], waiting: [] }
       : null;
   }
 
@@ -149,7 +151,8 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
     folders: locks.lockedOut.length ? withDeny(base, locks.lockedOut) : base,
     baseFolders: base,
     lockPaths: locks.lockPaths,
-    lockedOut: locks.lockedOut
+    lockedOut: locks.lockedOut,
+    waiting: locks.waiting
   };
 }
 

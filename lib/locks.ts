@@ -4,9 +4,12 @@ import { q, ensureSchema } from './db';
 export const MAX_FAILS = 5;
 export const FAIL_WINDOW_MIN = 15;
 
+/** A folder that opens to users at a set time. hidden: not even listed until then. */
+export type Waiting = { path: string; opensAt: string; hidden: boolean };
+
 let ready = false;
 
-/** Locked folders, who may open them, and wrong-code attempts. */
+/** Locked folders, who may open them, wrong-code attempts, and scheduled openings. */
 export async function ensureLockTables(): Promise<void> {
   if (ready) return;
   await ensureSchema();
@@ -38,6 +41,14 @@ export async function ensureLockTables(): Promise<void> {
       at       TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
   await q`CREATE INDEX IF NOT EXISTS lock_attempts_user_at ON lock_attempts (username, at)`;
+  await q`
+    CREATE TABLE IF NOT EXISTS folder_schedules (
+      path       TEXT PRIMARY KEY,
+      opens_at   TIMESTAMPTZ NOT NULL,
+      hidden     BOOLEAN NOT NULL DEFAULT false,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
   ready = true;
 }
 
@@ -54,17 +65,28 @@ export function codeMatches(code: string, salt: string, hash: string): boolean {
 
 export const under = (p: string, base: string) => p === base || p.startsWith(base + '/');
 
-/** Every locked folder, and the ones this user hasn't been let into. */
-export async function lockStateFor(username: string): Promise<{ lockPaths: string[]; lockedOut: string[] }> {
+/** Scheduled folders that haven't opened yet. */
+export async function upcoming(): Promise<Waiting[]> {
+  await ensureLockTables();
+  const rows = await q<{ path: string; opens_at: string | Date; hidden: boolean }>`
+    SELECT path, opens_at, hidden FROM folder_schedules WHERE opens_at > now()`;
+  return rows.map(r => ({ path: r.path, opensAt: new Date(r.opens_at).toISOString(), hidden: !!r.hidden }));
+}
+
+/**
+ * Every locked folder, the folders this user can't open right now
+ * (locked without access, or not open yet), and the ones still waiting to open.
+ */
+export async function lockStateFor(username: string): Promise<{ lockPaths: string[]; lockedOut: string[]; waiting: Waiting[] }> {
   await ensureLockTables();
   const rows = await q<{ path: string; granted: boolean }>`
     SELECT l.path, (g.username IS NOT NULL) AS granted
       FROM folder_locks l
       LEFT JOIN folder_grants g ON g.path = l.path AND g.username = ${username}`;
-  return {
-    lockPaths: rows.map(r => r.path),
-    lockedOut: rows.filter(r => !r.granted).map(r => r.path)
-  };
+  const waiting = await upcoming();
+  const out = new Set(rows.filter(r => !r.granted).map(r => r.path));
+  waiting.forEach(w => out.add(w.path));
+  return { lockPaths: rows.map(r => r.path), lockedOut: [...out], waiting };
 }
 
 export async function allLocks(): Promise<string[]> {

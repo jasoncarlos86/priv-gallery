@@ -15,15 +15,21 @@ export type Item = {
   original: string;
 };
 export type VItem = Item & { primary: boolean };
-/** locked: the folder has a code. open: this viewer may go in. cover: a small signed picture. */
+/**
+ * locked: the folder has a code. open: this viewer may go in right now.
+ * opensAt: scheduled to open then. cover: a small signed picture.
+ */
 export type Folder = {
   name: string;
   path: string;
   locked?: boolean;
   open?: boolean;
+  opensAt?: string | null;
+  hiddenUntil?: boolean;
   cover?: string;
   count?: number | null;
 };
+export type Tag = { id: string; name: string; n: number };
 export type Collection = { id: string; name: string; n: number; thumb: string; isDefault?: boolean };
 export type Kind = 'all' | 'image' | 'video' | 'audio';
 export type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
@@ -80,8 +86,14 @@ export const isKind = (v: string | null): v is Kind => !!v && (KIND_KEYS as stri
 export const isSort = (v: string | null): v is Sort => !!v && (SORT_KEYS as string[]).includes(v);
 export const favIdOf = (f: string | null): string | null => (f && f.startsWith('fav:') ? f.slice(4) : null);
 
-/** A folder this viewer can go into right now. */
-export const canOpen = (f: Folder) => !f.locked || f.open !== false;
+/** A folder this viewer can go into right now (not locked out, not waiting to open). */
+export const canOpen = (f: Folder) => f.open !== false;
+
+/** Scheduled and not open yet, for this viewer. */
+export const isWaiting = (f: Folder) => !!f.opensAt && f.open === false;
+
+export const fmtOpens = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /** The address without the signature — what cache purging expects. */
 export const bareUrl = (u: string) => u.split('?')[0];

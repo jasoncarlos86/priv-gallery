@@ -26,6 +26,7 @@ async function followMove(fileId: string, newPath: string) {
   await q`UPDATE image_hashes SET file_path = ${newPath} WHERE file_id = ${fileId}`;
   await q`UPDATE file_meta SET file_path = ${newPath}, folder = ${folderLabel(newPath)} WHERE file_id = ${fileId}`;
   try { await q`UPDATE video_sums SET file_path = ${newPath} WHERE file_id = ${fileId}`; } catch { /* table may not exist yet */ }
+  try { await q`UPDATE file_tags SET file_path = ${newPath} WHERE file_id = ${fileId}`; } catch { /* table may not exist yet */ }
 }
 
 export async function POST(req: NextRequest) {

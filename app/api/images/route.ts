@@ -3,7 +3,7 @@ import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
 import { versionInfo } from '@/lib/versions';
-import { allLocks, under } from '@/lib/locks';
+import { allLocks, upcoming, under, type Waiting } from '@/lib/locks';
 import { coversFor } from '@/lib/covers';
 
 export const runtime = 'nodejs';
@@ -24,20 +24,27 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
 export async function GET(req: NextRequest) {
   let restricted = false;
+  let isAdmin = false;
   let folders: string[] | null = null;
   let baseFolders: string[] | null = null;
   let lockPaths: string[] = [];
   let lockedOut: string[] = [];
+  let waiting: Waiting[] = [];
   try {
     const viewer = await getViewer(req);
     if (!viewer) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    isAdmin = viewer.role === 'admin';
     restricted = !!viewer.restricted;
     folders = viewer.folders ?? null;
     baseFolders = viewer.baseFolders ?? null;
     lockedOut = viewer.lockedOut ?? [];
-    lockPaths = viewer.role === 'admin'
-      ? (process.env.DATABASE_URL ? await allLocks().catch(() => []) : [])
-      : viewer.lockPaths ?? [];
+    if (isAdmin && process.env.DATABASE_URL) {
+      lockPaths = await allLocks().catch(() => []);
+      waiting = await upcoming().catch(() => []);
+    } else {
+      lockPaths = viewer.lockPaths ?? [];
+      waiting = viewer.waiting ?? [];
+    }
   } catch (e) {
     console.error('[images auth]', e);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
@@ -49,7 +56,7 @@ export async function GET(req: NextRequest) {
   const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
 
-  /* ---- folder list: what this viewer may see, locked ones marked, with a cover ---- */
+  /* ---- folder list: what this viewer may see — locked and scheduled ones marked, with a cover ---- */
   if (searchParams.get('folders') === '1') {
     try {
       const raw = (await ik.listFiles({
@@ -59,11 +66,18 @@ export async function GET(req: NextRequest) {
         .filter(f => f.type === 'folder')
         .map(f => ({ name: f.name, path: cleanPath(f.folderPath || `${root}/${f.name}`) }))
         .filter(f => !isTrashPath(f.path) && canSee(baseFolders, f.path))
-        .map(f => ({
-          ...f,
-          locked: lockPaths.some(l => under(f.path, l)),
-          open: !lockedOut.some(l => under(f.path, l))
-        }));
+        .map(f => {
+          const w = waiting.find(x => under(f.path, x.path));
+          return {
+            ...f,
+            locked: lockPaths.some(l => under(f.path, l)),
+            open: !lockedOut.some(l => under(f.path, l)),
+            opensAt: w?.opensAt ?? null,
+            hiddenUntil: !!w?.hidden
+          };
+        })
+        // "hide until it opens": users don't even see the name yet
+        .filter(f => isAdmin || !f.hiddenUntil);
 
       // closed folders get no cover — a picture from inside would give it away
       const openPaths = list.filter(f => f.open).map(f => f.path);

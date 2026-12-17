@@ -1,16 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Wand2, Lock, FolderPlus } from 'lucide-react';
+import { Wand2, Lock, FolderPlus, CalendarClock } from 'lucide-react';
 import { isValidFolderName, safeFolderName } from '@/lib/folder-names';
 import { api, sleep, ago, Sheet, genPassword } from './ui';
 
-type FRow = { name: string; path: string; valid: boolean; suggestion: string; locked: boolean };
+type FRow = {
+  name: string; path: string; valid: boolean; suggestion: string; locked: boolean;
+  opensAt: string | null; hiddenUntil: boolean;
+};
 type LockInfo = {
   path: string;
   changedAt: string;
   grants: { username: string; via: string; at: string }[];
 };
+
+const fmtWhen = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** A Date as the value a datetime-local input wants (local time, no seconds). */
+function toLocalInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
   const [rows, setRows] = useState<FRow[]>([]);
@@ -19,6 +31,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
   const [renaming, setRenaming] = useState<FRow | null>(null);
   const [fixing, setFixing] = useState<FRow | null>(null);
   const [locking, setLocking] = useState<FRow | null>(null);
+  const [scheduling, setScheduling] = useState<FRow | null>(null);
   const [creating, setCreating] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -37,6 +50,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
 
   const bad = rows.filter(r => !r.valid).length;
   const lockedCount = rows.filter(r => r.locked).length;
+  const waitingCount = rows.filter(r => r.opensAt).length;
 
   return (
     <>
@@ -44,6 +58,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
         <span className="muted">
           {rows.length} folder{rows.length === 1 ? '' : 's'}
           {lockedCount > 0 && ` · ${lockedCount} locked`}
+          {waitingCount > 0 && ` · ${waitingCount} scheduled`}
           {bad > 0 && ` · ${bad} need${bad === 1 ? 's' : ''} renaming before uploads or restores work`}
         </span>
         <span style={{ marginLeft: 'auto' }} />
@@ -52,15 +67,15 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
       </div>
 
       <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
-        <b>Lock</b> a folder with a code: people who can see it get its name with a 🔒 and must enter the code once.
-        You can also let specific people in without a code. <b>Fix file names</b> cleans names or renames files camera-style.
+        <b>Lock</b> a folder with a code, or <b>Schedule</b> it to open on its own at a set time.
+        <b> Fix file names</b> cleans names or renames files camera-style.
       </p>
 
       {bad > 0 && (
         <p className="hint">
           ImageKit only accepts letters, numbers, <code>-</code> and <code>_</code> in folder names it writes to.
           Folders with spaces or commas still show in the gallery, but nothing can be uploaded, moved or restored into them
-          until they're renamed. Renaming here moves every file across and keeps users' access, locks and collections.
+          until they're renamed. Renaming here moves every file across and keeps users' access, locks, schedules and collections.
         </p>
       )}
 
@@ -79,10 +94,18 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
                     ? <span className="pill pill-active">OK</span>
                     : <span className="pill pill-suspended">⚠ unsupported name</span>}
                   {r.locked && <span className="pill pill-vo">Locked</span>}
+                  {r.opensAt && (
+                    <span className="pill pill-vo">
+                      Opens {fmtWhen(r.opensAt)}{r.hiddenUntil ? ' · hidden' : ''}
+                    </span>
+                  )}
                 </div>
                 <div className="umeta">{r.path}</div>
               </div>
               <div className="uacts">
+                <button className={`btn btn-ic${r.opensAt ? ' btn-primary' : ''}`} onClick={() => setScheduling(r)}>
+                  <CalendarClock size={13} /> {r.opensAt ? 'Schedule' : 'Schedule'}
+                </button>
                 <button className={`btn btn-ic${r.locked ? ' btn-primary' : ''}`} onClick={() => setLocking(r)}>
                   <Lock size={13} /> {r.locked ? 'Lock settings' : 'Lock'}
                 </button>
@@ -98,6 +121,13 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
         <NewFolder
           onClose={() => setCreating(false)}
           onDone={async () => { setCreating(false); await refresh(); onChange?.(); }}
+        />
+      )}
+      {scheduling && (
+        <ScheduleSheet
+          row={scheduling}
+          onClose={() => setScheduling(null)}
+          onDone={async () => { setScheduling(null); await refresh(); onChange?.(); }}
         />
       )}
       {locking && (
@@ -116,6 +146,69 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
       )}
       {fixing && <FixNames row={fixing} onClose={() => setFixing(null)} />}
     </>
+  );
+}
+
+function ScheduleSheet({ row, onClose, onDone }: { row: FRow; onClose: () => void; onDone: () => Promise<void> }) {
+  const [when, setWhen] = useState(() =>
+    toLocalInput(row.opensAt ? new Date(row.opensAt) : new Date(Date.now() + 86_400_000))
+  );
+  const [hidden, setHidden] = useState(row.hiddenUntil);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  async function call(body: Record<string, unknown>) {
+    setBusy(true); setErr('');
+    try {
+      await api('/api/admin/schedules', { method: 'POST', body: JSON.stringify({ path: row.path, ...body }) });
+      await onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const picked = new Date(when);
+  const valid = !Number.isNaN(picked.getTime()) && picked.getTime() > Date.now() + 60_000;
+
+  return (
+    <Sheet title={`Schedule “${row.name}”`} onClose={() => { if (!busy) onClose(); }}>
+      <p className="muted" style={{ margin: '-4px 0 12px' }}>
+        Until this time, users can't open the folder. It opens on its own — nothing to press.
+        You always see it.
+      </p>
+      <div className="field">
+        <label>Opens at (your local time)</label>
+        <input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} disabled={busy} />
+        {valid && <span className="muted">{fmtWhen(picked.toISOString())}</span>}
+      </div>
+      <label className="check-row">
+        <input type="checkbox" checked={hidden} onChange={e => setHidden(e.target.checked)} disabled={busy} />
+        <span>Hide until it opens — users won't even see its name. Otherwise they see “Opens …” on its card.</span>
+      </label>
+      {err && <p className="gm-err">{err}</p>}
+      <div className="gm-acts">
+        {row.opensAt && (
+          <button
+            className="btn btn-danger"
+            style={{ marginRight: 'auto' }}
+            disabled={busy}
+            onClick={() => void call({ op: 'remove' })}
+            title="Open it to users right now"
+          >
+            Open now
+          </button>
+        )}
+        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button
+          className="btn btn-primary"
+          disabled={busy || !valid}
+          onClick={() => void call({ op: 'set', opensAt: picked.toISOString(), hidden })}
+        >
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </Sheet>
   );
 }
 

@@ -62,7 +62,7 @@
 .fc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fc-meta { font-size: 11px; opacity: .55; white-space: nowrap; }
 
-/* ---------- New + collections row ---------- */
+/* ---------- New + collections + tags row ---------- */
 .crow {
   display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;
   overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
@@ -72,6 +72,8 @@
 .crow > * { flex: 0 0 auto; }
 
 .chip svg { vertical-align: -2px; }
+.chip.tagc { color: #c7b8ff; }
+.chip.tagc[aria-pressed="true"] { background: #6e40c933; border-color: #a371f7; color: #fff; }
 
 /* ---------- search ---------- */
 .sbox {
@@ -99,6 +101,53 @@
   display: flex; align-items: baseline; gap: 8px;
 }
 
+/* ---------- tags inside the viewer ---------- */
+.lb-tags {
+  position: fixed; z-index: 4; left: 12px; bottom: calc(14px + env(safe-area-inset-bottom));
+  max-width: min(60vw, 560px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.tagchip {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px 4px 3px 9px; border-radius: 999px;
+  border: 1px solid #ffffff2a; background: #000b; color: #ddd;
+  font: 600 12px system-ui; backdrop-filter: blur(6px);
+}
+.tagchip.add { padding-right: 9px; cursor: pointer; color: #aaa; border-style: dashed; }
+.tagchip.add:hover { color: #fff; border-color: #ffffff66; }
+.tagchip .tc-name {
+  display: inline-flex; align-items: center; gap: 2px;
+  background: none; border: 0; padding: 0 4px 0 0; color: inherit; font: inherit; cursor: pointer;
+}
+.tagchip .tc-name:hover { color: #fff; }
+.tc-x {
+  display: grid; place-items: center; width: 18px; height: 18px;
+  border: 0; border-radius: 50%; background: transparent; color: #999; cursor: pointer;
+}
+.tc-x:hover { background: #ffffff1a; color: #fff; }
+.tag-add {
+  position: relative; display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 4px 2px 8px; border-radius: 999px; background: #000c; border: 1px solid #1f6feb;
+}
+.tag-add input {
+  width: 120px; border: 0; outline: none; background: transparent; color: #fff; font: 600 12px system-ui;
+}
+.tag-sug {
+  position: absolute; left: 0; bottom: calc(100% + 6px);
+  display: flex; flex-wrap: wrap; gap: 4px; width: max-content; max-width: 320px;
+  padding: 6px; border-radius: 10px; background: #1c1c1c; border: 1px solid #333;
+}
+.tag-sug button {
+  border: 0; border-radius: 999px; padding: 3px 8px; background: #6e40c92e; color: #d8cbff;
+  font: 600 12px system-ui; cursor: pointer;
+}
+.tag-sug button:hover { background: #6e40c966; color: #fff; }
+.tag-err { font-size: 12px; color: #ff9b93; }
+
+@media (min-width: 641px) {
+  .lb.lb2.has-v .lb-tags { left: 124px; }
+}
+
 @media (max-width: 640px) {
   .fcard { min-width: 0; gap: 7px; padding-right: 10px; }
   .fc-cover { width: 36px; height: 36px; border-radius: 8px; }
@@ -110,4 +159,6 @@
   .ghead > .tools::-webkit-scrollbar { display: none; }
   .ghead > .tools > * { flex: 0 0 auto; }
   .sbox { flex: 0 0 170px; }
+
+  .lb-tags { bottom: calc(64px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
 }
