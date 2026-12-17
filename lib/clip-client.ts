@@ -1,5 +1,5 @@
 /*
- * Runs the CLIP image model in the browser (admin pages only — see next.config.mjs).
+ * Runs a CLIP image model in the browser (admin pages only — see next.config.mjs).
  * Nothing leaves the device: the model is downloaded once and cached by the browser.
  */
 
@@ -16,7 +16,12 @@ type TF = {
 
 // typed as plain string so TypeScript doesn't try to resolve the URL as a package
 const CDN: string = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
-export const MODEL = 'Xenova/clip-vit-base-patch32';
+
+export const MODELS: { id: string; label: string }[] = [
+  { id: 'Xenova/clip-vit-base-patch32', label: 'Fast (B/32) · ~150 MB' },
+  { id: 'Xenova/clip-vit-base-patch16', label: 'More accurate (B/16) · ~150 MB, about 2× slower' }
+];
+export const DEFAULT_MODEL = MODELS[0].id;
 
 export type Clip = {
   texts(prompts: string[]): Promise<Float32Array[]>;
@@ -38,19 +43,23 @@ function rows(t: Tensor): Float32Array[] {
   return out;
 }
 
-let loading: Promise<Clip> | null = null;
+let tfOnce: Promise<TF> | null = null;
+const loaded = new Map<string, Promise<Clip>>();
 
-export function loadClip(onProgress?: (msg: string) => void): Promise<Clip> {
-  if (loading) return loading;
-  loading = (async () => {
+export function loadClip(model: string, onProgress?: (msg: string) => void): Promise<Clip> {
+  const hit = loaded.get(model);
+  if (hit) return hit;
+
+  const p = (async () => {
     onProgress?.('Loading the model engine…');
-    const tf = (await import(/* webpackIgnore: true */ CDN)) as TF;
+    if (!tfOnce) tfOnce = import(/* webpackIgnore: true */ CDN) as Promise<TF>;
+    const tf = await tfOnce;
     tf.env.allowLocalModels = false;
 
     const files = new Map<string, number>();
-    const progress_callback = (p: { status?: string; file?: string; progress?: number }) => {
-      if (p.status === 'progress' && p.file && typeof p.progress === 'number') {
-        files.set(p.file, p.progress);
+    const progress_callback = (e: { status?: string; file?: string; progress?: number }) => {
+      if (e.status === 'progress' && e.file && typeof e.progress === 'number') {
+        files.set(e.file, e.progress);
         const avg = [...files.values()].reduce((a, b) => a + b, 0) / files.size;
         onProgress?.(`Downloading the model… ${Math.round(avg)}% (only the first time)`);
       }
@@ -58,18 +67,23 @@ export function loadClip(onProgress?: (msg: string) => void): Promise<Clip> {
     const o = { progress_callback };
 
     const [tok, proc, textModel, visionModel] = await Promise.all([
-      tf.AutoTokenizer.from_pretrained(MODEL, o),
-      tf.AutoProcessor.from_pretrained(MODEL, o),
-      tf.CLIPTextModelWithProjection.from_pretrained(MODEL, o),
-      tf.CLIPVisionModelWithProjection.from_pretrained(MODEL, o)
+      tf.AutoTokenizer.from_pretrained(model, o),
+      tf.AutoProcessor.from_pretrained(model, o),
+      tf.CLIPTextModelWithProjection.from_pretrained(model, o),
+      tf.CLIPVisionModelWithProjection.from_pretrained(model, o)
     ]);
     onProgress?.('Model ready');
 
     return {
       async texts(prompts: string[]) {
-        const inputs = tok(prompts, { padding: true, truncation: true });
-        const { text_embeds } = await textModel(inputs);
-        return rows(text_embeds);
+        const out: Float32Array[] = [];
+        // in small batches, so a long label list doesn't run out of memory
+        for (let i = 0; i < prompts.length; i += 16) {
+          const inputs = tok(prompts.slice(i, i + 16), { padding: true, truncation: true });
+          const { text_embeds } = await textModel(inputs);
+          out.push(...rows(text_embeds));
+        }
+        return out;
       },
       async image(url: string) {
         const img = await tf.RawImage.read(url);
@@ -78,6 +92,8 @@ export function loadClip(onProgress?: (msg: string) => void): Promise<Clip> {
         return rows(image_embeds)[0];
       }
     };
-  })().catch(e => { loading = null; throw e; });
-  return loading;
+  })().catch(e => { loaded.delete(model); tfOnce = null; throw e; });
+
+  loaded.set(model, p);
+  return p;
 }

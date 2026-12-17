@@ -15,17 +15,28 @@ export const maxDuration = 60;
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const PENDING_BATCH = 300;
+const MODELS = ['Xenova/clip-vit-base-patch32', 'Xenova/clip-vit-base-patch16'];
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
+let colsReady = false;
 async function getConfig() {
   await ensureTagTables();
-  const [r] = await q<{ groups: string; threshold: number }>`SELECT groups, threshold FROM autotag_config WHERE id = 1`;
-  return r ?? { groups: DEFAULT_GROUPS, threshold: 0.6 };
+  if (!colsReady) {
+    await q`ALTER TABLE autotag_config ADD COLUMN IF NOT EXISTS model TEXT NOT NULL DEFAULT 'Xenova/clip-vit-base-patch32'`;
+    colsReady = true;
+  }
+  const [r] = await q<{ groups: string; threshold: number; model: string }>`
+    SELECT groups, threshold, model FROM autotag_config WHERE id = 1`;
+  return r ?? { groups: DEFAULT_GROUPS, threshold: 0.6, model: MODELS[0] };
 }
 
-/** Changing the label groups makes every picture worth another look; changing the threshold doesn't. */
-const versionOf = (groups: string) => createHash('sha1').update(groups.trim()).digest('hex').slice(0, 12);
+/** New label groups or a different model make every picture worth another look; the threshold doesn't. */
+const versionOf = (groups: string, model: string) =>
+  createHash('sha1').update(`${groups.trim()}|${model}`).digest('hex').slice(0, 12);
+
+const thumbOf = (ik: NonNullable<ReturnType<typeof ikClient>>, path: string) =>
+  signedUrl(ik, path, [{ width: '320', quality: '70' }]);
 
 export async function GET(req: NextRequest) {
   try {
@@ -35,9 +46,22 @@ export async function GET(req: NextRequest) {
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
 
-    const cfg = await getConfig();
-    const version = versionOf(cfg.groups);
     const images = (await allFiles(ik)).filter(f => mediaOf(f) === 'image');
+
+    /* a random handful for the preview — nothing is saved */
+    const sample = Math.min(24, Math.max(0, parseInt(new URL(req.url).searchParams.get('sample') || '0', 10) || 0));
+    if (sample) {
+      const pool = [...images];
+      const out = [];
+      while (out.length < sample && pool.length) {
+        const f = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+        out.push({ id: f.fileId, name: f.name, thumb: thumbOf(ik, f.filePath) });
+      }
+      return NextResponse.json({ sample: out }, noStore);
+    }
+
+    const cfg = await getConfig();
+    const version = versionOf(cfg.groups, cfg.model);
     const done = new Set((await q<{ file_id: string }>`
       SELECT file_id FROM autotag_done WHERE version = ${version}`).map(r => r.file_id));
     const [auto] = await q<{ n: number }>`SELECT count(*)::int AS n FROM file_tags WHERE source = 'auto'`;
@@ -46,15 +70,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       groups: cfg.groups,
       threshold: cfg.threshold,
+      model: cfg.model,
+      suggested: DEFAULT_GROUPS,
       version,
       total: images.length,
       done: images.length - left.length,
       autoTags: auto?.n ?? 0,
-      pending: left.slice(0, PENDING_BATCH).map(f => ({
-        id: f.fileId,
-        name: f.name,
-        thumb: signedUrl(ik, f.filePath, [{ width: '320', quality: '70' }])
-      }))
+      pending: left.slice(0, PENDING_BATCH).map(f => ({ id: f.fileId, name: f.name, thumb: thumbOf(ik, f.filePath) }))
     }, noStore);
   } catch (e) {
     console.error('[autotag get]', e);
@@ -69,20 +91,23 @@ export async function POST(req: NextRequest) {
     const v = await getViewer(req);
     if (v?.role !== 'admin') return fail('forbidden', 403);
     if (!process.env.DATABASE_URL) return fail('Auto-tagging needs the database', 500);
-    await ensureTagTables();
+    await getConfig();
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
 
-    /* save the label groups and how sure the model must be */
+    /* save the label groups, the model, and how sure it must be */
     if (op === 'config') {
-      const groups = String(body?.groups ?? '').slice(0, 8000);
+      const groups = String(body?.groups ?? '').slice(0, 12000);
       const threshold = Math.min(0.95, Math.max(0.3, Number(body?.threshold) || 0.6));
+      const model = MODELS.includes(String(body?.model)) ? String(body?.model) : MODELS[0];
       if (!groups.trim()) return fail('Write at least one group');
       await q`
-        INSERT INTO autotag_config (id, groups, threshold, updated_at) VALUES (1, ${groups}, ${threshold}, now())
-        ON CONFLICT (id) DO UPDATE SET groups = EXCLUDED.groups, threshold = EXCLUDED.threshold, updated_at = now()`;
-      return NextResponse.json({ ok: true, version: versionOf(groups) }, noStore);
+        INSERT INTO autotag_config (id, groups, threshold, model, updated_at)
+        VALUES (1, ${groups}, ${threshold}, ${model}, now())
+        ON CONFLICT (id) DO UPDATE
+           SET groups = EXCLUDED.groups, threshold = EXCLUDED.threshold, model = EXCLUDED.model, updated_at = now()`;
+      return NextResponse.json({ ok: true, version: versionOf(groups, model) }, noStore);
     }
 
     /* tags the browser worked out for a batch of pictures */
@@ -136,7 +161,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, added }, noStore);
     }
 
-    /* look at every picture again (e.g. after a better set of labels) */
+    /* look at every picture again */
     if (op === 'rescan') {
       await q`DELETE FROM autotag_done`;
       return NextResponse.json({ ok: true }, noStore);
