@@ -73,6 +73,32 @@
 
 .chip svg { vertical-align: -2px; }
 
+/* ---------- search ---------- */
+.sbox {
+  position: relative; display: flex; align-items: center;
+  flex: 1 1 200px; min-width: 150px; max-width: 320px;
+}
+.sbox .ic { position: absolute; left: 10px; opacity: .5; pointer-events: none; }
+.sbox input {
+  width: 100%; padding: 7px 30px; border-radius: 9px;
+  border: 1px solid #3a3a3a; background: #121212; color: #eee; font: 13px system-ui;
+}
+.sbox input:focus { outline: none; border-color: #1f6feb; }
+.sbox input::-webkit-search-cancel-button { display: none; }
+.sbox .clear {
+  position: absolute; right: 5px; display: grid; place-items: center;
+  width: 22px; height: 22px; border: 0; border-radius: 6px;
+  background: transparent; color: #aaa; cursor: pointer;
+}
+.sbox .clear:hover { background: #ffffff14; color: #fff; }
+
+/* ---------- month headings ---------- */
+.mgroup + .mgroup { margin-top: 20px; }
+.mhead {
+  margin: 2px 2px 10px; font-size: 15px; font-weight: 700; color: #e8e8e8;
+  display: flex; align-items: baseline; gap: 8px;
+}
+
 @media (max-width: 640px) {
   .fcard { min-width: 0; gap: 7px; padding-right: 10px; }
   .fc-cover { width: 36px; height: 36px; border-radius: 8px; }
@@ -83,4 +109,5 @@
   }
   .ghead > .tools::-webkit-scrollbar { display: none; }
   .ghead > .tools > * { flex: 0 0 auto; }
+  .sbox { flex: 0 0 170px; }
 }

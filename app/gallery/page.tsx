@@ -20,12 +20,22 @@ import Tile from './Tile';
 import Lightbox from './Lightbox';
 import BellPanel from './BellPanel';
 import FolderBar from './FolderBar';
+import SearchBox from './SearchBox';
 import UploadSheet from './UploadSheet';
 import LinkSheet from './LinkSheet';
 import ReportSheet from './ReportSheet';
 import SaveSheet, { type SaveResult } from './SaveSheet';
 import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
+
+/** A search is shown like a folder whose key is "q:<text>". */
+const SEARCH = 'q:';
+const isSearchKey = (f: string | null): f is string => !!f && f.startsWith(SEARCH);
+
+function monthLabel(ym: string): string {
+  const d = new Date(`${ym}-01T12:00:00`);
+  return Number.isNaN(d.getTime()) ? ym : d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
 
 export default function GalleryPage() {
   const [me, setMe] = useState<Me | null>(null);
@@ -82,6 +92,8 @@ export default function GalleryPage() {
   const restricted = !!me && me.role !== 'admin' && me.restricted === true;
   const favId = favIdOf(folder);
   const isNewView = folder === NEW;
+  const isSearch = isSearchKey(folder);
+  const searchText = isSearch ? (folder as string).slice(SEARCH.length) : '';
   const currentCol = favId ? collections.find(c => c.id === favId) || null : null;
   const currentId = open !== null ? items[open]?.id : undefined;
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
@@ -108,6 +120,7 @@ export default function GalleryPage() {
   const endedRef = useRef(false);
   const lastCheckRef = useRef(0);
   const loadedAtRef = useRef(Date.now());
+  const beforeSearchRef = useRef<string | null>(null);
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
@@ -447,6 +460,7 @@ export default function GalleryPage() {
 
   /** Where to land: the asked-for place if it opens, else the first folder that does. */
   const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
+    if (isSearchKey(want) && want.length > SEARCH.length + 1) return want;
     const valid = new Set([NEW, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
@@ -502,6 +516,7 @@ export default function GalleryPage() {
       const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort });
       let url: string;
       if (q.folder === NEW) url = `/api/whatsnew?items=1&${qs}`;
+      else if (isSearchKey(q.folder)) { qs.set('q', q.folder.slice(SEARCH.length)); url = `/api/search?${qs}`; }
       else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
       else { if (q.folder) qs.set('folder', q.folder); url = `/api/images?${qs}`; }
 
@@ -585,13 +600,15 @@ export default function GalleryPage() {
       s: sort === 'newest' ? null : sort,
       v: restoreRef.current?.openId ?? null
     });
-    try { localStorage.setItem('g.folder', folder); } catch {}
+    if (!isSearchKey(folder)) { try { localStorage.setItem('g.folder', folder); } catch {} }
 
     setTotal(null);
     const fid = favIdOf(folder);
     let countUrl: string;
     if (folder === NEW) countUrl = `/api/whatsnew?kind=${kind}`;
-    else {
+    else if (isSearchKey(folder)) {
+      countUrl = `/api/search?${new URLSearchParams({ count: '1', kind, q: folder.slice(SEARCH.length) })}`;
+    } else {
       const qs = new URLSearchParams({ count: '1', kind });
       if (fid) qs.set('list', fid);
       else if (folder) qs.set('folder', folder);
@@ -749,6 +766,17 @@ export default function GalleryPage() {
     else setFolder(NEW);
   }
 
+  /* ---------------- search ---------------- */
+  function onSearch(text: string) {
+    if (text.replace(/\s/g, '').length >= 2) {
+      if (!isSearchKey(folder)) beforeSearchRef.current = folder;
+      setFolder(SEARCH + text);
+    } else if (isSearchKey(folder)) {
+      const back = beforeSearchRef.current;
+      setFolder(back && !isSearchKey(back) ? back : pickStart(null, folders, collections));
+    }
+  }
+
   /* ---------------- versions of the open item ---------------- */
   useEffect(() => {
     setAlt(null);
@@ -854,7 +882,7 @@ export default function GalleryPage() {
 
   function onMoved(ids: string[], to: string) {
     setMoveFor(null);
-    const inFolder = folder !== null && folder !== NEW && !favIdOf(folder);
+    const inFolder = folder !== null && folder !== NEW && !favIdOf(folder) && !isSearchKey(folder);
     if (inFolder && to !== folder) dropItems(new Set(ids));
     exitSelect();
     setToast(`Moved ${ids.length} to ${to.split('/').pop() || 'root'}`);
@@ -1024,6 +1052,20 @@ export default function GalleryPage() {
     setFolder(path);
   }
 
+  /* ---------------- month headings (only where dates mean something) ---------------- */
+  const groups = useMemo(() => {
+    const dated = !favId && (sort === 'newest' || sort === 'oldest');
+    if (!dated) return [{ key: 'all', label: '', start: 0, items }];
+    const out: { key: string; label: string; start: number; items: Item[] }[] = [];
+    items.forEach((it, i) => {
+      const ym = it.created ? it.created.slice(0, 7) : 'undated';
+      const last = out[out.length - 1];
+      if (last && last.key === ym) last.items.push(it);
+      else out.push({ key: ym, label: ym === 'undated' ? 'Undated' : monthLabel(ym), start: i, items: [it] });
+    });
+    return out;
+  }, [items, favId, sort]);
+
   if (ended) {
     return (
       <main className="wrap">
@@ -1109,12 +1151,13 @@ export default function GalleryPage() {
         />
 
         <div className="tools">
+          <SearchBox value={searchText} onSearch={onSearch} />
           <div className="seg" role="group" aria-label="Show">
             {KINDS.map(k => (
               <button key={k.key} aria-pressed={kind === k.key} onClick={() => setKind(k.key)}>{k.label}</button>
             ))}
           </div>
-          {!isNewView && (
+          {!isNewView && !isSearch && (
             <select className="sort" value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="Sort">
               {SORT_KEYS.filter(s => !favId || (s !== 'largest' && s !== 'smallest')).map(s => (
                 <option key={s} value={s}>{favId && (s === 'newest' || s === 'oldest') ? `${SORT_LABELS[s]} (added)` : SORT_LABELS[s]}</option>
@@ -1131,7 +1174,7 @@ export default function GalleryPage() {
           </div>
           {isAdmin && !selecting && (
             <>
-              {!favId && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
+              {!favId && !isSearch && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
               <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
             </>
           )}
@@ -1172,25 +1215,35 @@ export default function GalleryPage() {
 
       {noFolders ? (
         <p className="muted" style={{ marginTop: 24 }}>No folders have been shared with you yet.</p>
-      ) : view === 'masonry' ? (
-        <Masonry items={items} render={(it, i, r) => renderCell(it, i, r)} />
       ) : (
-        <div className="grid">
-          {items.map((it, i) => renderCell(it, i))}
-        </div>
+        groups.map(g => (
+          <section key={`${g.key}-${g.start}`} className="mgroup">
+            {g.label && <h2 className="mhead">{g.label}</h2>}
+            {view === 'masonry' ? (
+              <Masonry items={g.items} render={(it, i, r) => renderCell(it, g.start + i, r)} />
+            ) : (
+              <div className="grid">
+                {g.items.map((it, i) => renderCell(it, g.start + i))}
+              </div>
+            )}
+          </section>
+        ))
       )}
 
       {err && <p style={{ color: '#ff7b72', marginTop: 18 }}>{err}</p>}
       {!busy && done && !items.length && !err && !noFolders && (
         <p className="muted" style={{ marginTop: 24 }}>
           {isNewView ? 'Nothing new right now.'
+            : isSearch ? `No matches for “${searchText}”.`
             : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
             : `No ${noun} in this folder.`}
         </p>
       )}
       {(busy || restoring) && (
         <p className="muted" style={{ marginTop: 18, textAlign: 'center' }}>
-          {restoring ? `Restoring your place… ${items.length}` : isNewView && !items.length ? 'Checking every folder…' : 'Loading…'}
+          {restoring ? `Restoring your place… ${items.length}`
+            : (isNewView || isSearch) && !items.length ? (isSearch ? 'Searching every folder…' : 'Checking every folder…')
+            : 'Loading…'}
         </p>
       )}
       {done && items.length > 0 && !busy && !restoring && (

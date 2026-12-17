@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type AudioHTMLAttributes, type SyntheticEvent } from 'react';
 import {
   Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
-  Copy, Check, Layers, Play, Music, FileText, Info
+  Copy, Check, Layers, Play, Pause, Music, FileText, Info
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
 import Comments, { type C } from './Comments';
@@ -14,6 +14,7 @@ type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: b
 type Playback = { played: number; last: number | null; dur: number };
 
 const DOCK_KEY = 'g.commentsDocked';
+const SPEEDS = [3, 5, 10];
 const wide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 900px)').matches;
 
 /** Report one look at a file. keepalive lets it finish even as the page closes. */
@@ -64,6 +65,7 @@ export default function Lightbox(p: {
   const hasV = vItems.length > 1;
   const shownIsPrimary = !!vItems.find(v => v.id === shown.id)?.primary;
   const canCopy = !restricted && !!shown.original;
+  const playable = shown.media === 'video' || shown.media === 'audio';
 
   /* ---- panels: on big screens comments start open unless you closed them ---- */
   const [commentsOpen, setCommentsOpen] = useState<boolean>(() => {
@@ -77,6 +79,36 @@ export default function Lightbox(p: {
     setStatsOpen(false);
     if (wide()) { try { localStorage.setItem(DOCK_KEY, open ? '1' : '0'); } catch {} }
   };
+
+  /* ---- slideshow: pictures move on by timer, videos when they finish ---- */
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(5);
+  const stepRef = useRef(p.onStep);
+  stepRef.current = p.onStep;
+
+  useEffect(() => {
+    if (!playing || playable) return;
+    const t = setTimeout(() => {
+      if (p.hasNext) stepRef.current(1);
+      else setPlaying(false);
+    }, speed * 1000);
+    return () => clearTimeout(t);
+  }, [playing, speed, shown.id, playable, p.hasNext]);
+
+  const onEnded = () => {
+    if (!playing) return;
+    if (p.hasNext) stepRef.current(1);
+    else setPlaying(false);
+  };
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'p' || e.metaKey || e.ctrlKey || e.altKey) return;
+      setPlaying(x => !x);
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
 
   /* ---- how much of a video/audio actually played (skips and pauses don't count) ---- */
   const playback = useRef<Playback>({ played: 0, last: null, dur: 0 });
@@ -92,11 +124,14 @@ export default function Lightbox(p: {
     pb.last = t;
   };
   const onMediaSeek = (e: SyntheticEvent<HTMLMediaElement>) => { playback.current.last = e.currentTarget.currentTime; };
-  const mediaHandlers = isAdmin ? {} : {
-    onLoadedMetadata: onMediaMeta,
-    onTimeUpdate: onMediaTime,
-    onSeeking: onMediaSeek,
-    onSeeked: onMediaSeek
+  const mediaHandlers = {
+    onEnded,
+    ...(isAdmin ? {} : {
+      onLoadedMetadata: onMediaMeta,
+      onTimeUpdate: onMediaTime,
+      onSeeking: onMediaSeek,
+      onSeeked: onMediaSeek
+    })
   };
 
   /* ---- time on screen: counts only while the tab is visible and the window focused ---- */
@@ -205,6 +240,23 @@ export default function Lightbox(p: {
           {alt && <span className="meta"> · another version</span>}
         </span>
         <span className="lb-spacer" />
+        <button
+          className={`lb-icon${playing ? ' on' : ''}`}
+          onClick={() => setPlaying(x => !x)}
+          title={playing ? 'Pause slideshow (P)' : 'Slideshow (P)'}
+          aria-pressed={playing}
+        >
+          {playing ? <Pause size={17} /> : <Play size={17} />}
+        </button>
+        {playing && (
+          <button
+            className="lb-icon with-cnt"
+            onClick={() => setSpeed(s => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length])}
+            title="Seconds per picture"
+          >
+            <span className="cnt" style={{ margin: 0, fontSize: 12 }}>{speed}s</span>
+          </button>
+        )}
         {canCopy && (
           <button className="lb-icon" onClick={p.onCopy} title="Copy link (works for a few hours)">
             {p.copied ? <Check size={17} /> : <Copy size={17} />}
