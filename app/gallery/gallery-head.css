@@ -1,4 +1,4 @@
-/* Gallery: header, folder chips and controls stay pinned while scrolling. */
+/* Gallery: header, folder cards, collections and controls stay pinned while scrolling. */
 .ghead {
   position: sticky; top: 0; z-index: 40;
   margin: 0 -16px 12px; padding: 0 16px 8px;
@@ -15,18 +15,8 @@
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 
-.ghead > .folders,
-.ghead > .folder-pick,
 .ghead > .tools { margin-top: 0; margin-bottom: 8px; }
 .ghead > :last-child { margin-bottom: 0; }
-
-/* one scrolling line of chips instead of several wrapped rows */
-.ghead > .folders {
-  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
-  -webkit-overflow-scrolling: touch; padding-bottom: 2px;
-}
-.ghead > .folders::-webkit-scrollbar { display: none; }
-.ghead > .folders > * { flex: 0 0 auto; }
 
 .row-label {
   flex: 0 0 auto; align-self: center;
@@ -34,12 +24,60 @@
 }
 .row-sep { flex: 0 0 auto; width: 1px; align-self: stretch; margin: 5px 4px; background: #ffffff1f; }
 
-/* a folder that needs a code */
-.chip.locked { opacity: .65; border-style: dashed; }
-.chip.locked:hover { opacity: 1; }
+/* ---------- folder cards ---------- */
+.fcards {
+  display: flex; gap: 8px; align-items: stretch;
+  overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  padding: 2px 0 4px; margin-bottom: 8px;
+}
+.fcards::-webkit-scrollbar { display: none; }
+
+.fcard {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
+  min-width: 130px; max-width: 210px; padding: 4px 12px 4px 4px;
+  border-radius: 12px; border: 1px solid #ffffff1a; background: #1a1a1a;
+  color: #ddd; cursor: pointer; text-align: left; font: inherit;
+  transition: border-color .15s, background .15s;
+}
+.fcard:hover { border-color: #ffffff40; background: #202020; }
+.fcard.on { border-color: #1f6feb; background: #1f6feb26; color: #fff; }
+.fcard.shut { border-style: dashed; color: #aaa; }
+.fcard.shut:hover { color: #fff; }
+
+.fc-cover {
+  position: relative; flex: 0 0 auto; width: 44px; height: 44px;
+  border-radius: 9px; overflow: hidden; background: #262626;
+  display: grid; place-items: center;
+}
+.fc-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fcard.shut .fc-cover {
+  background: repeating-linear-gradient(45deg, #232323, #232323 6px, #1b1b1b 6px, #1b1b1b 12px);
+}
+.fc-ico { display: grid; place-items: center; color: #8a8a8a; }
+.fc-badge {
+  position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center;
+  padding: 1px 2px; border-radius: 4px; background: #000b; color: #fff;
+}
+.fc-text { display: grid; min-width: 0; gap: 1px; }
+.fc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-meta { font-size: 11px; opacity: .55; white-space: nowrap; }
+
+/* ---------- New + collections row ---------- */
+.crow {
+  display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;
+  overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px; margin-bottom: 8px;
+}
+.crow::-webkit-scrollbar { display: none; }
+.crow > * { flex: 0 0 auto; }
+
 .chip svg { vertical-align: -2px; }
 
 @media (max-width: 640px) {
+  .fcard { min-width: 0; gap: 7px; padding-right: 10px; }
+  .fc-cover { width: 36px; height: 36px; border-radius: 8px; }
+  .fc-name { font-size: 12px; }
+
   .ghead > .tools {
     flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
   }

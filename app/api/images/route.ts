@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer, canSee } from '@/lib/users';
-import { ikClient, mediaOf, urlsFor, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
+import { ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
 import { versionInfo } from '@/lib/versions';
 import { allLocks, under } from '@/lib/locks';
+import { coversFor } from '@/lib/covers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
   const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
   const { searchParams } = new URL(req.url);
 
-  /* ---- folder list: what this viewer may see, locked ones marked ---- */
+  /* ---- folder list: what this viewer may see, locked ones marked, with a cover ---- */
   if (searchParams.get('folders') === '1') {
     try {
       const raw = (await ik.listFiles({
@@ -63,7 +64,23 @@ export async function GET(req: NextRequest) {
           locked: lockPaths.some(l => under(f.path, l)),
           open: !lockedOut.some(l => under(f.path, l))
         }));
-      return NextResponse.json({ folders: list }, noStore);
+
+      // closed folders get no cover — a picture from inside would give it away
+      const openPaths = list.filter(f => f.open).map(f => f.path);
+      const covers = await coversFor(ik, openPaths).catch(() => new Map<string, string | null>());
+      const counts = await Promise.all(
+        list.map(f => (f.open ? getCachedCount(`${f.path}|all`).catch(() => null) : Promise.resolve(null)))
+      );
+
+      const out = list.map((f, i) => {
+        const c = covers.get(f.path);
+        return {
+          ...f,
+          cover: c ? signedUrl(ik, c, [{ width: '120', height: '120', focus: 'auto' }]) : '',
+          count: counts[i] ?? null
+        };
+      });
+      return NextResponse.json({ folders: out }, noStore);
     } catch (e) {
       console.error('[imagekit folders]', e instanceof Error ? e.message : e);
       return NextResponse.json({ folders: [] });

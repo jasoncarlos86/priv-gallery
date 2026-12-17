@@ -15,8 +15,15 @@ export type Item = {
   original: string;
 };
 export type VItem = Item & { primary: boolean };
-/** locked: the folder has a code. open: this viewer may go in. */
-export type Folder = { name: string; path: string; locked?: boolean; open?: boolean };
+/** locked: the folder has a code. open: this viewer may go in. cover: a small signed picture. */
+export type Folder = {
+  name: string;
+  path: string;
+  locked?: boolean;
+  open?: boolean;
+  cover?: string;
+  count?: number | null;
+};
 export type Collection = { id: string; name: string; n: number; thumb: string; isDefault?: boolean };
 export type Kind = 'all' | 'image' | 'video' | 'audio';
 export type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
