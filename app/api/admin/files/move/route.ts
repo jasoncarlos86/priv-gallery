@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
-import { ikClient, ikx, cleanPath, isTrashPath, folderOf, errMsg, type IKFile } from '@/lib/imagekit';
+import {
+  ikClient, ikx, cleanPath, isTrashPath, folderOf, mediaOf, posterPath, errMsg, type IKFile
+} from '@/lib/imagekit';
 import { isValidFolderPath } from '@/lib/folder-names';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
 import { invalidateCounts } from '@/lib/counts';
@@ -55,7 +57,14 @@ export async function POST(req: NextRequest) {
         if (!d?.filePath || isTrashPath(d.filePath)) throw new Error('File not found');
         if (folderOf(d.filePath) === to) { moved.push(id); return; }
         await x.moveFile({ sourceFilePath: d.filePath, destinationPath: to });
-        if (process.env.DATABASE_URL) await followMove(id, `${to}/${d.name}`);
+        const newPath = `${to}/${d.name}`;
+        if (process.env.DATABASE_URL) await followMove(id, newPath);
+
+        // the video's thumbnail is named after its path, so give it the new name
+        if (mediaOf(d) === 'video') {
+          const newName = posterPath(newPath).split('/').pop() as string;
+          await x.renameFile({ filePath: posterPath(d.filePath), newFileName: newName, purgeCache: false }).catch(() => {});
+        }
         moved.push(id);
       } catch (e) {
         failed.push({ id, error: errMsg(e) });

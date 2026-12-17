@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { makePoster } from '@/lib/poster-client';
 import {
   fmtSize, UPLOAD_CONCURRENCY, MAX_VIDEO_BYTES, MAX_OTHER_BYTES,
   type Auth, type Folder
@@ -14,9 +15,12 @@ type Up = {
   state: 'queued' | 'uploading' | 'done' | 'error';
   error?: string;
   blocked?: boolean;
+  thumb?: boolean;
 };
 
-function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<void> {
+type Uploaded = { filePath: string; fileId: string };
+
+function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<Uploaded> {
   return new Promise((resolve, reject) => {
     const fd = new FormData();
     fd.append('file', file);
@@ -32,7 +36,10 @@ function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, on
     xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload');
     xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { return resolve(JSON.parse(xhr.responseText) as Uploaded); }
+        catch { return resolve({ filePath: '', fileId: '' }); }
+      }
       let msg = `Upload failed (${xhr.status})`;
       try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
       reject(new Error(msg));
@@ -106,9 +113,19 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           const d = await a.json().catch(() => ({}));
           if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
           const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
-          await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
+          const res = await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
           patch(u.key, { state: 'done', progress: 1 });
           ok++;
+
+          // a video gets its thumbnail straight away, made from the file on this device
+          if (u.file.type.startsWith('video/') && res.filePath) {
+            try {
+              await makePoster(u.file, res.filePath);
+              patch(u.key, { thumb: true });
+            } catch (e) {
+              console.warn('[poster]', u.file.name, (e as Error).message);
+            }
+          }
         } catch (e) {
           patch(u.key, { state: 'error', error: (e as Error).message });
           bad++;
@@ -188,7 +205,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
               <div className={`upitem${u.state === 'done' ? ' done' : ''}`} key={u.key}>
                 <span className="nm" title={u.file.name}>{u.file.name}</span>
                 <span className={`st${u.state === 'done' ? ' ok' : u.state === 'error' ? ' bad' : ''}`}>
-                  {u.state === 'done' ? '✓' : u.state === 'error' ? (u.blocked ? 'too big' : 'failed')
+                  {u.state === 'done' ? (u.thumb ? '✓ + thumbnail' : '✓') : u.state === 'error' ? (u.blocked ? 'too big' : 'failed')
                     : u.state === 'uploading' ? `${Math.round(u.progress * 100)}%` : fmtSize(u.file.size)}
                 </span>
                 <span className="bar"><i style={{ width: `${Math.round(u.progress * 100)}%` }} /></span>

@@ -1,7 +1,9 @@
+import { createHash } from 'crypto';
 import ImageKit from 'imagekit';
 
 export const TRASH = '/_trash';
 export const ARCHIVE = '/_archive';
+export const POSTERS = '/_posters';
 
 export type Media = 'image' | 'video' | 'audio' | 'other';
 export type IKFile = {
@@ -69,11 +71,11 @@ export const cleanPath = (p: string): string => {
 const under = (p: string, base: string) => p === base || p.startsWith(base + '/');
 
 /**
- * True for the trash AND the archive — the places the gallery never lists or scans.
+ * True for the trash, the archive and the video thumbnails — places the gallery never lists or scans.
  * (The name is kept because many files already call it.)
  */
 export const isTrashPath = (p: string | undefined | null): boolean =>
-  !!p && (under(p, TRASH) || under(p, ARCHIVE));
+  !!p && (under(p, TRASH) || under(p, ARCHIVE) || under(p, POSTERS));
 
 /** Only the archive. */
 export const isArchivePath = (p: string | undefined | null): boolean => !!p && under(p, ARCHIVE);
@@ -85,6 +87,14 @@ export const folderOf = (filePath: string): string => {
 
 export const dim = (n: unknown): number | null =>
   typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+
+/**
+ * Where a video's thumbnail lives: /_posters/<first 16 hex of sha1(video path)>.jpg.
+ * The browser computes the same name when it makes one (lib/poster-client.ts).
+ */
+export function posterPath(videoPath: string): string {
+  return `${POSTERS}/${createHash('sha1').update(videoPath).digest('hex').slice(0, 16)}.jpg`;
+}
 
 /* ---------------- signed links ---------------- */
 
@@ -114,11 +124,12 @@ export function signedUrl(ik: ImageKit, path: string, transformation?: Tr): stri
 
 export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
   return {
+    // videos use our own JPG thumbnail; if it isn't made yet the gallery falls back to the video itself
     thumb:
       media === 'image'
         ? signedUrl(ik, filePath, [{ width: '320', quality: '55' }])
         : media === 'video'
-          ? signedUrl(ik, `${filePath}/ik-thumbnail.jpg`, [{ width: '320', quality: '55' }])
+          ? signedUrl(ik, posterPath(filePath), [{ width: '320', quality: '60' }])
           : '',
     view:
       media === 'image'
