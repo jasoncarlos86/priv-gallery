@@ -54,6 +54,8 @@ export async function ensureSignupSchema() {
   await ensureSchema();
   await q`ALTER TABLE gallery_users DROP CONSTRAINT IF EXISTS gallery_users_status_check`;
   await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS signup_note TEXT`;
+  await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`;
+  await q`ALTER TABLE gallery_users ADD COLUMN IF NOT EXISTS approved_seen_at TIMESTAMPTZ`;
   await q`
     CREATE TABLE IF NOT EXISTS signup_ips (
       id BIGSERIAL PRIMARY KEY,

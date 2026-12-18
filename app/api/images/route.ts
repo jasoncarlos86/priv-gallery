@@ -26,6 +26,7 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 export async function GET(req: NextRequest) {
   let restricted = false;
   let isAdmin = false;
+  let pending = false;
   let folders: string[] | null = null;
   let baseFolders: string[] | null = null;
   let lockPaths: string[] = [];
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
     const viewer = await getViewer(req);
     if (!viewer) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     isAdmin = viewer.role === 'admin';
+    pending = !!viewer.pending;
     restricted = !!viewer.restricted;
     folders = viewer.folders ?? null;
     baseFolders = viewer.baseFolders ?? null;
@@ -76,14 +78,17 @@ export async function GET(req: NextRequest) {
       }
       listed.sort((a, b) => a.name.localeCompare(b.name));
 
+      // waiting for approval: every folder is listed, but only the guest folders open
       const list = listed
-        .filter(f => !isTrashPath(f.path) && canSee(baseFolders, f.path))
+        .filter(f => !isTrashPath(f.path) && (pending || canSee(baseFolders, f.path)))
         .map(f => {
           const w = waiting.find(x => under(f.path, x.path));
+          const approval = pending && !canSee(baseFolders, f.path);
           return {
             ...f,
+            approval,
             locked: lockPaths.some(l => under(f.path, l)),
-            open: !lockedOut.some(l => under(f.path, l)),
+            open: !approval && !lockedOut.some(l => under(f.path, l)),
             opensAt: w?.opensAt ?? null,
             hiddenUntil: !!w?.hidden
           };

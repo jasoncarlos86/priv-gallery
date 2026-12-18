@@ -6,7 +6,7 @@ import { hashPassword, checkPassword } from '@/lib/hash';
 import {
   ensureAccountTables, passwordProblem, questionsProblem, normAnswer, NAG_DAYS, type QA
 } from '@/lib/account';
-import { signupsEnabled } from '@/lib/settings';
+import { signupsEnabled, ensureSignupSchema } from '@/lib/settings';
 import { ikClient, mediaOf, signedUrl, folderOf } from '@/lib/imagekit';
 import { allFiles } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
@@ -22,6 +22,8 @@ type Row = UserRow & {
   password_set_at: string | Date | null;
   sq_set_at: string | Date | null;
   sq_nag_closed_at: string | Date | null;
+  approved_at?: string | Date | null;
+  approved_seen_at?: string | Date | null;
 };
 
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
@@ -101,7 +103,8 @@ export async function GET(req: NextRequest) {
       sqSetAt: iso(row.sq_set_at),
       questions: qs.map(x => x.question),
       welcomeSeen: !!row.welcome_seen_at,
-      showNag
+      showNag,
+      justApproved: row.status === 'active' && !!row.approved_at && !row.approved_seen_at
     }, noStore);
   } catch (e) {
     console.error('[account get]', e);
@@ -131,6 +134,12 @@ export async function POST(req: NextRequest) {
 
     if (op === 'welcome_seen') {
       await q`UPDATE gallery_users SET welcome_seen_at = now() WHERE id = ${row.id}`;
+      return NextResponse.json({ ok: true }, noStore);
+    }
+
+    if (op === 'approved_seen') {
+      await ensureSignupSchema();
+      await q`UPDATE gallery_users SET approved_seen_at = now() WHERE id = ${row.id}`;
       return NextResponse.json({ ok: true }, noStore);
     }
 

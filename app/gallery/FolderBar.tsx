@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, Hourglass
 } from 'lucide-react';
 import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Tag } from './types';
 import './scrollrow.css';
@@ -59,10 +59,25 @@ function ScrollRow({ className, label, children }: { className: string; label: s
 
 function Cover({ f }: { f: Folder }) {
   const [broken, setBroken] = useState(false);
+  if (f.approval) return <span className="fc-ico"><Hourglass size={18} /></span>;
   if (isWaiting(f)) return <span className="fc-ico"><CalendarClock size={18} /></span>;
   if (!canOpen(f)) return <span className="fc-ico"><Lock size={18} /></span>;
   if (!f.cover || broken) return <span className="fc-ico"><FolderIcon size={18} /></span>;
   return <img src={f.cover} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} />;
+}
+
+function metaOf(f: Folder): string {
+  if (f.approval) return 'After approval';
+  if (isWaiting(f)) return `Opens ${fmtOpens(f.opensAt as string)}`;
+  if (!canOpen(f)) return 'Locked';
+  return typeof f.count === 'number' ? `${f.count} item${f.count === 1 ? '' : 's'}` : '\u00a0';
+}
+
+function titleOf(f: Folder): string {
+  if (f.approval) return `${f.name} — opens once your account is approved`;
+  if (isWaiting(f)) return `${f.name} — opens ${fmtOpens(f.opensAt as string)}`;
+  if (!canOpen(f)) return `${f.name} — locked, enter the code to open`;
+  return f.name;
 }
 
 /** Folder cards on one row; For you, New, collections and tags on the next. */
@@ -83,19 +98,14 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
           <span className="row-label">Folders:</span>
           {folders.map(f => {
             const shut = !canOpen(f);
-            const waiting = isWaiting(f);
             const on = current === f.path;
-            const meta = waiting
-              ? `Opens ${fmtOpens(f.opensAt as string)}`
-              : shut ? 'Locked'
-              : typeof f.count === 'number' ? `${f.count} item${f.count === 1 ? '' : 's'}` : '\u00a0';
             return (
               <button
                 key={f.path}
                 className={`fcard${on ? ' on' : ''}${shut ? ' shut' : ''}`}
                 aria-pressed={on}
                 onClick={() => onPick(f.path)}
-                title={waiting ? `${f.name} — opens ${fmtOpens(f.opensAt as string)}` : shut ? `${f.name} — locked, enter the code to open` : f.name}
+                title={titleOf(f)}
               >
                 <span className="fc-cover">
                   <Cover f={f} />
@@ -104,7 +114,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
                 </span>
                 <span className="fc-text">
                   <span className="fc-name">{f.name}</span>
-                  <span className="fc-meta">{meta}</span>
+                  <span className="fc-meta">{metaOf(f)}</span>
                 </span>
               </button>
             );

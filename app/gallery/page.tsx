@@ -596,6 +596,17 @@ export default function GalleryPage() {
       .catch(() => setFolder(''));
   }, [kick]);
 
+  // the account's access changed (e.g. just approved): fetch the folders and the current view again
+  useEffect(() => {
+    const again = () => {
+      void checkAccess(true);
+      void reloadFolders();
+      setReloadTick(t => t + 1);
+    };
+    window.addEventListener('gallery:access', again);
+    return () => window.removeEventListener('gallery:access', again);
+  }, [checkAccess, reloadFolders]);
+
   /* ---------------- paging ---------------- */
   const loadMore = useCallback(async () => {
     const q = queryRef.current;
@@ -1226,6 +1237,7 @@ export default function GalleryPage() {
   /** Go into a folder, collection, tag or For you — or explain why a folder won't open yet. */
   function pickFolder(key: string) {
     const f = folders.find(x => x.path === key);
+    if (f?.approval) { setToast(`“${f.name}” opens once the admin approves your account`); return; }
     if (f && isWaiting(f)) { setToast(`“${f.name}” opens ${fmtOpens(f.opensAt as string)}`); return; }
     if (f && !canOpen(f)) { setUnlockFor(f); return; }
     if (key === folder && key === FORYOU) { setReloadTick(t => t + 1); return; }

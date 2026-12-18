@@ -27,6 +27,8 @@ export type Folder = {
   open?: boolean;
   opensAt?: string | null;
   hiddenUntil?: boolean;
+  /** Opens once the admin approves this (signed-up) account. */
+  approval?: boolean;
   cover?: string;
   count?: number | null;
 };

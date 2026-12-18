@@ -84,7 +84,9 @@ export async function POST(req: NextRequest) {
         UPDATE gallery_users
            SET status = 'active',
                allowed_folders = ${folders && folders.length ? JSON.stringify(folders) : null},
-               restricted = ${restricted}
+               restricted = ${restricted},
+               approved_at = now(),
+               approved_seen_at = NULL
          WHERE id = ${id}`;
       await invalidateCounts();
       await logEvent({

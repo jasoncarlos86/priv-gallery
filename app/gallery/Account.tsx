@@ -16,9 +16,11 @@ type Acc = {
   sqSetAt?: string | null;
   welcomeSeen?: boolean;
   showNag?: boolean;
+  justApproved?: boolean;
 };
 
 const COLS = 8;
+const POLL_MS = 20_000;
 
 async function post(body: Record<string, unknown>) {
   const r = await fetch('/api/account', {
@@ -31,23 +33,43 @@ async function post(body: Record<string, unknown>) {
   return d;
 }
 
-/** Strips at the top (waiting for approval / security questions) and the first-visit welcome. Users only. */
+const loadAcc = () =>
+  fetch('/api/account', { cache: 'no-store' })
+    .then(r => (r.ok ? r.json() : null))
+    .then((d: Acc | null) => (d && d.role === 'user' ? d : null))
+    .catch(() => null);
+
+/** Strips at the top, the first-visit welcome, and "you're approved". Users only. */
 export default function Account({ me }: { me: Me }) {
   const [acc, setAcc] = useState<Acc | null>(null);
   const [nagOpen, setNagOpen] = useState(true);
   const [welcome, setWelcome] = useState(false);
+  const [approved, setApproved] = useState(false);
 
   useEffect(() => {
     if (me.role !== 'user') return;
-    fetch('/api/account', { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
-      .then((d: Acc | null) => {
-        if (!d || d.role !== 'user') return;
-        setAcc(d);
-        if (!d.welcomeSeen) setWelcome(true);
-      })
-      .catch(() => {});
+    void loadAcc().then(d => {
+      if (!d) return;
+      setAcc(d);
+      if (d.justApproved) setApproved(true);
+      else if (!d.welcomeSeen) setWelcome(true);
+    });
   }, [me.role, me.username]);
+
+  // while waiting for approval, check now and then — the moment it comes, open everything up
+  useEffect(() => {
+    if (!acc?.pending) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      void loadAcc().then(d => {
+        if (!d || d.pending) return;
+        setAcc(d);
+        if (d.justApproved) setApproved(true);
+        window.dispatchEvent(new Event('gallery:access'));
+      });
+    }, POLL_MS);
+    return () => clearInterval(t);
+  }, [acc?.pending]);
 
   const closeNag = () => {
     setNagOpen(false);
@@ -59,6 +81,12 @@ export default function Account({ me }: { me: Me }) {
     post({ op: 'welcome_seen' }).catch(() => {});
     if (setUp.sq) setAcc(a => (a ? { ...a, sqSetAt: new Date().toISOString(), showNag: false } : a));
   }, []);
+
+  const closeApproved = () => {
+    setApproved(false);
+    post({ op: 'approved_seen' }).catch(() => {});
+    if (acc && !acc.welcomeSeen) setWelcome(true);
+  };
 
   if (!acc) return null;
 
@@ -72,7 +100,7 @@ export default function Account({ me }: { me: Me }) {
           </span>
         </div>
       )}
-      {!acc.pending && acc.signups && acc.showNag && !acc.sqSetAt && nagOpen && !welcome && (
+      {!acc.pending && acc.signups && acc.showNag && !acc.sqSetAt && nagOpen && !welcome && !approved && (
         <div className="acct-nag" role="status">
           <KeyRound size={16} />
           <span className="grow">
@@ -82,7 +110,8 @@ export default function Account({ me }: { me: Me }) {
           <button className="x" onClick={closeNag} aria-label="Remind me later"><X size={15} /></button>
         </div>
       )}
-      {welcome && (
+      {approved && <Approved username={acc.username} onClose={closeApproved} />}
+      {welcome && !approved && (
         <Welcome
           username={acc.username}
           withQuestions={!!acc.signups}
@@ -94,7 +123,7 @@ export default function Account({ me }: { me: Me }) {
   );
 }
 
-/* ---------- first visit ---------- */
+/* ---------- the moving pictures ---------- */
 
 function Collage() {
   const [photos, setPhotos] = useState<string[]>([]);
@@ -130,6 +159,34 @@ function Collage() {
   );
 }
 
+/* ---------- approved ---------- */
+
+function Approved({ username, onClose }: { username: string; onClose: () => void }) {
+  return (
+    <div className="wl" role="dialog" aria-modal="true" aria-label="Your account was approved">
+      <div className="wl-box">
+        <Collage />
+        <div className="wl-shade" />
+        <div className="wl-card" style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 46, lineHeight: 1, marginBottom: 10 }}>🎉</div>
+          <h2>You’re in, {username}!</h2>
+          <p>
+            The admin approved your account. The folders shared with you are open now — have a look around.
+          </p>
+          <p style={{ fontSize: 13, color: '#999' }}>
+            A folder with a 🔒 still needs its own code.
+          </p>
+          <div className="wl-acts" style={{ justifyContent: 'center' }}>
+            <button className="btn btn-primary" onClick={onClose} autoFocus>Let’s go</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- first visit ---------- */
+
 function Welcome({ username, withQuestions, ownPassword, onClose }: {
   username: string;
   withQuestions: boolean;
@@ -146,7 +203,6 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
   const [err, setErr] = useState('');
   const [savedQs, setSavedQs] = useState(false);
 
-  // someone who chose their own password and has no questions to set has nothing to do here
   const nothingToSet = ownPassword && !withQuestions;
 
   async function save(e: React.FormEvent) {
@@ -162,7 +218,6 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
     }
     setBusy(true);
     try {
-      // questions first: before a password of your own is set, being signed in is enough
       if (withQs) { await post({ op: 'questions', items: qaItems(qa) }); setSavedQs(true); }
       if (!ownPassword) await post({ op: 'password', next: pw });
       setStep('done');
