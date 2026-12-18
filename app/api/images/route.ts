@@ -6,6 +6,7 @@ import { versionInfo } from '@/lib/versions';
 import { allLocks, upcoming, under, type Waiting } from '@/lib/locks';
 import { coversFor } from '@/lib/covers';
 import { recentFolders, forgetFolders, recentMissing } from '@/lib/recent';
+import { cornerOf, isCorner, CORNER } from '@/lib/corner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -80,7 +81,7 @@ export async function GET(req: NextRequest) {
 
       // waiting for approval: every folder is listed, but only the guest folders open
       const list = listed
-        .filter(f => !isTrashPath(f.path) && (pending || canSee(baseFolders, f.path)))
+        .filter(f => f.name !== CORNER && !isTrashPath(f.path) && (pending || canSee(baseFolders, f.path)))
         .map(f => {
           const w = waiting.find(x => under(f.path, x.path));
           const approval = pending && !canSee(baseFolders, f.path);
@@ -213,7 +214,28 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ items, nextSkip: exhausted ? null : raw }, noStore);
+    // first page of a folder with a locked corner: say how much is in it, with tiny (blurred if closed) previews
+    let corner: { path: string; count: number; more: boolean; open: boolean; previews: string[] } | null = null;
+    if (cursor === 0 && folder && !isCorner(folder)) {
+      const cp = cornerOf(folder);
+      if (lockPaths.includes(cp)) {
+        const inside = ((await ik.listFiles({ path: cp, type: 'file', sort: 'DESC_CREATED', limit: 100 } as never)
+          .catch(() => [])) as unknown as IKFile[]).filter(f => f.type !== 'folder' && !isTrashPath(f.filePath));
+        if (inside.length) {
+          const open = !lockedOut.some(l => under(cp, l));
+          corner = {
+            path: cp,
+            count: inside.length,
+            more: inside.length === 100,
+            open,
+            previews: inside.filter(f => mediaOf(f) === 'image').slice(0, 3)
+              .map(f => signedUrl(ik, f.filePath, [{ width: '160', quality: '50', ...(open ? {} : { blur: '45' }) }]))
+          };
+        }
+      }
+    }
+
+    return NextResponse.json({ items, nextSkip: exhausted ? null : raw, corner }, noStore);
   } catch (e) {
     console.error('[imagekit]', e instanceof Error ? e.message : e);
     return NextResponse.json({ error: 'Could not reach ImageKit' }, { status: 502 });

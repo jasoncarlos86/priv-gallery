@@ -48,6 +48,7 @@ export const LABEL: Record<string, string> = {
   folder_schedule_remove: 'opened scheduled folder now:',
   file_rename: 'renamed',
   file_move: 'moved',
+  file_lock: 'locked',
   file_trash: 'moved to trash',
   file_restore: 'restored from trash',
   file_purge: 'permanently deleted',
