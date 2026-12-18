@@ -1448,7 +1448,7 @@ export default function GalleryPage() {
       {isCornerPath(folder) && (
         <div className="newbar">
           <span className="nb-title"><Lock size={15} /> Locked items</span>
-          <span className="muted">in {folders.find(f => f.path === parentOfCorner(folder))?.name ?? 'this folder'}</span>
+          <span className="muted">in {folders.find(f => f.path === parentOfCorner(folder as string))?.name ?? 'this folder'}</span>
           <span style={{ marginLeft: 'auto' }} />
           {isAdmin && (
             <button
@@ -1467,7 +1467,7 @@ export default function GalleryPage() {
               Change code
             </button>
           )}
-          <button className="btn" onClick={() => setFolder(parentOfCorner(folder))}>Back</button>
+          <button className="btn" onClick={() => setFolder(parentOfCorner(folder as string))}>Back</button>
         </div>
       )}
 

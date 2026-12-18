@@ -5,7 +5,7 @@ import { Lock, LockOpen, ChevronRight } from 'lucide-react';
 
 export type Corner = { path: string; count: number; more: boolean; open: boolean; previews: string[] };
 
-export const isCornerPath = (p: string | null): p is string => !!p && p.endsWith('/_locked');
+export const isCornerPath = (p: string | null): boolean => !!p && p.endsWith('/_locked');
 export const parentOfCorner = (p: string) => p.slice(0, -'/_locked'.length);
 
 /** The tile at the top of a folder: how many locked items, and the way in. */
