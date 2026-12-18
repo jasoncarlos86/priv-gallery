@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type AudioHTMLAttributes, type SyntheticEvent } from 'react';
 import {
   Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
-  Copy, Check, Layers, Play, Pause, Music, FileText, Info, Images
+  Share2, Layers, Play, Pause, Music, FileText, Info, Images
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
 import Comments, { type C } from './Comments';
@@ -11,6 +11,7 @@ import FileStats from './FileStats';
 import { TagStrip } from './TagSheets';
 import CoverButton from './CoverButton';
 import SigninButton from './SigninButton';
+import ShareSheet from './ShareSheet';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
@@ -78,6 +79,7 @@ export default function Lightbox(p: {
     try { return localStorage.getItem(DOCK_KEY) !== '0'; } catch { return true; }
   });
   const [statsOpen, setStatsOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   const setComments = (open: boolean) => {
     setCommentsOpen(open);
@@ -263,8 +265,8 @@ export default function Lightbox(p: {
           </button>
         )}
         {canCopy && (
-          <button className="lb-icon" onClick={p.onCopy} title="Copy link (works for a few hours)">
-            {p.copied ? <Check size={17} /> : <Copy size={17} />}
+          <button className="lb-icon" onClick={() => setSharing(true)} title="Share a link that works for 10 minutes">
+            <Share2 size={17} />
           </button>
         )}
         <button className={`lb-icon${p.fav ? ' lb-fav-on' : ''}`} onClick={onHeart} title="Like (F)">
@@ -409,6 +411,7 @@ export default function Lightbox(p: {
       ))}
 
       {showStats && <FileStats fileId={shown.id} onClose={() => setStatsOpen(false)} />}
+      {sharing && <ShareSheet item={shown} onClose={() => setSharing(false)} />}
 
       {p.hasPrev && (
         <button className="lb-nav lb-prev" onClick={e => { e.stopPropagation(); p.onStep(-1); }} title="Previous (←)">

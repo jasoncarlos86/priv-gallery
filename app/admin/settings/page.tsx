@@ -15,6 +15,7 @@ import UsagePanel from '../_lib/usage-panel';
 import WelcomePanel from '../_lib/welcome-panel';
 import SignupsPanel from '../_lib/signups-panel';
 import SigninPanel from '../_lib/signin-panel';
+import SharesPanel from '../_lib/shares-panel';
 
 type Section = { key: string; label: string; render: () => React.ReactNode };
 type Group = { key: string; label: string; sections: Section[]; extra?: { href: string; label: string } };
@@ -51,7 +52,8 @@ const GROUPS: Group[] = [
       { key: 'usage', label: 'Usage', render: () => <UsagePanel /> },
       { key: 'welcome', label: 'Welcome screen', render: () => <WelcomePanel /> },
       { key: 'signups', label: 'Sign-ups', render: () => <SignupsPanel /> },
-      { key: 'signin', label: 'Sign-in page', render: () => <SigninPanel /> }
+      { key: 'signin', label: 'Sign-in page', render: () => <SigninPanel /> },
+      { key: 'shares', label: 'Shared links', render: () => <SharesPanel /> }
     ]
   }
 ];
