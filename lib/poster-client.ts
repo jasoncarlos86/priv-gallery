@@ -92,8 +92,9 @@ export async function uploadPoster(blob: Blob, fileName: string): Promise<void> 
   }
 }
 
-/** Make and upload the thumbnail for a video that lives at `videoPath` in ImageKit. */
-export async function makePoster(src: string | Blob, videoPath: string): Promise<void> {
+/** Make and upload the thumbnail for a video that lives at `videoPath` in ImageKit. Returns the picture. */
+export async function makePoster(src: string | Blob, videoPath: string): Promise<Blob> {
   const blob = await grabFrame(src);
   await uploadPoster(blob, await posterName(videoPath));
+  return blob;
 }

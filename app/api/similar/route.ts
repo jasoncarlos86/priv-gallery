@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
     const hits = rows
       .map(r => ({ f: byId.get(r.file_id), sim: Number(r.sim) }))
       .filter((h): h is { f: NonNullable<typeof h.f>; sim: number } =>
-        !!h.f && h.sim >= MIN_ALIKE && mediaOf(h.f) === 'image' &&
+        !!h.f && h.sim >= MIN_ALIKE && (mediaOf(h.f) === 'image' || mediaOf(h.f) === 'video') &&
         !vinfo.hidden.has(h.f.fileId) && canSee(folders, folderOf(h.f.filePath))
       );
 

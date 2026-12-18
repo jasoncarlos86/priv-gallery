@@ -7,6 +7,7 @@ import { tasteCells } from './taste';
 import { folderLabel, ensureEngageTables } from './engage';
 import { ensureTrackingTables } from './devices';
 import { ensureTagTables } from './tags';
+import { ensureEmbedTable, currentModel } from './embeds';
 import { ALGO, split, bitsDiff, type Bits } from './fingerprint';
 import { versionInfo } from './versions';
 
@@ -20,9 +21,9 @@ type Scored = { file: IKFile; folder: string; score: number; reason: string };
 
 /**
  * A personal ranking of everything this person may see:
- * folders and kinds they favour, tags and look-alikes of what they loved,
- * what's popular, what's new — minus dislikes, with seen and saved things pushed down,
- * and no long runs from one folder.
+ * pictures close to ones they loved (and to their taste overall), folders and kinds they favour,
+ * tags of what they loved, what's popular, what's new — minus dislikes, with seen and saved
+ * things pushed down, and no long runs from one folder.
  */
 export async function forYou(ik: ImageKit, username: string, folders: string[] | null, kind: string): Promise<Pick[]> {
   const key = `${username}|${kind}`;
@@ -49,7 +50,10 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
     q<{ file_id: string }>`SELECT DISTINCT file_id FROM file_views WHERE username = ${username}`,
     q<{ file_id: string }>`SELECT file_id FROM dislikes WHERE username = ${username}`,
     q<{ file_id: string }>`
-      SELECT DISTINCT i.file_id FROM fav_items i JOIN fav_lists l ON l.id = i.list_id WHERE l.owner = ${username}`,
+      SELECT i.file_id, max(i.added_at) AS at FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
+       WHERE l.owner = ${username} GROUP BY i.file_id ORDER BY at DESC`.catch(() =>
+      q<{ file_id: string }>`
+        SELECT DISTINCT i.file_id FROM fav_items i JOIN fav_lists l ON l.id = i.list_id WHERE l.owner = ${username}`),
     q<{ file_id: string }>`
       SELECT file_id FROM dwell WHERE username = ${username} GROUP BY file_id HAVING sum(ms) >= 15000`,
     q<{ file_id: string; n: number }>`
@@ -64,7 +68,7 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
   const seen = new Set(seenRows.map(r => r.file_id));
   const disliked = new Set(dislikedRows.map(r => r.file_id));
   const liked = new Set(likedRows.map(r => r.file_id));
-  const loved = [...new Set([...liked, ...longRows.map(r => r.file_id)])];
+  const loved = [...new Set([...likedRows.map(r => r.file_id), ...longRows.map(r => r.file_id)])];
 
   /* folder and kind leanings, 0..1 */
   const folderScore = new Map<string, number>();
@@ -110,6 +114,44 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
   const lovedBits: { id: string; bits: Bits }[] = lovedHashes.map(r => ({ id: r.file_id, bits: split(r.hash) }));
   const bitsOf = new Map(candHashes.map(r => [r.file_id, split(r.hash)]));
 
+  /* the pictures' meaning (CLIP directions): neighbours of each loved file, and closeness to their taste overall */
+  const near = new Map<string, number>();   // 0..1, how close to some loved file
+  const taste = new Map<string, number>();  // 0..1, how close to the average of everything loved
+  if (loved.length) {
+    try {
+      await ensureEmbedTable();
+      const model = await currentModel();
+      const recentLoved = loved.slice(0, 20);
+      const nb = await q<{ file_id: string; sim: number | string }>`
+        SELECT DISTINCT ON (n.file_id) n.file_id, n.sim
+          FROM (SELECT vec FROM image_embeds WHERE model = ${model} AND file_id = ANY(${recentLoved}::text[])) l,
+               LATERAL (
+                 SELECT file_id, 1 - (vec <=> l.vec) AS sim FROM image_embeds
+                  WHERE model = ${model} ORDER BY vec <=> l.vec LIMIT 30
+               ) n
+         ORDER BY n.file_id, n.sim DESC`;
+      for (const r of nb) {
+        const s = Number(r.sim);
+        if (s >= 0.75) near.set(r.file_id, Math.min(1, (s - 0.75) / 0.2));
+      }
+      const tc = await q<{ file_id: string; sim: number | string }>`
+        WITH t AS (SELECT avg(vec) AS c FROM image_embeds WHERE model = ${model} AND file_id = ANY(${loved}::text[]))
+        SELECT e.file_id, 1 - (e.vec <=> t.c) AS sim
+          FROM image_embeds e, t
+         WHERE e.model = ${model} AND t.c IS NOT NULL
+         ORDER BY e.vec <=> t.c
+         LIMIT 1500`;
+      if (tc.length) {
+        const sims = tc.map(r => Number(r.sim));
+        const hi = Math.max(...sims);
+        const lo = Math.min(...sims);
+        for (const r of tc) taste.set(r.file_id, hi > lo ? (Number(r.sim) - lo) / (hi - lo) : 0);
+      }
+    } catch {
+      // no directions yet — the older picture fingerprints still help below
+    }
+  }
+
   const now = Date.now();
   const scored: Scored[] = [];
 
@@ -129,22 +171,27 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
     }
     ta = maxT > 0 ? ta / maxT : 0;
 
-    let sim = 0;
-    const mine = bitsOf.get(f.fileId);
-    if (mine) {
-      for (const l of lovedBits) {
-        if (l.id === f.fileId) continue;
-        const d = bitsDiff(mine, l.bits);
-        if (d <= 10) sim = Math.max(sim, 1 - d / 11);
+    // look-alike: the CLIP neighbour score, or the old fingerprint when there's none
+    let look = near.get(f.fileId) ?? 0;
+    if (!look) {
+      const mine = bitsOf.get(f.fileId);
+      if (mine) {
+        for (const l of lovedBits) {
+          if (l.id === f.fileId) continue;
+          const d = bitsDiff(mine, l.bits);
+          if (d <= 10) look = Math.max(look, 1 - d / 11);
+        }
       }
     }
+    const mood = taste.get(f.fileId) ?? 0;
 
     const po = maxPop > 0 ? (pop.get(f.fileId) ?? 0) / maxPop : 0;
     const age = f.createdAt ? now - Date.parse(f.createdAt) : Infinity;
     const fresh = age < 14 * DAY ? 1 - age / (14 * DAY) : 0;
 
     const parts: [number, string][] = [
-      [3 * sim, 'Looks like one you loved'],
+      [3 * look, 'Looks like one you loved'],
+      [2 * mood, 'More of what you like'],
       [3 * fa, `You like ${folder === 'root' ? 'these' : folder}`],
       [2 * ta, bestTag ? `#${tagName.get(bestTag) ?? 'tag'}` : ''],
       [1.5 * po, 'Popular right now'],

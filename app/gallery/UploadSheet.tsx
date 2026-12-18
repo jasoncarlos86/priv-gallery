@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { makePoster } from '@/lib/poster-client';
+import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import {
   fmtSize, UPLOAD_CONCURRENCY, MAX_VIDEO_BYTES, MAX_OTHER_BYTES,
   type Auth, type Folder
@@ -66,6 +67,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   const [list, setList] = useState<Up[]>([]);
   const [running, setRunning] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [indexMsg, setIndexMsg] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<Up[]>([]);
   useEffect(() => { listRef.current = list; }, [list]);
@@ -104,6 +106,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
     let ok = 0;
     let bad = 0;
     const uploadedIds: string[] = [];
+    const toIndex: ToIndex[] = [];
     let i = 0;
     const worker = async () => {
       while (i < queue.length) {
@@ -117,14 +120,17 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           const res = await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
           patch(u.key, { state: 'done', progress: 1 });
           ok++;
-
           if (res.fileId) uploadedIds.push(res.fileId);
 
+          if (u.file.type.startsWith('image/') && res.fileId) {
+            toIndex.push({ fileId: res.fileId, blob: u.file });
+          }
           // a video gets its thumbnail straight away, made from the file on this device
           if (u.file.type.startsWith('video/') && res.filePath) {
             try {
-              await makePoster(u.file, res.filePath);
+              const poster = await makePoster(u.file, res.filePath);
               patch(u.key, { thumb: true });
+              if (res.fileId) toIndex.push({ fileId: res.fileId, blob: poster });
             } catch (e) {
               console.warn('[poster]', u.file.name, (e as Error).message);
             }
@@ -154,6 +160,13 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
     }).catch(() => {});
 
     if (ok) onUploaded(folderPath, creatingNew);
+
+    // last: get the new files ready for Similar, smart search and auto tags (keeps going if this window closes)
+    if (toIndex.length) {
+      indexNew(toIndex, setIndexMsg)
+        .then(n => setIndexMsg(n ? `Ready for Similar & smart search: ${n} of ${toIndex.length}` : ''))
+        .catch(e => setIndexMsg(`Could not prepare for Similar: ${(e as Error).message}`));
+    }
   }
 
   const pending = list.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error')).length;
@@ -236,6 +249,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
             {running && ' — keep this window open'}
           </p>
         )}
+        {indexMsg && <p className="muted" style={{ margin: '4px 0 0' }}>✨ {indexMsg}</p>}
 
         <div className="gm-acts">
           <button className="btn" onClick={onClose} disabled={running}>{doneCount && !pending ? 'Done' : 'Close'}</button>

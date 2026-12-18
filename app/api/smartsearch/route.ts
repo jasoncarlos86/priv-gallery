@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
       .filter(r => Number(r.sim) >= best - BAND)
       .map(r => byId.get(r.file_id))
       .filter((f): f is NonNullable<typeof f> =>
-        !!f && mediaOf(f) === 'image' && !vinfo.hidden.has(f.fileId) && canSee(folders, folderOf(f.filePath))
+        !!f && (mediaOf(f) === 'image' || mediaOf(f) === 'video') && !vinfo.hidden.has(f.fileId) && canSee(folders, folderOf(f.filePath))
       );
 
     if (sp.get('count') === '1') return NextResponse.json({ total: hits.length }, noStore);

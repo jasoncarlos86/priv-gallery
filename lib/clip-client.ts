@@ -12,7 +12,7 @@ type TF = {
   AutoProcessor: { from_pretrained(id: string, o?: object): Promise<Callable<unknown, Promise<object>>> };
   CLIPTextModelWithProjection: { from_pretrained(id: string, o?: object): Promise<Callable<object, Promise<{ text_embeds: Tensor }>>> };
   CLIPVisionModelWithProjection: { from_pretrained(id: string, o?: object): Promise<Callable<object, Promise<{ image_embeds: Tensor }>>> };
-  RawImage: { read(src: string): Promise<unknown> };
+  RawImage: { read(src: string): Promise<unknown>; fromBlob(b: Blob): Promise<unknown> };
 };
 
 // One fixed version and its exact file. Keep in step with ENGINE in next.config.mjs.
@@ -27,7 +27,11 @@ export const MODELS: { id: string; label: string }[] = [
 export const DEFAULT_MODEL = MODELS[0].id;
 
 export type ClipText = { texts(prompts: string[]): Promise<Float32Array[]> };
-export type Clip = ClipText & { image(url: string): Promise<Float32Array> };
+export type Clip = ClipText & {
+  image(url: string): Promise<Float32Array>;
+  /** A picture straight from a file on this device — nothing is downloaded. */
+  imageBlob(blob: Blob): Promise<Float32Array>;
+};
 
 /** Rows of a [n, d] tensor, each scaled to length 1. */
 function rows(t: Tensor): Float32Array[] {
@@ -63,7 +67,7 @@ async function importEngine(): Promise<TF> {
 }
 
 let tfOnce: Promise<TF> | null = null;
-async function engine(onProgress?: (msg: string) => void): Promise<TF> {
+async function engine(): Promise<TF> {
   if (!tfOnce) tfOnce = importEngine().catch(e => { tfOnce = null; throw e; });
   const tf = await tfOnce;
   tf.env.allowLocalModels = false;
@@ -84,14 +88,14 @@ function progressReporter(onProgress?: (msg: string) => void) {
 const loaded = new Map<string, Promise<Clip>>();
 const wordsOnly = new Map<string, Promise<ClipText>>();
 
-/** The full model: pictures and words (auto-tagging). */
+/** The full model: pictures and words (auto-tagging, indexing). */
 export function loadClip(model: string, onProgress?: (msg: string) => void): Promise<Clip> {
   const hit = loaded.get(model);
   if (hit) return hit;
 
   const p = (async () => {
     onProgress?.('Loading the model engine…');
-    const tf = await engine(onProgress);
+    const tf = await engine();
     const o = { progress_callback: progressReporter(onProgress) };
     const [tok, proc, textModel, visionModel] = await Promise.all([
       tf.AutoTokenizer.from_pretrained(model, o),
@@ -100,6 +104,12 @@ export function loadClip(model: string, onProgress?: (msg: string) => void): Pro
       tf.CLIPVisionModelWithProjection.from_pretrained(model, o)
     ]);
     onProgress?.('Model ready');
+
+    const look = async (img: unknown) => {
+      const inputs = await proc(img);
+      const { image_embeds } = await visionModel(inputs);
+      return rows(image_embeds)[0];
+    };
 
     return {
       async texts(prompts: string[]) {
@@ -112,10 +122,10 @@ export function loadClip(model: string, onProgress?: (msg: string) => void): Pro
         return out;
       },
       async image(url: string) {
-        const img = await tf.RawImage.read(url);
-        const inputs = await proc(img);
-        const { image_embeds } = await visionModel(inputs);
-        return rows(image_embeds)[0];
+        return look(await tf.RawImage.read(url));
+      },
+      async imageBlob(blob: Blob) {
+        return look(await tf.RawImage.fromBlob(blob));
       }
     };
   })().catch(e => { loaded.delete(model); throw e; });
@@ -133,7 +143,7 @@ export function loadClipText(model: string, onProgress?: (msg: string) => void):
 
   const p = (async () => {
     onProgress?.('Getting smart search ready…');
-    const tf = await engine(onProgress);
+    const tf = await engine();
     const o = { progress_callback: progressReporter(onProgress) };
     const [tok, textModel] = await Promise.all([
       tf.AutoTokenizer.from_pretrained(model, o),

@@ -289,7 +289,7 @@ export default function Lightbox(p: {
           <MessageCircle size={17} />
           {nComments > 0 && <span className="cnt">{nComments}</span>}
         </button>
-        {p.onSimilar && shown.media === 'image' && (
+        {p.onSimilar && (shown.media === 'image' || shown.media === 'video') && (
           <button className="lb-icon" onClick={() => p.onSimilar?.(shown)} title="Pictures like this one">
             <Images size={17} />
           </button>
