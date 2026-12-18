@@ -6,6 +6,7 @@ import { hashPassword, checkPassword } from '@/lib/hash';
 import {
   ensureAccountTables, passwordProblem, questionsProblem, normAnswer, NAG_DAYS, type QA
 } from '@/lib/account';
+import { signupsEnabled } from '@/lib/settings';
 import { ikClient, mediaOf, signedUrl, folderOf } from '@/lib/imagekit';
 import { allFiles } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
@@ -84,8 +85,9 @@ export async function GET(req: NextRequest) {
     const qs = await q<{ question: string }>`
       SELECT question FROM security_answers WHERE user_id = ${row.id} ORDER BY slot`;
 
+    const signups = await signupsEnabled();
     const closed = row.sq_nag_closed_at ? new Date(row.sq_nag_closed_at).getTime() : 0;
-    const showNag = !row.sq_set_at && (!closed || Date.now() - closed > NAG_DAYS * 86_400_000);
+    const showNag = signups && !row.sq_set_at && (!closed || Date.now() - closed > NAG_DAYS * 86_400_000);
 
     return NextResponse.json({
       role: 'user',
@@ -93,6 +95,8 @@ export async function GET(req: NextRequest) {
       createdAt: iso(row.created_at),
       expiresAt: iso(row.expires_at),
       restricted: !!row.restricted,
+      pending: row.status === 'pending',
+      signups,
       passwordSetAt: iso(row.password_set_at),
       sqSetAt: iso(row.sq_set_at),
       questions: qs.map(x => x.question),
@@ -149,11 +153,11 @@ export async function POST(req: NextRequest) {
          WHERE id = ${row.id}
         RETURNING session_version`;
       await logEvent({ actor: row.username, action: 'password_change_self', ip });
-      // every other device is signed out; this one gets a fresh cookie
       return withNewSession({ ok: true }, row.username, row.id, u.session_version);
     }
 
     if (op === 'questions') {
+      if (!(await signupsEnabled())) return fail('Security questions are turned off', 403);
       const items: QA[] = (Array.isArray(body?.items) ? body!.items : [])
         .map(x => ({
           question: String((x as { question?: unknown })?.question ?? ''),

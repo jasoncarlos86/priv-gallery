@@ -103,6 +103,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
 
     let ok = 0;
     let bad = 0;
+    const uploadedIds: string[] = [];
     let i = 0;
     const worker = async () => {
       while (i < queue.length) {
@@ -116,6 +117,8 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           const res = await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
           patch(u.key, { state: 'done', progress: 1 });
           ok++;
+
+          if (res.fileId) uploadedIds.push(res.fileId);
 
           // a video gets its thumbnail straight away, made from the file on this device
           if (u.file.type.startsWith('video/') && res.filePath) {
@@ -134,6 +137,15 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
     };
     await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
     setRunning(false);
+
+    // tell the server what just arrived, so it shows before ImageKit's list catches up
+    if (uploadedIds.length) {
+      await fetch('/api/admin/recent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: uploadedIds })
+      }).catch(() => {});
+    }
 
     fetch('/api/admin/upload', {
       method: 'POST',

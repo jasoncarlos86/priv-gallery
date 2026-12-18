@@ -10,6 +10,7 @@ import Comments, { type C } from './Comments';
 import FileStats from './FileStats';
 import { TagStrip } from './TagSheets';
 import CoverButton from './CoverButton';
+import SigninButton from './SigninButton';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
@@ -295,6 +296,7 @@ export default function Lightbox(p: {
           <BookmarkPlus size={18} />
         </button>
         {isAdmin && (shown.media === 'image' || shown.media === 'video') && <CoverButton fileId={shown.id} />}
+        {isAdmin && shown.media === 'image' && <SigninButton fileId={shown.id} />}
         {isAdmin && (
           <button
             className={`lb-icon${showStats ? ' on' : ''}`}

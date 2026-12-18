@@ -15,6 +15,7 @@ type Acc = {
   passwordSetAt?: string | null;
   sqSetAt?: string | null;
   questions?: string[];
+  signups?: boolean;
 };
 
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -78,7 +79,7 @@ export default function ProfilePage() {
           </div>
 
           <PasswordCard acc={acc} onDone={load} />
-          <QuestionsCard acc={acc} onDone={load} />
+          {acc.signups && <QuestionsCard acc={acc} onDone={load} />}
 
           <div style={card}>
             <h2 style={head}><MonitorSmartphone size={17} /> Other devices</h2>

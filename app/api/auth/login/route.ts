@@ -5,6 +5,7 @@ import { q, ensureSchema } from '@/lib/db';
 import { findEnvAdmin, settle, type UserRow } from '@/lib/users';
 import { clientIp } from '@/lib/ip';
 import { logEvent } from '@/lib/log';
+import { signupSettings } from '@/lib/settings';
 
 export const runtime = 'nodejs';
 
@@ -113,7 +114,13 @@ export async function POST(req: Request) {
 
     const live = await settle(row);
     if (!live) return fail(); // expired and deleted
-    if (live.status !== 'active') {
+    if (live.status === 'pending') {
+      // signed up, not approved yet: in only if there are guest folders to see
+      const sg = await signupSettings();
+      if (!sg.enabled || !sg.guestFolders.length) {
+        return NextResponse.json({ error: 'Your account is waiting for the admin’s approval' }, { status: 403 });
+      }
+    } else if (live.status !== 'active') {
       await logEvent({ actor: key, action: 'login_failed', ip, detail: 'suspended' });
       return NextResponse.json({ error: 'This account is suspended' }, { status: 403 });
     }

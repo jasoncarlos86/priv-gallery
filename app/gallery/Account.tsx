@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { KeyRound, X } from 'lucide-react';
+import { KeyRound, X, Hourglass } from 'lucide-react';
 import type { Me } from './types';
 import { SecurityFields, emptyQA, qaItems, qaProblem, type QAState } from './SecurityFields';
 import './account.css';
@@ -10,6 +10,8 @@ import './account.css';
 type Acc = {
   role: 'user' | 'admin';
   username: string;
+  pending?: boolean;
+  signups?: boolean;
   passwordSetAt?: string | null;
   sqSetAt?: string | null;
   welcomeSeen?: boolean;
@@ -29,7 +31,7 @@ async function post(body: Record<string, unknown>) {
   return d;
 }
 
-/** The reminder strip, and the welcome on a person's very first visit. Users only. */
+/** Strips at the top (waiting for approval / security questions) and the first-visit welcome. Users only. */
 export default function Account({ me }: { me: Me }) {
   const [acc, setAcc] = useState<Acc | null>(null);
   const [nagOpen, setNagOpen] = useState(true);
@@ -62,7 +64,15 @@ export default function Account({ me }: { me: Me }) {
 
   return (
     <>
-      {acc.showNag && !acc.sqSetAt && nagOpen && !welcome && (
+      {acc.pending && (
+        <div className="acct-nag" role="status" style={{ background: '#1f6feb', color: '#fff' }}>
+          <Hourglass size={16} />
+          <span className="grow">
+            Your account is waiting for the admin’s approval. Until then you can look around a few folders.
+          </span>
+        </div>
+      )}
+      {!acc.pending && acc.signups && acc.showNag && !acc.sqSetAt && nagOpen && !welcome && (
         <div className="acct-nag" role="status">
           <KeyRound size={16} />
           <span className="grow">
@@ -72,7 +82,14 @@ export default function Account({ me }: { me: Me }) {
           <button className="x" onClick={closeNag} aria-label="Remind me later"><X size={15} /></button>
         </div>
       )}
-      {welcome && <Welcome username={acc.username} onClose={closeWelcome} />}
+      {welcome && (
+        <Welcome
+          username={acc.username}
+          withQuestions={!!acc.signups}
+          ownPassword={!!acc.passwordSetAt}
+          onClose={closeWelcome}
+        />
+      )}
     </>
   );
 }
@@ -91,7 +108,6 @@ function Collage() {
 
   const cols = useMemo(() => {
     if (!photos.length) return [];
-    // enough pictures that every column is taller than the window, even with few photos
     let pool = photos;
     while (pool.length < COLS * 8) pool = [...pool, ...photos];
     const out: string[][] = Array.from({ length: COLS }, () => []);
@@ -107,7 +123,6 @@ function Collage() {
           className={`wl-col${i % 2 === 0 ? ' down' : ''}`}
           style={{ animationDuration: `${38 + (i % 4) * 6 + Math.floor(i / 4) * 4}s` }}
         >
-          {/* twice in a row, so the loop is seamless */}
           {[...list, ...list].map((src, j) => <img key={j} src={src} alt="" draggable={false} loading="lazy" />)}
         </div>
       ))}
@@ -115,21 +130,32 @@ function Collage() {
   );
 }
 
-function Welcome({ username, onClose }: { username: string; onClose: (s: { sq: boolean }) => void }) {
+function Welcome({ username, withQuestions, ownPassword, onClose }: {
+  username: string;
+  withQuestions: boolean;
+  /** People who signed up chose their password already. */
+  ownPassword: boolean;
+  onClose: (s: { sq: boolean }) => void;
+}) {
   const [step, setStep] = useState<'hello' | 'setup' | 'done'>('hello');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
-  const [withQs, setWithQs] = useState(true);
+  const [withQs, setWithQs] = useState(withQuestions);
   const [qa, setQa] = useState<QAState>(emptyQA());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [savedQs, setSavedQs] = useState(false);
 
+  // someone who chose their own password and has no questions to set has nothing to do here
+  const nothingToSet = ownPassword && !withQuestions;
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setErr('');
-    if (pw.length < 8) return setErr('Use at least 8 characters for your password');
-    if (pw !== pw2) return setErr('The two passwords are different');
+    if (!ownPassword) {
+      if (pw.length < 8) return setErr('Use at least 8 characters for your password');
+      if (pw !== pw2) return setErr('The two passwords are different');
+    }
     if (withQs) {
       const p = qaProblem(qa);
       if (p) return setErr(p);
@@ -138,7 +164,7 @@ function Welcome({ username, onClose }: { username: string; onClose: (s: { sq: b
     try {
       // questions first: before a password of your own is set, being signed in is enough
       if (withQs) { await post({ op: 'questions', items: qaItems(qa) }); setSavedQs(true); }
-      await post({ op: 'password', next: pw });
+      if (!ownPassword) await post({ op: 'password', next: pw });
       setStep('done');
     } catch (x) {
       setErr((x as Error).message);
@@ -157,34 +183,53 @@ function Welcome({ username, onClose }: { username: string; onClose: (s: { sq: b
             <>
               <h2>Welcome, {username} 👋</h2>
               <p>
-                This is your private gallery. Before you start: the password you were given was chosen for you.
-                Would you like to set your own? You can also pick three security questions, so you can reset your
-                password yourself if you ever forget it.
+                This is your private gallery.
+                {ownPassword
+                  ? withQuestions && ' You can pick three security questions now, so you can reset your password yourself if you ever forget it.'
+                  : ` The password you were given was chosen for you — would you like to set your own?${withQuestions ? ' You can also pick three security questions, so you can reset it yourself if you ever forget it.' : ''}`}
               </p>
               <div className="wl-acts">
-                <button className="btn" onClick={() => onClose({ sq: false })}>Maybe later</button>
-                <button className="btn btn-primary" onClick={() => setStep('setup')} autoFocus>Set my password</button>
+                {nothingToSet ? (
+                  <button className="btn btn-primary" onClick={() => onClose({ sq: false })} autoFocus>Start exploring</button>
+                ) : (
+                  <>
+                    <button className="btn" onClick={() => onClose({ sq: false })}>Maybe later</button>
+                    <button className="btn btn-primary" onClick={() => setStep('setup')} autoFocus>
+                      {ownPassword ? 'Set my questions' : 'Set my password'}
+                    </button>
+                  </>
+                )}
               </div>
             </>
           )}
 
           {step === 'setup' && (
             <form onSubmit={save}>
-              <h2>Your own password</h2>
-              <div className="field">
-                <label>New password</label>
-                <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" autoFocus disabled={busy} />
-              </div>
-              <div className="field">
-                <label>Type it again</label>
-                <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" disabled={busy} />
-              </div>
+              {!ownPassword && (
+                <>
+                  <h2>Your own password</h2>
+                  <div className="field">
+                    <label>New password</label>
+                    <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" autoFocus disabled={busy} />
+                  </div>
+                  <div className="field">
+                    <label>Type it again</label>
+                    <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" disabled={busy} />
+                  </div>
+                </>
+              )}
 
-              <label className="wl-check">
-                <input type="checkbox" checked={withQs} onChange={e => setWithQs(e.target.checked)} disabled={busy} />
-                Also set security questions (recommended)
-              </label>
-              {withQs && <SecurityFields value={qa} onChange={setQa} disabled={busy} />}
+              {withQuestions && (
+                <>
+                  {ownPassword ? <h2>Security questions</h2> : (
+                    <label className="wl-check">
+                      <input type="checkbox" checked={withQs} onChange={e => setWithQs(e.target.checked)} disabled={busy} />
+                      Also set security questions (recommended)
+                    </label>
+                  )}
+                  {withQs && <SecurityFields value={qa} onChange={setQa} disabled={busy} />}
+                </>
+              )}
 
               {err && <p className="gm-err" style={{ marginTop: 10 }}>{err}</p>}
               <div className="wl-acts">
@@ -198,8 +243,8 @@ function Welcome({ username, onClose }: { username: string; onClose: (s: { sq: b
             <>
               <h2>All set ✓</h2>
               <p>
-                Your password is saved{savedQs ? ', and so are your security questions' : ''}.
-                You can change them any time — tap your name at the top of the gallery.
+                {ownPassword ? 'Your security questions are saved.' : `Your password is saved${savedQs ? ', and so are your security questions' : ''}.`}
+                {' '}You can change them any time — tap your name at the top of the gallery.
               </p>
               <div className="wl-acts">
                 <button className="btn btn-primary" onClick={() => onClose({ sq: savedQs })} autoFocus>Start exploring</button>

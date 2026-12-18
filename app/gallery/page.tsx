@@ -98,6 +98,7 @@ export default function GalleryPage() {
   const [reportFor, setReportFor] = useState<Item | null>(null);
   const [saveFor, setSaveFor] = useState<Item | null>(null);
   const [openReports, setOpenReports] = useState(0);
+  const [pendingSignups, setPendingSignups] = useState(0);
 
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
@@ -296,6 +297,19 @@ export default function GalleryPage() {
       fetch('/api/admin/reports?count=1')
         .then(r => (r.ok ? r.json() : null))
         .then((d: { open?: number } | null) => { if (d && typeof d.open === 'number') setOpenReports(d.open); })
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    return () => clearInterval(t);
+  }, [isAdmin]);
+
+  /* ================= admin: people waiting for approval ================= */
+  useEffect(() => {
+    if (!isAdmin) return;
+    const load = () =>
+      fetch('/api/admin/signups?count=1')
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: { pending?: number } | null) => { if (d && typeof d.pending === 'number') setPendingSignups(d.pending); })
         .catch(() => {});
     load();
     const t = setInterval(load, 60000);
@@ -1308,9 +1322,13 @@ export default function GalleryPage() {
             {bellCount > 0 && <span className="dot">{bellCount > 99 ? '99+' : bellCount}</span>}
           </button>
           {isAdmin && (
-            <Link href={openReports > 0 ? '/admin/reports' : '/admin'} className="btn btn-ic" title="Admin panel">
+            <Link
+              href={pendingSignups > 0 ? '/admin/settings?tab=system&sub=signups' : openReports > 0 ? '/admin/reports' : '/admin'}
+              className="btn btn-ic"
+              title={pendingSignups > 0 ? `${pendingSignups} waiting for approval` : 'Admin panel'}
+            >
               <ShieldCheck size={15} /> <span className="who">Admin</span>
-              {openReports > 0 && <span className="dot">{openReports}</span>}
+              {openReports + pendingSignups > 0 && <span className="dot">{openReports + pendingSignups}</span>}
             </Link>
           )}
           <button className="btn btn-ic" onClick={signOut} title="Sign out">

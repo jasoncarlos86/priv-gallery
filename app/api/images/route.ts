@@ -5,6 +5,7 @@ import { getCachedCount, setCachedCount } from '@/lib/counts';
 import { versionInfo } from '@/lib/versions';
 import { allLocks, upcoming, under, type Waiting } from '@/lib/locks';
 import { coversFor } from '@/lib/covers';
+import { recentFolders, forgetFolders, recentMissing } from '@/lib/recent';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -62,9 +63,20 @@ export async function GET(req: NextRequest) {
       const raw = (await ik.listFiles({
         path: root || '/', type: 'folder', limit: 100, sort: 'ASC_NAME'
       } as never)) as unknown as IKFile[];
-      const list = raw
+      const listed = raw
         .filter(f => f.type === 'folder')
-        .map(f => ({ name: f.name, path: cleanPath(f.folderPath || `${root}/${f.name}`) }))
+        .map(f => ({ name: f.name, path: cleanPath(f.folderPath || `${root}/${f.name}`) }));
+
+      // folders made a moment ago that ImageKit doesn't list yet
+      const fresh = await recentFolders().catch(() => [] as string[]);
+      const have = new Set(listed.map(f => f.path));
+      void forgetFolders(fresh.filter(p => have.has(p))).catch(() => {});
+      for (const p of fresh) {
+        if (!have.has(p)) listed.push({ name: p.split('/').pop() || p, path: p });
+      }
+      listed.sort((a, b) => a.name.localeCompare(b.name));
+
+      const list = listed
         .filter(f => !isTrashPath(f.path) && canSee(baseFolders, f.path))
         .map(f => {
           const w = waiting.find(x => under(f.path, x.path));
@@ -152,7 +164,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const CHUNK = 100;
-    const out: IKFile[] = [];
+    let out: IKFile[] = [];
     let raw = cursor;
     let exhausted = false;
 
@@ -168,6 +180,14 @@ export async function GET(req: NextRequest) {
       }
       raw += used;
       if (batch.length < CHUNK && used === batch.length) { exhausted = true; break; }
+    }
+
+    // newest first, first page: add just-uploaded files ImageKit's list doesn't include yet
+    if (cursor === 0 && sort === 'DESC_CREATED') {
+      try {
+        const extra = (await recentMissing(ik, folder, new Set(out.map(f => f.fileId)))).filter(matches);
+        if (extra.length) out = [...extra, ...out];
+      } catch { /* the list alone is fine */ }
     }
 
     const items = out.map(f => {

@@ -6,6 +6,7 @@ import { isValidFolderName, isValidFolderPath, safeFolderName } from '@/lib/fold
 import { invalidateCounts } from '@/lib/counts';
 import { ensureLockTables, allLocks, upcoming } from '@/lib/locks';
 import { ensureTagTables } from '@/lib/tags';
+import { recordFolder } from '@/lib/recent';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -89,6 +90,7 @@ export async function POST(req: NextRequest) {
       const path = `${parent}/${name}`;
       if (isTrashPath(path)) return fail('That name is reserved');
       await x.createFolder({ folderName: name, parentFolderPath: parent || '/' });
+      await recordFolder(path).catch(() => {});
       await invalidateCounts();
       await logEvent({ actor: admin, action: 'folder_create', target: name, ip: clientIp(req) });
       return NextResponse.json({ ok: true, path }, noStore);

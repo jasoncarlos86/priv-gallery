@@ -7,6 +7,7 @@ import {
 } from '@/lib/account';
 import { clientIp } from '@/lib/ip';
 import { logEvent } from '@/lib/log';
+import { signupsEnabled } from '@/lib/settings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,11 @@ export async function POST(req: Request) {
     const op = String(body?.op ?? '');
     const key = String(body?.username ?? '').trim().toLowerCase().slice(0, 80);
     if (!key) return fail('Enter your username');
+    // security questions are part of sign-ups; with sign-ups off, the admin resets passwords
+    if (!(await signupsEnabled())) {
+      if (op === 'questions') return NextResponse.json(NO_QUESTIONS, noStore);
+      return fail('Password reset is turned off. Ask the admin.', 403);
+    }
     const ip = clientIp(req);
 
     // the admin account is managed in Vercel, never here

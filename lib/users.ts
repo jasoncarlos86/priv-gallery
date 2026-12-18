@@ -2,13 +2,14 @@ import type { NextRequest } from 'next/server';
 import { COOKIE, readSession } from './auth';
 import { q, ensureSchema } from './db';
 import { lockStateFor, type Waiting } from './locks';
+import { signupSettings } from './settings';
 
 export type UserRow = {
   id: number;
   username: string;
   salt: string;
   hash: string;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'pending';
   expires_at: string | Date | null;
   expire_action: 'delete' | 'suspend';
   session_version: number;
@@ -24,6 +25,8 @@ export type Viewer = {
   id?: number;
   expiresAt?: string | null;
   restricted?: boolean;
+  /** Signed up and waiting for the admin: sees only the guest folders, view-only. */
+  pending?: boolean;
   /** What this viewer may open right now — folder access minus locked/unopened folders. Pass to canSee(). */
   folders?: string[] | null;
   /** Folder access as the admin set it, ignoring locks (null = all folders). */
@@ -136,10 +139,18 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   if (!rows[0]) return null;
 
   const live = await settle(rows[0]);
-  if (!live || live.status !== 'active') return null;
+  if (!live) return null;
+  const pending = live.status === 'pending';
+  if (live.status !== 'active' && !pending) return null;
   if (live.session_version !== s.v) return null;
 
-  const base = parseFolders(live.allowed_folders);
+  let base = parseFolders(live.allowed_folders);
+  if (pending) {
+    // waiting for approval: only the guest folders, and only while sign-ups are on
+    const sg = await signupSettings();
+    if (!sg.enabled || !sg.guestFolders.length) return null;
+    base = sg.guestFolders;
+  }
   const locks = await lockStateFor(live.username);
 
   return {
@@ -147,7 +158,8 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
     role: 'user',
     id: live.id,
     expiresAt: toIso(live.expires_at),
-    restricted: !!live.restricted,
+    restricted: pending || !!live.restricted,
+    pending,
     folders: locks.lockedOut.length ? withDeny(base, locks.lockedOut) : base,
     baseFolders: base,
     lockPaths: locks.lockPaths,

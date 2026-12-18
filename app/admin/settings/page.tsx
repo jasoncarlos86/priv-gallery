@@ -13,6 +13,8 @@ import AutoCleanPanel from '../_lib/autoclean-panel';
 import BackupPanel from '../_lib/backup-panel';
 import UsagePanel from '../_lib/usage-panel';
 import WelcomePanel from '../_lib/welcome-panel';
+import SignupsPanel from '../_lib/signups-panel';
+import SigninPanel from '../_lib/signin-panel';
 
 type Section = { key: string; label: string; render: () => React.ReactNode };
 type Group = { key: string; label: string; sections: Section[]; extra?: { href: string; label: string } };
@@ -47,7 +49,9 @@ const GROUPS: Group[] = [
     sections: [
       { key: 'backup', label: 'Backup', render: () => <BackupPanel /> },
       { key: 'usage', label: 'Usage', render: () => <UsagePanel /> },
-      { key: 'welcome', label: 'Welcome screen', render: () => <WelcomePanel /> }
+      { key: 'welcome', label: 'Welcome screen', render: () => <WelcomePanel /> },
+      { key: 'signups', label: 'Sign-ups', render: () => <SignupsPanel /> },
+      { key: 'signin', label: 'Sign-in page', render: () => <SigninPanel /> }
     ]
   }
 ];
