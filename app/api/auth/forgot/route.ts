@@ -1,0 +1,97 @@
+import { NextResponse } from 'next/server';
+import { q } from '@/lib/db';
+import { findEnvAdmin, settle, type UserRow } from '@/lib/users';
+import { hashPassword, checkPassword } from '@/lib/hash';
+import {
+  ensureAccountTables, passwordProblem, normAnswer, RESET_MAX_FAILS, RESET_LOCK_MIN
+} from '@/lib/account';
+import { clientIp } from '@/lib/ip';
+import { logEvent } from '@/lib/log';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const noStore = { headers: { 'Cache-Control': 'no-store' } };
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const NO_QUESTIONS = { none: true };
+
+/** Forgotten password: answer your three security questions, choose a new password. */
+export async function POST(req: Request) {
+  try {
+    if (!process.env.DATABASE_URL) return NextResponse.json(NO_QUESTIONS, noStore);
+    await ensureAccountTables();
+
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const op = String(body?.op ?? '');
+    const key = String(body?.username ?? '').trim().toLowerCase().slice(0, 80);
+    if (!key) return fail('Enter your username');
+    const ip = clientIp(req);
+
+    // the admin account is managed in Vercel, never here
+    const row = findEnvAdmin(key)
+      ? null
+      : (await q<UserRow>`SELECT * FROM gallery_users WHERE username = ${key}`)[0] ?? null;
+    const answers = row
+      ? await q<{ question: string; salt: string; hash: string }>`
+          SELECT question, salt, hash FROM security_answers WHERE user_id = ${row.id} ORDER BY slot`
+      : [];
+
+    /* step 1: which questions? (a missing user and one without questions look the same) */
+    if (op === 'questions') {
+      if (!row || answers.length !== 3) return NextResponse.json(NO_QUESTIONS, noStore);
+      return NextResponse.json({ questions: answers.map(a => a.question) }, noStore);
+    }
+
+    /* step 2: answers + new password */
+    if (op === 'reset') {
+      const [byUser] = await q<{ n: number }>`
+        SELECT count(*)::int AS n FROM reset_attempts
+         WHERE username = ${key} AND NOT ok AND at > now() - make_interval(mins => ${RESET_LOCK_MIN}::int)`;
+      const [byIp] = await q<{ n: number }>`
+        SELECT count(*)::int AS n FROM reset_attempts
+         WHERE ip = ${ip} AND NOT ok AND at > now() - make_interval(mins => ${RESET_LOCK_MIN}::int)`;
+      if ((byUser?.n ?? 0) >= RESET_MAX_FAILS || (byIp?.n ?? 0) >= RESET_MAX_FAILS * 4) {
+        return fail('Too many wrong answers. Try again in an hour, or ask the admin.', 429);
+      }
+
+      const given = (Array.isArray(body?.answers) ? body!.answers : []).map(a => normAnswer(String(a ?? '')));
+      const next = String(body?.password ?? '');
+
+      // always check all three, so the time taken gives nothing away
+      const checks = await Promise.all(
+        [0, 1, 2].map(i => checkPassword(given[i] ?? '', answers[i]?.salt ?? '', answers[i]?.hash ?? ''))
+      );
+      const right = !!row && answers.length === 3 && checks.every(Boolean);
+
+      if (!right) {
+        await q`INSERT INTO reset_attempts (username, ip, ok) VALUES (${key}, ${ip}, false)`;
+        await logEvent({ actor: key, action: 'password_reset_failed', ip });
+        const left = RESET_MAX_FAILS - (byUser?.n ?? 0) - 1;
+        return fail(left > 0
+          ? `Those answers don't match. ${left} ${left === 1 ? 'try' : 'tries'} left.`
+          : 'Those answers don’t match. Try again in an hour, or ask the admin.', 403);
+      }
+
+      const problem = passwordProblem(next, row.username);
+      if (problem) return fail(problem);
+
+      const live = await settle(row);
+      if (!live) return fail('This account has expired', 403);
+      if (live.status !== 'active') return fail('This account is suspended', 403);
+
+      const { salt, hash } = await hashPassword(next);
+      await q`
+        UPDATE gallery_users
+           SET salt = ${salt}, hash = ${hash}, password_set_at = now(), session_version = session_version + 1
+         WHERE id = ${live.id}`;
+      await q`INSERT INTO reset_attempts (username, ip, ok) VALUES (${key}, ${ip}, true)`;
+      await logEvent({ actor: live.username, action: 'password_reset_self', ip });
+      return NextResponse.json({ ok: true }, noStore);
+    }
+
+    return fail('Unknown operation');
+  } catch (e) {
+    console.error('[forgot]', e);
+    return fail('Something went wrong, try again', 500);
+  }
+}

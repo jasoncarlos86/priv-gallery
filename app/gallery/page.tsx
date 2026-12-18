@@ -29,6 +29,7 @@ import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
 import { BulkTagSheet, loadAllTags } from './TagSheets';
 import IntroTour from './IntroTour';
+import Account from './Account';
 import { loadClipText, packVector } from '@/lib/clip-client';
 
 /*
@@ -1277,6 +1278,7 @@ export default function GalleryPage() {
 
   return (
     <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
+      {me && !ended && <Account me={me} />}
       {restricted && <div className="wm wm-page" style={{ backgroundImage: wmUrl }} />}
 
       {/* everything in here stays pinned to the top while scrolling */}
@@ -1285,7 +1287,7 @@ export default function GalleryPage() {
           <h1>Gallery</h1>
           <span className="muted">{countLabel}</span>
           <span style={{ marginLeft: 'auto' }} />
-          {me && <span className="muted who">{me.username}</span>}
+          {me && <Link href="/gallery/profile" className="muted who" title="Your account" style={{ textDecoration: 'none' }}>{me.username}</Link>}
           <button
             className="icon-btn"
             onClick={() => window.dispatchEvent(new Event('gallery:tour'))}
