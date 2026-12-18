@@ -3,6 +3,7 @@ import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, urlsFor, folderOf, dim, type Media } from '@/lib/imagekit';
 import { versionInfo } from '@/lib/versions';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -69,13 +70,14 @@ export async function GET(req: NextRequest) {
     if (!ik) return fail('ImageKit keys are not configured', 500);
     const restricted = !!v.restricted;
     const vinfo = await versionInfo();
+    const lockIt = await lockShaper(ik, v);
 
     const items = rows
       .filter(r => canSee(folders, folderOf(r.file_path)))
       .map(r => {
         const media = (['image', 'video', 'audio', 'other'].includes(r.media || '') ? r.media : 'other') as Media;
         const u = urlsFor(ik, r.file_path, media);
-        return {
+        return lockIt({
           id: r.file_id,
           name: r.file_name || r.file_path.split('/').pop() || r.file_id,
           media,
@@ -87,7 +89,7 @@ export async function GET(req: NextRequest) {
           thumb: u.thumb,
           view: u.view,
           original: restricted ? '' : u.original
-        };
+        }, r.file_path);
       });
 
     return NextResponse.json(

@@ -14,6 +14,11 @@ export type Item = {
   view: string;
   original: string;
   reason?: string;
+  /** Locked for this person: blurred, nameless, no addresses. lockGroup is the code to ask for. */
+  locked?: boolean;
+  lockGroup?: string;
+  /** Admin only: this file is locked for others. */
+  lockMark?: boolean;
 };
 export type VItem = Item & { primary: boolean };
 /**

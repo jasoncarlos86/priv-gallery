@@ -3,6 +3,7 @@ import { q } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, urlsFor, folderOf, isTrashPath, type Media } from '@/lib/imagekit';
 import { ensureEngageTables } from '@/lib/engage';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
 
     const folders = v.folders ?? null;
     const ik = ikClient();
+    const lockIt = ik ? await lockShaper(ik, v) : null;
     const visible = rows.filter(r =>
       r.file_path && !isTrashPath(r.file_path) && canSee(folders, folderOf(r.file_path))
     );
@@ -46,7 +48,9 @@ export async function GET(req: NextRequest) {
         fileId: r.file_id,
         folder: folderOf(r.file_path as string),
         name: (r.file_path as string).split('/').pop() || '',
-        thumb: ik ? urlsFor(ik, r.file_path as string, media).thumb : '',
+        thumb: ik && lockIt
+          ? lockIt({ id: r.file_id as string, name: '', media, thumb: urlsFor(ik, r.file_path as string, media).thumb, view: '', original: '' }, r.file_path as string).thumb
+          : '',
         snippet: r.snippet || '',
         at: new Date(r.created_at).toISOString(),
         read: !!r.read_at

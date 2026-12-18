@@ -4,6 +4,7 @@ import { ikClient, folderOf } from '@/lib/imagekit';
 import { toItem } from '@/lib/library';
 import { forYou } from '@/lib/recommend';
 import { versionInfo } from '@/lib/versions';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,9 +36,10 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
     const vinfo = await versionInfo();
     const restricted = !!v.restricted;
+    const lockIt = await lockShaper(ik, v);
 
     return NextResponse.json({
-      items: picks.slice(skip, skip + limit).map(p => toItem(ik, p.file, vinfo, restricted, p.reason)),
+      items: picks.slice(skip, skip + limit).map(p => lockIt(toItem(ik, p.file, vinfo, restricted, p.reason), p.file.filePath)),
       nextSkip: skip + limit < picks.length ? skip + limit : null
     }, noStore);
   } catch (e) {

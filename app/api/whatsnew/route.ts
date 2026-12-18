@@ -5,6 +5,7 @@ import { ikClient, mediaOf, urlsFor, cleanPath, folderOf, dim, type IKFile } fro
 import { allFolders, filesIn, pool } from '@/lib/walk';
 import { versionInfo, type VersionInfo } from '@/lib/versions';
 import { ensureLockTables, under } from '@/lib/locks';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -128,6 +129,7 @@ export async function GET(req: NextRequest) {
     const since = await sinceFor(v.username);
     const opened = await openedSince(since);
     const vinfo = await versionInfo();
+    const lockIt = await lockShaper(ik, v);
 
     const { files, capped } = await newFiles(
       ik, root, folders, since.getTime(), opened,
@@ -155,7 +157,7 @@ export async function GET(req: NextRequest) {
       const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
       const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
       return NextResponse.json({
-        items: visible.slice(skip, skip + limit).map(f => toItem(ik, f, vinfo, restricted)),
+        items: visible.slice(skip, skip + limit).map(f => lockIt(toItem(ik, f, vinfo, restricted), f.filePath)),
         nextSkip: skip + limit < visible.length ? skip + limit : null,
         since: since.toISOString()
       }, noStore);
@@ -169,7 +171,7 @@ export async function GET(req: NextRequest) {
       capped,
       since: since.toISOString(),
       seenIds: [...seen],
-      items: preview ? unseen.slice(0, preview).map(f => toItem(ik, f, vinfo, restricted)) : []
+      items: preview ? unseen.slice(0, preview).map(f => lockIt(toItem(ik, f, vinfo, restricted), f.filePath)) : []
     }, noStore);
   } catch (e) {
     console.error('[whatsnew]', e);

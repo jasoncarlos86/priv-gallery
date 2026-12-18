@@ -5,6 +5,7 @@ import { ikClient, mediaOf, folderOf } from '@/lib/imagekit';
 import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
 import { ensureEmbedTable, currentModel, decodeQuery } from '@/lib/embeds';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,6 @@ export async function GET(req: NextRequest) {
     if (!process.env.DATABASE_URL) return fail('Needs the database', 500);
     const sp = new URL(req.url).searchParams;
 
-    // which model the browser should use to read the words
     if (sp.get('model') === '1') return NextResponse.json({ model: await currentModel() }, noStore);
 
     const ik = ikClient();
@@ -53,7 +53,8 @@ export async function GET(req: NextRequest) {
       .filter(r => Number(r.sim) >= best - BAND)
       .map(r => byId.get(r.file_id))
       .filter((f): f is NonNullable<typeof f> =>
-        !!f && (mediaOf(f) === 'image' || mediaOf(f) === 'video') && !vinfo.hidden.has(f.fileId) && canSee(folders, folderOf(f.filePath))
+        !!f && (mediaOf(f) === 'image' || mediaOf(f) === 'video') &&
+        !vinfo.hidden.has(f.fileId) && canSee(folders, folderOf(f.filePath))
       );
 
     if (sp.get('count') === '1') return NextResponse.json({ total: hits.length }, noStore);
@@ -61,8 +62,9 @@ export async function GET(req: NextRequest) {
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
     const restricted = !!v.restricted;
+    const lockIt = await lockShaper(ik, v);
     return NextResponse.json({
-      items: hits.slice(skip, skip + limit).map(f => toItem(ik, f, vinfo, restricted)),
+      items: hits.slice(skip, skip + limit).map(f => lockIt(toItem(ik, f, vinfo, restricted), f.filePath)),
       nextSkip: skip + limit < hits.length ? skip + limit : null
     }, noStore);
   } catch (e) {

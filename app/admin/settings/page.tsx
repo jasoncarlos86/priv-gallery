@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ScanSearch } from 'lucide-react';
 import FoldersPanel from '../_lib/folders-panel';
 import PostersPanel from '../_lib/posters-panel';
+import FileLocksPanel from '../_lib/filelocks-panel';
 import TagsPanel from '../_lib/tags-panel';
 import AutoTagPanel from '../_lib/autotag-panel';
 import TrashPanel from '../_lib/trash-panel';
@@ -26,7 +27,8 @@ const GROUPS: Group[] = [
     key: 'folders', label: 'Folders',
     sections: [
       { key: 'folders', label: 'Folders', render: () => <FoldersPanel /> },
-      { key: 'thumbnails', label: 'Video thumbnails', render: () => <PostersPanel /> }
+      { key: 'thumbnails', label: 'Video thumbnails', render: () => <PostersPanel /> },
+      { key: 'locked', label: 'Locked files', render: () => <FileLocksPanel /> }
     ]
   },
   {

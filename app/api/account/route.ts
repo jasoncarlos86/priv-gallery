@@ -10,6 +10,7 @@ import { signupsEnabled, ensureSignupSchema } from '@/lib/settings';
 import { ikClient, mediaOf, signedUrl, folderOf } from '@/lib/imagekit';
 import { allFiles } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
+import { lockedIdsFor } from '@/lib/filelocks';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -35,8 +36,10 @@ async function photos(v: Viewer): Promise<string[]> {
   const ik = ikClient();
   if (!ik) return [];
   const vinfo = await versionInfo();
+  const locked = await lockedIdsFor(v).catch(() => new Set<string>());
   const files = (await allFiles(ik)).filter(f =>
-    mediaOf(f) === 'image' && !vinfo.hidden.has(f.fileId) && canSee(v.folders ?? null, folderOf(f.filePath))
+    mediaOf(f) === 'image' && !vinfo.hidden.has(f.fileId) && !locked.has(f.fileId) &&
+    canSee(v.folders ?? null, folderOf(f.filePath))
   );
 
   const score = new Map<string, number>();

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -28,9 +28,9 @@ import SaveSheet, { type SaveResult } from './SaveSheet';
 import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
 import { BulkTagSheet, loadAllTags } from './TagSheets';
+import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
 import IntroTour from './IntroTour';
 import Account from './Account';
-import { CornerTile, LockFilesSheet, isCornerPath, parentOfCorner, type Corner } from './LockedCorner';
 import { loadClipText, packVector } from '@/lib/clip-client';
 
 /*
@@ -49,8 +49,8 @@ const isSmartKey = (f: string | null): boolean => !!f && f.startsWith(SMART);
 const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
 
-const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Auto-tag.';
-const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Auto-tag.';
+const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Tags → Auto-tag.';
+const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Tags → Auto-tag.';
 
 function monthLabel(ym: string): string {
   const d = new Date(`${ym}-01T12:00:00`);
@@ -94,7 +94,7 @@ export default function GalleryPage() {
   const [moveFor, setMoveFor] = useState<string[] | null>(null);
   const [tagFor, setTagFor] = useState<string[] | null>(null);
   const [lockFor, setLockFor] = useState<string[] | null>(null);
-  const [corner, setCorner] = useState<Corner | null>(null);
+  const [unlockFile, setUnlockFile] = useState<Item | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [unlockFor, setUnlockFor] = useState<Folder | null>(null);
@@ -139,6 +139,7 @@ export default function GalleryPage() {
   const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView;
 
   const isNewItem = useCallback((it: Item) => {
+    if (it.locked) return false;
     if (seenIds.has(it.id)) return false;
     if (isNewView) return true;
     return !!newSinceMs && !!it.created && Date.parse(it.created) > newSinceMs;
@@ -176,6 +177,16 @@ export default function GalleryPage() {
     const el = sentinel.current;
     return !!el && el.getBoundingClientRect().top < window.innerHeight + AHEAD;
   };
+
+  /** Load the current view again but keep the scroll position (after locking, unlocking…). */
+  const refreshInPlace = useCallback(() => {
+    restoreRef.current = {
+      initial: true, key: keyRef.current, y: Math.round(window.scrollY), n: lenRef.current, openId: null
+    };
+    restoringRef.current = true;
+    setRestoring(true);
+    setReloadTick(t => t + 1);
+  }, []);
 
   /** Words → a packed direction, using the same model the pictures were read with. */
   const smartVector = useCallback(async (text: string): Promise<string> => {
@@ -215,6 +226,8 @@ export default function GalleryPage() {
     setLinkFor(null);
     setMoveFor(null);
     setTagFor(null);
+    setLockFor(null);
+    setUnlockFile(null);
     setUnlockFor(null);
     setBellOpen(false);
     setUploadOpen(false);
@@ -535,12 +548,7 @@ export default function GalleryPage() {
     const check = () => {
       if (document.hidden || endedRef.current || open !== null || restoringRef.current) return;
       if (Date.now() - loadedAtRef.current < STALE_MS) return;
-      restoreRef.current = {
-        initial: true, key: keyRef.current, y: Math.round(window.scrollY), n: lenRef.current, openId: null
-      };
-      restoringRef.current = true;
-      setRestoring(true);
-      setReloadTick(t => t + 1);
+      refreshInPlace();
       loadFavIds();
       void reloadListsRef.current();
     };
@@ -552,13 +560,12 @@ export default function GalleryPage() {
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('focus', check);
     };
-  }, [open, loadFavIds]);
+  }, [open, loadFavIds, refreshInPlace]);
 
   /** Where to land: the asked-for place if it opens, else the first folder that does. */
   const pickStart = (want: string | null, list: Folder[], cols: Collection[]) => {
     if (want !== null && (isSearchKey(want) || isSmartKey(want)) && want.length > SMART.length + 1) return want;
     if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
-    if (want !== null && isCornerPath(want)) return want;
     if (want !== null && isSimKey(want) && /^[A-Za-z0-9_-]{6,64}$/.test(want.slice(SIM.length))) return want;
     const valid = new Set([NEW, FORYOU, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
@@ -657,7 +664,6 @@ export default function GalleryPage() {
       const data: { items: Item[]; nextSkip: number | null; notIndexed?: boolean } = await res.json();
       if (keyRef.current !== key || endedRef.current) return;
       if (data.notIndexed) setErr(isSmartKey(q.folder) ? NOT_INDEXED_SMART : NOT_INDEXED_SIM);
-      if (from === 0) setCorner((data as { corner?: Corner | null }).corner ?? null);
 
       const fresh = data.items.filter(i => !idsRef.current.has(i.id));
       fresh.forEach(i => idsRef.current.add(i.id));
@@ -712,7 +718,6 @@ export default function GalleryPage() {
     setDone(false);
     setOpen(null);
     setSelected(new Set());
-    setCorner(null);
     if (!restoreRef.current) window.scrollTo({ top: 0 });
 
     writeUrl({
@@ -776,7 +781,7 @@ export default function GalleryPage() {
     restoreRef.current = null;
     requestAnimationFrame(() => {
       window.scrollTo({ top: r.y });
-      if (found >= 0) setOpen(found);
+      if (found >= 0 && !items[found]?.locked) setOpen(found);
       else if (r.openId) writeUrl({ v: null });
       restoringRef.current = false;
       setRestoring(false);
@@ -820,6 +825,7 @@ export default function GalleryPage() {
   const openAt = (i: number) => {
     const it = items[i];
     if (!it || endedRef.current) return;
+    if (it.locked) { setUnlockFile(it); return; }
     setOpen(i);
     void checkAccess();
     if (!lbPushedRef.current) {
@@ -992,15 +998,17 @@ export default function GalleryPage() {
     setVersionsTick(t => t + 1);
   }
 
+  // locked files are stepped over in the viewer
   const step = useCallback((d: number) => {
     setOpen(cur => {
       if (cur === null) return cur;
-      const next = cur + d;
+      let next = cur + d;
+      while (next >= 0 && next < items.length && items[next].locked) next += d;
       if (next < 0 || next >= items.length) return cur;
       if (next > items.length - 5) void loadRef.current();
       return next;
     });
-  }, [items.length]);
+  }, [items]);
 
   /* ---------------- remove items from the visible list ---------------- */
   const dropItems = useCallback((gone: Set<string>) => {
@@ -1026,6 +1034,7 @@ export default function GalleryPage() {
 
   /* ---------------- one-tap heart ---------------- */
   const toggleFav = useCallback(async (it: Item) => {
+    if (it.locked) { setUnlockFile(it); return; }
     const was = favIds.has(it.id);
     const flip = (on: boolean) => setFavIds(prev => {
       const n = new Set(prev);
@@ -1082,6 +1091,21 @@ export default function GalleryPage() {
     exitSelect();
     setToast(`Tagged ${n} with ${names.map(x => `#${x}`).join(' ')}`);
     loadTags();
+  }
+
+  async function unlockSelected() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const r = await fetch('/api/admin/filelocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'unlock', ids })
+    });
+    const d = (await r.json().catch(() => ({}))) as { unlocked?: number; error?: string };
+    if (!r.ok) { setToast(d.error || 'Could not unlock'); return; }
+    exitSelect();
+    setToast(d.unlocked ? `Unlocked ${d.unlocked}` : 'None of those were locked');
+    refreshInPlace();
   }
 
   async function doDelete(ids: string[]) {
@@ -1445,43 +1469,6 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {isCornerPath(folder) && (
-        <div className="newbar">
-          <span className="nb-title"><Lock size={15} /> Locked items</span>
-          <span className="muted">in {folders.find(f => f.path === parentOfCorner(folder as string))?.name ?? 'this folder'}</span>
-          <span style={{ marginLeft: 'auto' }} />
-          {isAdmin && (
-            <button
-              className="btn"
-              onClick={async () => {
-                const code = window.prompt('New code for these locked items (4+ characters). People who used the old code will need the new one.');
-                if (!code || code.trim().length < 4) return;
-                const r = await fetch('/api/admin/locks', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ op: 'set', path: folder, code: code.trim() })
-                });
-                setToast(r.ok ? 'Code changed' : 'Could not change the code');
-              }}
-            >
-              Change code
-            </button>
-          )}
-          <button className="btn" onClick={() => setFolder(parentOfCorner(folder as string))}>Back</button>
-        </div>
-      )}
-
-      {corner && isPlainFolder && !isCornerPath(folder) && (
-        <CornerTile
-          corner={corner}
-          onOpen={() => {
-            if (corner.open) { setFolder(corner.path); return; }
-            const parent = folders.find(f => f.path === parentOfCorner(corner.path))?.name ?? 'this folder';
-            setUnlockFor({ name: `Locked items in ${parent}`, path: corner.path, locked: true, open: false });
-          }}
-        />
-      )}
-
       {isTagView && (
         <div className="newbar">
           <span className="nb-title"><Hash size={15} /> {currentTag ? currentTag.name : 'Tag'}</span>
@@ -1555,22 +1542,28 @@ export default function GalleryPage() {
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
           <button
             className="btn btn-ic"
+            disabled={!selected.size || selected.size > 500}
+            title="Lock — others see them blurred and need a code"
+            onClick={() => setLockFor([...selected])}
+          >
+            <Lock size={14} /> Lock…
+          </button>
+          <button
+            className="btn btn-ic"
+            disabled={!selected.size}
+            title="Take the lock off — no code needed"
+            onClick={() => void unlockSelected()}
+          >
+            <LockOpen size={14} /> Unlock
+          </button>
+          <button
+            className="btn btn-ic"
             disabled={!selected.size || selected.size > 200}
             title={selected.size > 200 ? 'Up to 200 at a time' : 'Tag the selected files'}
             onClick={() => setTagFor([...selected])}
           >
             <Tags size={14} /> Tag…
           </button>
-          {!isCornerPath(folder) && (
-            <button
-              className="btn btn-ic"
-              disabled={!selected.size || selected.size > 200}
-              title="Move into this folder's locked items"
-              onClick={() => setLockFor([...selected])}
-            >
-              <Lock size={14} /> Lock…
-            </button>
-          )}
           <button
             className="btn btn-ic"
             disabled={!selected.size || selected.size > 200}
@@ -1655,12 +1648,24 @@ export default function GalleryPage() {
         <LockFilesSheet
           ids={lockFor}
           onClose={() => setLockFor(null)}
-          onDone={moved => {
+          onDone={() => {
+            const n = lockFor.length;
             setLockFor(null);
-            dropItems(new Set(moved));
             exitSelect();
-            setToast(`Locked ${moved.length}`);
-            setReloadTick(t => t + 1);
+            setToast(`Locked ${n}`);
+            refreshInPlace();
+          }}
+        />
+      )}
+
+      {unlockFile && (
+        <UnlockFileSheet
+          item={unlockFile}
+          onClose={() => setUnlockFile(null)}
+          onUnlocked={() => {
+            setUnlockFile(null);
+            setToast('Unlocked');
+            refreshInPlace();
           }}
         />
       )}

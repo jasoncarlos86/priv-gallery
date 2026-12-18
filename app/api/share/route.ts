@@ -3,6 +3,7 @@ import { q } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, ikx, mediaOf, folderOf, isTrashPath, type IKFile } from '@/lib/imagekit';
 import { ensureShareTable, newToken, SHARE_MINUTES } from '@/lib/shares';
+import { lockedIdsFor } from '@/lib/filelocks';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -32,6 +33,8 @@ export async function POST(req: NextRequest) {
     if (!d?.filePath || isTrashPath(d.filePath) || !canSee(v.folders ?? null, folderOf(d.filePath))) {
       return fail('File not found', 404);
     }
+
+    if ((await lockedIdsFor(v)).has(fileId)) return fail('This file is locked', 403);
 
     await ensureShareTable();
     const token = newToken();

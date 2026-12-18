@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getViewer, canSee } from '@/lib/users';
+import { getViewer, canSee, type Viewer } from '@/lib/users';
 import { ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, dim, type IKFile } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
 import { versionInfo } from '@/lib/versions';
 import { allLocks, upcoming, under, type Waiting } from '@/lib/locks';
 import { coversFor } from '@/lib/covers';
 import { recentFolders, forgetFolders, recentMissing } from '@/lib/recent';
-import { cornerOf, isCorner, CORNER } from '@/lib/corner';
+import { lockShaper } from '@/lib/filelocks';
+import { CORNER } from '@/lib/corner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,7 @@ const SORTS: Record<string, string> = {
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 
 export async function GET(req: NextRequest) {
+  let viewer: Viewer | null = null;
   let restricted = false;
   let isAdmin = false;
   let pending = false;
@@ -34,7 +36,7 @@ export async function GET(req: NextRequest) {
   let lockedOut: string[] = [];
   let waiting: Waiting[] = [];
   try {
-    const viewer = await getViewer(req);
+    viewer = await getViewer(req);
     if (!viewer) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     isAdmin = viewer.role === 'admin';
     pending = !!viewer.pending;
@@ -196,10 +198,11 @@ export async function GET(req: NextRequest) {
       } catch { /* the list alone is fine */ }
     }
 
+    const lockIt = await lockShaper(ik, viewer);
     const items = out.map(f => {
       const media = mediaOf(f);
       const u = urlsFor(ik, f.filePath, media);
-      return {
+      return lockIt({
         id: f.fileId,
         name: f.name,
         media,
@@ -211,31 +214,10 @@ export async function GET(req: NextRequest) {
         thumb: u.thumb,
         view: u.view,
         original: restricted ? '' : u.original
-      };
+      }, f.filePath);
     });
 
-    // first page of a folder with a locked corner: say how much is in it, with tiny (blurred if closed) previews
-    let corner: { path: string; count: number; more: boolean; open: boolean; previews: string[] } | null = null;
-    if (cursor === 0 && folder && !isCorner(folder)) {
-      const cp = cornerOf(folder);
-      if (lockPaths.includes(cp)) {
-        const inside = ((await ik.listFiles({ path: cp, type: 'file', sort: 'DESC_CREATED', limit: 100 } as never)
-          .catch(() => [])) as unknown as IKFile[]).filter(f => f.type !== 'folder' && !isTrashPath(f.filePath));
-        if (inside.length) {
-          const open = !lockedOut.some(l => under(cp, l));
-          corner = {
-            path: cp,
-            count: inside.length,
-            more: inside.length === 100,
-            open,
-            previews: inside.filter(f => mediaOf(f) === 'image').slice(0, 3)
-              .map(f => signedUrl(ik, f.filePath, [{ width: '160', quality: '50', ...(open ? {} : { blur: '45' }) }]))
-          };
-        }
-      }
-    }
-
-    return NextResponse.json({ items, nextSkip: exhausted ? null : raw, corner }, noStore);
+    return NextResponse.json({ items, nextSkip: exhausted ? null : raw }, noStore);
   } catch (e) {
     console.error('[imagekit]', e instanceof Error ? e.message : e);
     return NextResponse.json({ error: 'Could not reach ImageKit' }, { status: 502 });

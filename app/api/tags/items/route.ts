@@ -5,6 +5,7 @@ import { ikClient, urlsFor, folderOf, isTrashPath, dim, type Media } from '@/lib
 import { ensureTagTables } from '@/lib/tags';
 import { ensureArchiveTables } from '@/lib/archive';
 import { versionInfo } from '@/lib/versions';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,11 +56,12 @@ export async function GET(req: NextRequest) {
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
     const restricted = !!v.restricted;
+    const lockIt = await lockShaper(ik, v);
 
     const items = visible.slice(skip, skip + limit).map(r => {
       const media = (['image', 'video', 'audio', 'other'].includes(r.media || '') ? r.media : 'other') as Media;
       const u = urlsFor(ik, r.file_path, media);
-      return {
+      return lockIt({
         id: r.file_id,
         name: r.file_name || r.file_path.split('/').pop() || r.file_id,
         media,
@@ -71,7 +73,7 @@ export async function GET(req: NextRequest) {
         thumb: u.thumb,
         view: u.view,
         original: restricted ? '' : u.original
-      };
+      }, r.file_path);
     });
 
     return NextResponse.json({ items, nextSkip: skip + limit < visible.length ? skip + limit : null }, noStore);

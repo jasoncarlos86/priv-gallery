@@ -5,6 +5,7 @@ import { ikClient, mediaOf, folderOf } from '@/lib/imagekit';
 import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
 import { ensureEmbedTable, currentModel } from '@/lib/embeds';
+import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,8 +60,10 @@ export async function GET(req: NextRequest) {
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
     const restricted = !!v.restricted;
+    const lockIt = await lockShaper(ik, v);
     return NextResponse.json({
-      items: hits.slice(skip, skip + limit).map(h => toItem(ik, h.f, vinfo, restricted, `${Math.round(h.sim * 100)}% alike`)),
+      items: hits.slice(skip, skip + limit).map(h =>
+        lockIt(toItem(ik, h.f, vinfo, restricted, `${Math.round(h.sim * 100)}% alike`), h.f.filePath)),
       nextSkip: skip + limit < hits.length ? skip + limit : null
     }, noStore);
   } catch (e) {

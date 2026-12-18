@@ -4,6 +4,7 @@ import { getViewer, canSee } from '@/lib/users';
 import { ikClient, ikx, mediaOf, urlsFor, isTrashPath, folderOf, dim, errMsg, type IKFile } from '@/lib/imagekit';
 import { detachVersion, setPrimary } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
+import { lockShaper } from '@/lib/filelocks';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -44,13 +45,14 @@ export async function GET(req: NextRequest) {
 
     const restricted = !!v.restricted;
     const folders = v.folders ?? null;
+    const lockIt = await lockShaper(ik, v);
     const items = members
       .map((m, k) => {
         const d = details[k];
         if (!d?.filePath || isTrashPath(d.filePath) || !canSee(folders, folderOf(d.filePath))) return null;
         const media = mediaOf(d);
         const u = urlsFor(ik, d.filePath, media);
-        return {
+        return lockIt({
           id: d.fileId,
           name: d.name,
           media,
@@ -63,9 +65,10 @@ export async function GET(req: NextRequest) {
           thumb: u.thumb,
           view: u.view,
           original: restricted ? '' : u.original
-        };
+        }, d.filePath);
       })
-      .filter(Boolean);
+      // a locked version simply isn't offered in the strip
+      .filter((it): it is NonNullable<typeof it> => !!it && !it.locked);
 
     return NextResponse.json({ items }, noStore);
   } catch (e) {
