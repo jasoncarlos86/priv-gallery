@@ -51,8 +51,8 @@ async function photos(v: Viewer): Promise<string[]> {
   return files
     .map((f, i) => ({ f, s: (score.get(f.fileId) ?? 0) * 1000 - i })) // files are newest-first
     .sort((a, b) => b.s - a.s)
-    .slice(0, 32)
-    .map(({ f }) => signedUrl(ik, f.filePath, [{ width: '360', quality: '60' }]));
+    .slice(0, 96)
+    .map(({ f }) => signedUrl(ik, f.filePath, [{ width: '240', quality: '55' }]));
 }
 
 async function loadRow(id: number): Promise<Row | null> {

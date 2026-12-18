@@ -12,8 +12,9 @@ import AutoCleanPanel from '../_lib/autoclean-panel';
 import PostersPanel from '../_lib/posters-panel';
 import BackupPanel from '../_lib/backup-panel';
 import UsagePanel from '../_lib/usage-panel';
+import WelcomePanel from '../_lib/welcome-panel';
 
-type Tab = 'folders' | 'tags' | 'autotag' | 'trash' | 'archive' | 'autoclean' | 'thumbnails' | 'backup' | 'usage';
+type Tab = 'folders' | 'tags' | 'autotag' | 'trash' | 'archive' | 'autoclean' | 'thumbnails' | 'backup' | 'welcome' | 'usage';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'folders', label: 'Folders' },
   { key: 'tags', label: 'Tags' },
@@ -23,6 +24,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'autoclean', label: 'Auto-clean' },
   { key: 'thumbnails', label: 'Thumbnails' },
   { key: 'backup', label: 'Backup' },
+  { key: 'welcome', label: 'Welcome' },
   { key: 'usage', label: 'Usage' }
 ];
 const isTab = (t: string | null): t is Tab => !!t && TABS.some(x => x.key === t);
@@ -65,6 +67,7 @@ export default function SettingsPage() {
       {tab === 'autoclean' && <AutoCleanPanel />}
       {tab === 'thumbnails' && <PostersPanel />}
       {tab === 'backup' && <BackupPanel />}
+      {tab === 'welcome' && <WelcomePanel />}
       {tab === 'usage' && <UsagePanel />}
     </main>
   );

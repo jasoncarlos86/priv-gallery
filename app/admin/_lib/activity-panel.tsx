@@ -26,6 +26,8 @@ export const LABEL: Record<string, string> = {
   password_reset_failed: 'gave wrong security answers',
   security_questions_set: 'set their security questions',
   sessions_signout_others: 'signed out their other devices',
+  welcome_reset: 'showed the welcome again to',
+  welcome_nag_reset: 'brought back the security-questions reminder',
   folder_create: 'created folder',
   folder_rename: 'renamed a folder to',
   folder_lock: 'locked folder',

@@ -16,6 +16,8 @@ type Acc = {
   showNag?: boolean;
 };
 
+const COLS = 8;
+
 async function post(body: Record<string, unknown>) {
   const r = await fetch('/api/account', {
     method: 'POST',
@@ -89,10 +91,11 @@ function Collage() {
 
   const cols = useMemo(() => {
     if (!photos.length) return [];
+    // enough pictures that every column is taller than the window, even with few photos
     let pool = photos;
-    while (pool.length < 16) pool = [...pool, ...photos]; // enough to fill the screen
-    const out: string[][] = [[], [], [], []];
-    pool.forEach((p, i) => out[i % 4].push(p));
+    while (pool.length < COLS * 8) pool = [...pool, ...photos];
+    const out: string[][] = Array.from({ length: COLS }, () => []);
+    pool.forEach((p, i) => out[i % COLS].push(p));
     return out;
   }, [photos]);
 
@@ -102,10 +105,10 @@ function Collage() {
         <div
           key={i}
           className={`wl-col${i % 2 === 0 ? ' down' : ''}`}
-          style={{ animationDuration: `${44 + i * 7}s` }}
+          style={{ animationDuration: `${38 + (i % 4) * 6 + Math.floor(i / 4) * 4}s` }}
         >
           {/* twice in a row, so the loop is seamless */}
-          {[...list, ...list].map((src, j) => <img key={j} src={src} alt="" draggable={false} />)}
+          {[...list, ...list].map((src, j) => <img key={j} src={src} alt="" draggable={false} loading="lazy" />)}
         </div>
       ))}
     </div>
@@ -146,62 +149,64 @@ function Welcome({ username, onClose }: { username: string; onClose: (s: { sq: b
 
   return (
     <div className="wl" role="dialog" aria-modal="true" aria-label="Welcome">
-      <Collage />
-      <div className="wl-shade" />
-      <div className="wl-card">
-        {step === 'hello' && (
-          <>
-            <h2>Welcome, {username} 👋</h2>
-            <p>
-              This is your private gallery. Before you start: the password you were given was chosen for you.
-              Would you like to set your own? You can also pick three security questions, so you can reset your
-              password yourself if you ever forget it.
-            </p>
-            <div className="wl-acts">
-              <button className="btn" onClick={() => onClose({ sq: false })}>Maybe later</button>
-              <button className="btn btn-primary" onClick={() => setStep('setup')} autoFocus>Set my password</button>
-            </div>
-          </>
-        )}
+      <div className="wl-box">
+        <Collage />
+        <div className="wl-shade" />
+        <div className="wl-card">
+          {step === 'hello' && (
+            <>
+              <h2>Welcome, {username} 👋</h2>
+              <p>
+                This is your private gallery. Before you start: the password you were given was chosen for you.
+                Would you like to set your own? You can also pick three security questions, so you can reset your
+                password yourself if you ever forget it.
+              </p>
+              <div className="wl-acts">
+                <button className="btn" onClick={() => onClose({ sq: false })}>Maybe later</button>
+                <button className="btn btn-primary" onClick={() => setStep('setup')} autoFocus>Set my password</button>
+              </div>
+            </>
+          )}
 
-        {step === 'setup' && (
-          <form onSubmit={save}>
-            <h2>Your own password</h2>
-            <div className="field">
-              <label>New password</label>
-              <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" autoFocus disabled={busy} />
-            </div>
-            <div className="field">
-              <label>Type it again</label>
-              <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" disabled={busy} />
-            </div>
+          {step === 'setup' && (
+            <form onSubmit={save}>
+              <h2>Your own password</h2>
+              <div className="field">
+                <label>New password</label>
+                <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" autoFocus disabled={busy} />
+              </div>
+              <div className="field">
+                <label>Type it again</label>
+                <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" disabled={busy} />
+              </div>
 
-            <label className="wl-check">
-              <input type="checkbox" checked={withQs} onChange={e => setWithQs(e.target.checked)} disabled={busy} />
-              Also set security questions (recommended)
-            </label>
-            {withQs && <SecurityFields value={qa} onChange={setQa} disabled={busy} />}
+              <label className="wl-check">
+                <input type="checkbox" checked={withQs} onChange={e => setWithQs(e.target.checked)} disabled={busy} />
+                Also set security questions (recommended)
+              </label>
+              {withQs && <SecurityFields value={qa} onChange={setQa} disabled={busy} />}
 
-            {err && <p className="gm-err" style={{ marginTop: 10 }}>{err}</p>}
-            <div className="wl-acts">
-              <button type="button" className="btn" onClick={() => onClose({ sq: false })} disabled={busy}>Skip for now</button>
-              <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-            </div>
-          </form>
-        )}
+              {err && <p className="gm-err" style={{ marginTop: 10 }}>{err}</p>}
+              <div className="wl-acts">
+                <button type="button" className="btn" onClick={() => onClose({ sq: false })} disabled={busy}>Skip for now</button>
+                <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+              </div>
+            </form>
+          )}
 
-        {step === 'done' && (
-          <>
-            <h2>All set ✓</h2>
-            <p>
-              Your password is saved{savedQs ? ', and so are your security questions' : ''}.
-              You can change them any time — tap your name at the top of the gallery.
-            </p>
-            <div className="wl-acts">
-              <button className="btn btn-primary" onClick={() => onClose({ sq: savedQs })} autoFocus>Start exploring</button>
-            </div>
-          </>
-        )}
+          {step === 'done' && (
+            <>
+              <h2>All set ✓</h2>
+              <p>
+                Your password is saved{savedQs ? ', and so are your security questions' : ''}.
+                You can change them any time — tap your name at the top of the gallery.
+              </p>
+              <div className="wl-acts">
+                <button className="btn btn-primary" onClick={() => onClose({ sq: savedQs })} autoFocus>Start exploring</button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
