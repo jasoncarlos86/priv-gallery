@@ -101,6 +101,7 @@ export default function FileLocksPanel() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <Lock size={15} /> <b>{g.name}</b>
                 <span className="muted">· {g.files} file{g.files === 1 ? '' : 's'}{g.hasCode ? '' : ' · no code yet'}</span>
+                {g.files > 0 && <a className="btn" href={`/gallery?f=locked:${g.id}`} style={{ padding: '3px 9px', fontSize: 12 }}>Show in gallery</a>}
                 <span style={{ marginLeft: 'auto' }} />
                 {!g.isDefault && (
                   <button

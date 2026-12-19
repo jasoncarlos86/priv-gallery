@@ -48,6 +48,8 @@ const isSearchKey = (f: string | null): boolean => !!f && f.startsWith(SEARCH);
 const isSmartKey = (f: string | null): boolean => !!f && f.startsWith(SMART);
 const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
+const LOCKED = 'locked:';
+const isLockedKey = (f: string | null): boolean => !!f && f.startsWith(LOCKED);
 
 const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Tags → Auto-tag.';
 const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Tags → Auto-tag.';
@@ -102,6 +104,8 @@ export default function GalleryPage() {
   const [saveFor, setSaveFor] = useState<Item | null>(null);
   const [openReports, setOpenReports] = useState(0);
   const [pendingSignups, setPendingSignups] = useState(0);
+  const [lockedTotal, setLockedTotal] = useState(0);
+  const [lockGroups, setLockGroups] = useState<{ id: string; name: string; n: number }[]>([]);
 
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
@@ -128,6 +132,8 @@ export default function GalleryPage() {
   const isSmart = isSmartKey(folder);
   const isTagView = isTagKey(folder);
   const isSimView = isSimKey(folder);
+  const isLockedView = isLockedKey(folder);
+  const lockedGroup = isLockedView ? (folder as string).slice(LOCKED.length) : '';
   const searchText = isSearch ? (folder as string).slice(SEARCH.length)
     : isSmart ? (folder as string).slice(SMART.length) : '';
   const currentTag = isTagView ? tags.find(t => t.id === (folder as string).slice(TAG.length)) || null : null;
@@ -136,7 +142,7 @@ export default function GalleryPage() {
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
-  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView;
+  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView && !isLockedView;
 
   const isNewItem = useCallback((it: Item) => {
     if (it.locked) return false;
@@ -331,6 +337,19 @@ export default function GalleryPage() {
     const t = setInterval(load, 60000);
     return () => clearInterval(t);
   }, [isAdmin]);
+
+  /* ================= admin: how much is locked ================= */
+  const loadLockInfo = useCallback(() => {
+    fetch('/api/admin/filelocks?count=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setLockedTotal(d.total); })
+      .catch(() => {});
+    fetch('/api/admin/filelocks?groups=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { groups?: { id: string; name: string; n: number }[] } | null) => { if (d?.groups) setLockGroups(d.groups); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => { if (isAdmin) loadLockInfo(); }, [isAdmin, loadLockInfo, reloadTick]);
 
   /* ================= hearts ================= */
   const loadFavIds = useCallback(() => {
@@ -567,6 +586,7 @@ export default function GalleryPage() {
     if (want !== null && (isSearchKey(want) || isSmartKey(want)) && want.length > SMART.length + 1) return want;
     if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
     if (want !== null && isSimKey(want) && /^[A-Za-z0-9_-]{6,64}$/.test(want.slice(SIM.length))) return want;
+    if (want !== null && isLockedKey(want)) return want;
     const valid = new Set([NEW, FORYOU, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
@@ -641,6 +661,7 @@ export default function GalleryPage() {
       }
       else if (isTagKey(q.folder)) { qs.set('tag', q.folder.slice(TAG.length)); url = `/api/tags/items?${qs}`; }
       else if (isSimKey(q.folder)) { qs.set('fileId', q.folder.slice(SIM.length)); url = `/api/similar?${qs}`; }
+      else if (isLockedKey(q.folder)) { qs.set('items', '1'); qs.set('group', q.folder.slice(LOCKED.length)); url = `/api/admin/filelocks?${qs}`; }
       else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
       else { if (q.folder) qs.set('folder', q.folder); url = `/api/images?${qs}`; }
 
@@ -744,6 +765,8 @@ export default function GalleryPage() {
       countReq = fetch(`/api/tags/items?${new URLSearchParams({ count: '1', kind, tag: folder.slice(TAG.length) })}`);
     } else if (isSimKey(folder)) {
       countReq = fetch(`/api/similar?${new URLSearchParams({ count: '1', kind, fileId: folder.slice(SIM.length) })}`);
+    } else if (isLockedKey(folder)) {
+      countReq = fetch(`/api/admin/filelocks?${new URLSearchParams({ items: '1', total: '1', kind, group: folder.slice(LOCKED.length) })}`);
     } else {
       const qs = new URLSearchParams({ count: '1', kind });
       if (fid) qs.set('list', fid);
@@ -1275,7 +1298,7 @@ export default function GalleryPage() {
   }
 
   /* ---------------- month headings (only where dates mean something) ---------------- */
-  const ranked = isForYou || isSmart || isSimView;
+  const ranked = isForYou || isSmart || isSimView || isLockedView;
   const groups = useMemo(() => {
     const dated = !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView);
     if (!dated) return [{ key: 'all', label: '', start: 0, items }];
@@ -1385,6 +1408,7 @@ export default function GalleryPage() {
           current={folder}
           newCount={newCount}
           showNew={showNewChip}
+          lockedCount={isAdmin ? lockedTotal : 0}
           onPick={pickFolder}
           onNew={() => viewNew()}
         />
@@ -1469,6 +1493,41 @@ export default function GalleryPage() {
         </div>
       )}
 
+      {isLockedView && (
+        <div className="newbar">
+          <span className="nb-title"><Lock size={15} /> Locked files</span>
+          <select
+            value={lockedGroup}
+            onChange={e => setFolder(LOCKED + e.target.value)}
+            aria-label="Which code"
+            style={{ maxWidth: 220 }}
+          >
+            <option value="all">All codes ({lockedTotal})</option>
+            {lockGroups.map(g => <option key={g.id} value={g.id}>{g.name} ({g.n})</option>)}
+          </select>
+          <span className="muted">newest locked first · only you see this</span>
+          <span style={{ marginLeft: 'auto' }} />
+          <button
+            className="btn btn-ic"
+            disabled={!items.length}
+            onClick={async () => {
+              const label = lockedGroup === 'all' ? `all ${lockedTotal} locked files` : `every file with this code`;
+              if (!window.confirm(`Unlock ${label}? Everyone will see them normally.`)) return;
+              const r = await fetch('/api/admin/filelocks', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ op: 'unlock_group', groupId: lockedGroup })
+              });
+              const d = (await r.json().catch(() => ({}))) as { unlocked?: number; error?: string };
+              setToast(r.ok ? `Unlocked ${d.unlocked ?? 0}` : d.error || 'Could not unlock');
+              setReloadTick(t => t + 1);
+            }}
+          >
+            <LockOpen size={14} /> Unlock all {total ?? ''}
+          </button>
+        </div>
+      )}
+
       {isTagView && (
         <div className="newbar">
           <span className="nb-title"><Hash size={15} /> {currentTag ? currentTag.name : 'Tag'}</span>
@@ -1514,6 +1573,7 @@ export default function GalleryPage() {
             : isSmart ? `Nothing matched “${searchText}”. Try describing it differently.`
             : isSimView ? 'No pictures close enough to this one.'
             : isTagView ? 'Nothing with this tag that you can see.'
+            : isLockedView ? 'Nothing is locked here.'
             : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
             : `No ${noun} in this folder.`}
         </p>

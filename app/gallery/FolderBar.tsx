@@ -81,13 +81,15 @@ function titleOf(f: Folder): string {
 }
 
 /** Folder cards on one row; For you, New, collections and tags on the next. */
-export default function FolderBar({ folders, collections, tags, current, newCount, showNew, onPick, onNew }: {
+export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, onPick, onNew }: {
   folders: Folder[];
   collections: Collection[];
   tags: Tag[];
   current: string | null;
   newCount: number;
   showNew: boolean;
+  /** Admin only: how many files are locked (0 hides the chip). */
+  lockedCount?: number;
   onPick: (key: string) => void;
   onNew: () => void;
 }) {
@@ -126,6 +128,17 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
           <Compass size={13} /> For you
         </button>
+        {!!lockedCount && (
+          <button
+            className="chip"
+            aria-pressed={!!current?.startsWith('locked:')}
+            onClick={() => onPick('locked:all')}
+            title="Everything you’ve locked"
+            style={{ color: '#ffd76a' }}
+          >
+            <Lock size={12} /> Locked <span className="cnt">{lockedCount}</span>
+          </button>
+        )}
         {showNew && (
           <button className="chip new" aria-pressed={current === NEW} onClick={onNew}>
             <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}

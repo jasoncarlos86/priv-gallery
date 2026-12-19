@@ -6,6 +6,8 @@ import { hashCode } from '@/lib/locks';
 import { ensureFileLockTables } from '@/lib/filelocks';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
 import { allFolders, pool } from '@/lib/walk';
+import { allFiles, toItem } from '@/lib/library';
+import { versionInfo } from '@/lib/versions';
 import { isCorner, CORNER } from '@/lib/corner';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
@@ -50,6 +52,65 @@ export async function GET(req: NextRequest) {
     if (v?.role !== 'admin') return fail('forbidden', 403);
     if (!process.env.DATABASE_URL) return fail('Needs the database', 500);
     await ensureFileLockTables();
+
+    const sp = new URL(req.url).searchParams;
+
+    /* how many files are locked — for the admin's chip */
+    if (sp.get('count') === '1') {
+      const [c] = await q<{ n: number }>`SELECT count(*)::int AS n FROM file_locks`;
+      return NextResponse.json({ total: c?.n ?? 0 }, noStore);
+    }
+
+    /* just the groups, for the dropdown in the gallery */
+    if (sp.get('groups') === '1') {
+      const gs = await q<{ id: string; name: string; n: number }>`
+        SELECT g.id::text AS id, g.name, count(fl.file_id)::int AS n
+          FROM lock_groups g LEFT JOIN file_locks fl ON fl.group_id = g.id
+         GROUP BY g.id ORDER BY g.is_default DESC, g.created_at DESC`;
+      return NextResponse.json({ groups: gs }, noStore);
+    }
+
+    /* the locked files themselves, as gallery tiles — newest locked first */
+    if (sp.get('items') === '1') {
+      const ik = ikClient();
+      if (!ik) return fail('ImageKit keys are not configured', 500);
+      const group = sp.get('group') || 'all';
+      if (group !== 'all' && !/^\d+$/.test(group)) return fail('Bad group');
+      const k = sp.get('kind');
+      const kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
+
+      const rows = group === 'all'
+        ? await q<{ file_id: string; name: string }>`
+            SELECT fl.file_id, g.name FROM file_locks fl JOIN lock_groups g ON g.id = fl.group_id
+             ORDER BY fl.locked_at DESC`
+        : await q<{ file_id: string; name: string }>`
+            SELECT fl.file_id, g.name FROM file_locks fl JOIN lock_groups g ON g.id = fl.group_id
+             WHERE fl.group_id = ${group}::bigint ORDER BY fl.locked_at DESC`;
+
+      const byId = new Map((await allFiles(ik)).map(f => [f.fileId, f]));
+      const missing = rows.filter(r => !byId.has(r.file_id)).slice(0, 60);
+      await pool(missing, 5, async r => {
+        try {
+          const d = (await ikx(ik).getFileDetails(r.file_id)) as IKFile;
+          if (d?.filePath && !isTrashPath(d.filePath)) byId.set(d.fileId, d);
+        } catch { /* gone */ }
+      });
+
+      const files = rows
+        .map(r => ({ f: byId.get(r.file_id), g: r.name }))
+        .filter((x): x is { f: IKFile; g: string } =>
+          !!x.f && !isTrashPath(x.f.filePath) && (kind === 'all' || mediaOf(x.f) === kind));
+
+      if (sp.get('total') === '1') return NextResponse.json({ total: files.length }, noStore);
+
+      const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
+      const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
+      const vinfo = await versionInfo();
+      return NextResponse.json({
+        items: files.slice(skip, skip + limit).map(x => ({ ...toItem(ik, x.f, vinfo, false, x.g), lockMark: true })),
+        nextSkip: skip + limit < files.length ? skip + limit : null
+      }, noStore);
+    }
 
     const groups = await q<{ id: string; name: string; is_default: boolean; has_code: boolean; n: number }>`
       SELECT g.id::text AS id, g.name, g.is_default, (g.hash IS NOT NULL) AS has_code, count(fl.file_id)::int AS n
@@ -160,6 +221,18 @@ export async function POST(req: NextRequest) {
       }
       await logEvent({ actor: v.username, action: 'lock_group_code', target: 'Default', ip });
       return NextResponse.json({ ok: true }, noStore);
+    }
+
+    /* unlock every file with one code — or every locked file */
+    if (op === 'unlock_group') {
+      const gone = groupId === 'all'
+        ? await q`DELETE FROM file_locks RETURNING 1`
+        : /^\d+$/.test(groupId)
+          ? await q`DELETE FROM file_locks WHERE group_id = ${groupId}::bigint RETURNING 1`
+          : null;
+      if (!gone) return fail('Bad group');
+      await logEvent({ actor: v.username, action: 'file_unlock', target: `${gone.length} file${gone.length === 1 ? '' : 's'}`, ip });
+      return NextResponse.json({ ok: true, unlocked: gone.length }, noStore);
     }
 
     if (!/^\d+$/.test(groupId) && op !== 'cleanup_corners') return fail('Bad group');
