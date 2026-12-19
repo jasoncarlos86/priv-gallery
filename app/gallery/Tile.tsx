@@ -78,7 +78,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
       {it.lockMark && (
         <span
           title="Locked for others"
-          style={{ position: 'absolute', left: 6, top: 6, display: 'grid', placeItems: 'center', width: 22, height: 22, borderRadius: 6, background: '#000b', color: '#ffd76a', pointerEvents: 'none' }}
+          style={{ position: 'absolute', left: 6, top: !selecting && isNew ? 30 : 6, display: 'grid', placeItems: 'center', width: 22, height: 22, borderRadius: 6, background: '#000b', color: '#ffd76a', pointerEvents: 'none', zIndex: 2 }}
         >
           <Lock size={12} />
         </span>
