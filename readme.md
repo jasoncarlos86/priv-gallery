@@ -120,6 +120,10 @@ vercel.json         cron schedule
 
 Sessions are signed JWTs in httpOnly cookies; failed sign-ins, lock codes and security answers are rate-limited; all media links are signed and expire. If you find a security issue, please report it privately rather than opening a public issue.
 
+## Documentation
+
+A full hand-off — architecture, database tables, every feature, decisions and known limits — is in [docs/handoff.md](docs/handoff.md).
+
 ## License
 
 Private project. All rights reserved unless a license file says otherwise.
