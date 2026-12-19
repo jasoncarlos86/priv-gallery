@@ -1,0 +1,125 @@
+# Private Gallery
+
+A private, invite-only gallery for photos, videos and audio — built with Next.js, ImageKit and Neon Postgres, designed to run entirely on free tiers.
+
+The admin uploads and organises media; invited users browse only what they're allowed to see. Pictures never leave your own services: even the image-recognition features run in the browser.
+
+## Features
+
+**Browsing**
+- Folder cards with covers, masonry or grid layout, month headings, infinite scroll
+- Lightbox with swipe and keyboard, slideshow, versions, comments with replies and @mentions
+- Favourites and private collections, likes and "not for me"
+- "New since your last visit", a notification bell, and a short intro tour
+
+**Finding things**
+- Search by name and folder
+- **Smart search** — describe a picture in words ("red dress in a garden")
+- **Similar** — pictures that look like this one
+- **For you** — personal picks from what each person likes and looks at
+- Tags, including **auto-tags** from an image model running in the admin's browser
+
+**Access & privacy**
+- Per-user folder access, view-only accounts, expiring accounts
+- Folder locks with codes, folders that open on a schedule
+- **Locked files** that stay in place, blurred until unlocked, with per-user exceptions
+- Optional sign-ups with admin approval and guest folders
+- Signed, expiring media links; 10-minute public share links (one-time or open)
+- Security questions for password reset (when sign-ups are enabled)
+
+**Admin**
+- Dashboard, users, activity log, reports
+- Upload, move, rename, trash and archive; duplicate finder and nightly auto-clean
+- Video thumbnails generated in the browser
+- JSON backups
+
+## Stack
+
+- [Next.js 15](https://nextjs.org) (App Router, TypeScript)
+- [ImageKit](https://imagekit.io) for storage and delivery
+- [Neon](https://neon.tech) Postgres with **pgvector**
+- [Vercel](https://vercel.com) for hosting and the nightly cron
+- [transformers.js](https://huggingface.co/docs/transformers.js) + CLIP, in the browser
+
+## Getting started
+
+### 1. Services
+
+1. **ImageKit** — create an account and note the public key, private key and URL endpoint.
+   In ImageKit settings, turn on **"Restrict unsigned image URLs"** once the app is running (all app links are signed).
+2. **Neon** — create a Postgres database and copy its connection string.
+   The app enables `pgvector` itself (`CREATE EXTENSION vector`); if your role can't, run that once in Neon's SQL editor.
+3. **Vercel** — import this repository.
+
+### 2. Environment variables
+
+Copy `.env.example` to `.env.local` for local work, and add the same values in Vercel → Settings → Environment Variables.
+
+| Variable | Required | Description |
+|---|---|---|
+| `IMAGEKIT_PUBLIC_KEY` | yes | ImageKit public key |
+| `IMAGEKIT_PRIVATE_KEY` | yes | ImageKit private key |
+| `IMAGEKIT_URL_ENDPOINT` | yes | e.g. `https://ik.imagekit.io/your_id` |
+| `IMAGEKIT_FOLDER` | yes | Gallery root inside ImageKit, usually `/` |
+| `DATABASE_URL` | yes | Neon connection string |
+| `SESSION_SECRET` | yes | Long random string for signing sessions |
+| `USERS` | yes | Admin account(s): `username:salt:hash`, separated by `;` |
+| `CRON_SECRET` | yes | Protects the nightly auto-clean endpoint |
+| `GALLERY_TZ` | no | Time zone for dates, e.g. `Asia/Karachi` |
+| `LINK_HOURS` | no | Lifetime block for signed links, 1–24 (default 2) |
+
+#### Creating the admin entry
+
+Passwords are PBKDF2-SHA256 with 310,000 iterations, salt and hash in hex. Generate the `USERS` value with:
+
+```bash
+node -e "const c=require('crypto');const s=c.randomBytes(16).toString('hex');const h=c.pbkdf2Sync(process.argv[1],Buffer.from(s,'hex'),310000,32,'sha256').toString('hex');console.log('admin:'+s+':'+h)" 'your-password'
+```
+
+Replace `admin` in the output with the username you want. The admin account lives only in this variable — it can't be deleted from the app.
+
+### 3. Run
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000 and sign in as the admin. Database tables are created automatically the first time each feature is used.
+
+### 4. Deploy
+
+Push to the branch Vercel watches. `vercel.json` schedules the auto-clean job nightly; it calls `/api/cron/autoclean` with `CRON_SECRET`.
+
+## Project layout
+
+```
+app/
+  gallery/          the gallery, lightbox, sheets, profile page
+  admin/            dashboard, users, activity, reports, settings
+  login/            sign in, create account, forgot password
+  s/[token]/        public share page
+  api/              route handlers (all run on the Node runtime)
+lib/                server and browser helpers (ImageKit, auth, locks, tags, search, ML…)
+types/              type declarations
+middleware.ts       protects gallery and admin routes
+next.config.mjs     security headers and Content Security Policy
+vercel.json         cron schedule
+```
+
+## Notes
+
+- **Image recognition runs in the browser.** The CLIP model (~150 MB, cached after the first load) is fetched from Hugging Face; the engine is pinned to transformers.js 3.7.6 on jsDelivr. If you change that version, update it in both `next.config.mjs` and `lib/clip-client.ts`, since the Content Security Policy only allows that exact folder.
+- **Video thumbnails** are made by the browser from a frame of each video, because ImageKit's video processing isn't available on the free plan.
+- **ImageKit's file list lags** behind uploads by a little while; the app keeps a short-lived record of new uploads so they appear straight away.
+- **Free-plan upload limits:** 25 MB for images and audio, 100 MB for video.
+- **View-only mode is best-effort.** It blocks downloads and copying in the app, but nothing can prevent a screenshot.
+- **Backups** (Admin → Settings → System → Backup) include password hashes — store them privately.
+
+## Security
+
+Sessions are signed JWTs in httpOnly cookies; failed sign-ins, lock codes and security answers are rate-limited; all media links are signed and expire. If you find a security issue, please report it privately rather than opening a public issue.
+
+## License
+
+Private project. All rights reserved unless a license file says otherwise.
