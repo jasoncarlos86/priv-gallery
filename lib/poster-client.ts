@@ -12,17 +12,22 @@ export async function posterName(videoPath: string): Promise<string> {
   return `${hex.slice(0, 16)}.jpg`;
 }
 
-/** One frame (about 10% in) as a JPG, longest side at most maxSide px. */
-export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 25_000): Promise<Blob> {
+/**
+ * One frame near the start as a JPG, longest side at most maxSide px.
+ * Jumps a few seconds in; if that's slow, settles for the first frame that arrived.
+ */
+export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 60_000): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const v = document.createElement('video');
     let objectUrl: string | null = null;
     let settled = false;
+    let fallback: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (err: Error | null, blob?: Blob) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (fallback) clearTimeout(fallback);
       v.removeAttribute('src');
       try { v.load(); } catch {}
       if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -30,22 +35,8 @@ export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 25_000)
     };
     const timer = setTimeout(() => finish(new Error('timed out reading the video')), timeoutMs);
 
-    v.muted = true;
-    v.playsInline = true;
-    v.preload = 'auto';
-    if (typeof src === 'string') {
-      v.crossOrigin = 'anonymous';
-      v.src = src;
-    } else {
-      objectUrl = URL.createObjectURL(src);
-      v.src = objectUrl;
-    }
-
-    v.onloadedmetadata = () => {
-      const d = Number.isFinite(v.duration) ? v.duration : 0;
-      v.currentTime = d > 2 ? Math.min(d * 0.1, d - 0.5) : Math.max(0.1, d / 2);
-    };
-    v.onseeked = () => {
+    const draw = () => {
+      if (settled) return;
       try {
         const w = v.videoWidth;
         const h = v.videoHeight;
@@ -63,6 +54,28 @@ export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 25_000)
         finish(new Error(err?.name === 'SecurityError' ? 'browser blocked reading this video (cross-origin)' : err?.message || 'failed'));
       }
     };
+
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    if (typeof src === 'string') {
+      v.crossOrigin = 'anonymous';
+      v.src = src;
+    } else {
+      objectUrl = URL.createObjectURL(src);
+      v.src = objectUrl;
+    }
+
+    v.onloadedmetadata = () => {
+      const d = Number.isFinite(v.duration) ? v.duration : 0;
+      // a little way in (skips a black first frame) but not far — far means downloading a lot
+      v.currentTime = d > 2 ? Math.min(3, d * 0.05) : Math.max(0.1, d / 2);
+    };
+    // the first frame is here: if the jump takes too long, use this one
+    v.onloadeddata = () => {
+      if (!fallback) fallback = setTimeout(draw, 12_000);
+    };
+    v.onseeked = draw;
     v.onerror = () => finish(new Error('the browser could not open this video'));
   });
 }
@@ -93,8 +106,8 @@ export async function uploadPoster(blob: Blob, fileName: string): Promise<void> 
 }
 
 /** Make and upload the thumbnail for a video that lives at `videoPath` in ImageKit. Returns the picture. */
-export async function makePoster(src: string | Blob, videoPath: string): Promise<Blob> {
-  const blob = await grabFrame(src);
+export async function makePoster(src: string | Blob, videoPath: string, timeoutMs?: number): Promise<Blob> {
+  const blob = await grabFrame(src, 640, timeoutMs);
   await uploadPoster(blob, await posterName(videoPath));
   return blob;
 }
