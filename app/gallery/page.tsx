@@ -40,7 +40,7 @@ import { loadClipText, packVector } from '@/lib/clip-client';
 
 /*
  * Views that aren't folders are kept in the same "folder" key:
- *   q:<text>      search by names, folders & prompts
+ *   q:<text>      search by names, folders & (admin) prompts
  *   smart:<text>  smart search — describe the picture
  *   tag:<id>      one tag
  *   sim:<fileId>  pictures like one picture
@@ -59,7 +59,7 @@ const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
 const isLockedKey = (f: string | null): boolean => !!f && f.startsWith(LOCKED);
 
-/** Items can carry their group's description (a Grok prompt). */
+/** Items can carry their group's description (admin only). */
 type GItem = Item & { groupNote?: string };
 
 const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Tags → Auto-tag.';
@@ -195,6 +195,8 @@ export default function GalleryPage() {
   const beforeSearchRef = useRef<string | null>(null);
   const smartModelRef = useRef<string | null>(null);
   const smartVecRef = useRef<Map<string, string>>(new Map());
+  // stepping back into a picture with versions: land on its last version
+  const enterAtEndRef = useRef(false);
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
@@ -887,6 +889,7 @@ export default function GalleryPage() {
     const it = items[i];
     if (!it || endedRef.current) return;
     if (it.locked) { setUnlockFile(it); return; }
+    enterAtEndRef.current = false;
     setOpen(i);
     void checkAccess();
     if (!lbPushedRef.current) {
@@ -1036,7 +1039,7 @@ export default function GalleryPage() {
   useEffect(() => {
     setAlt(null);
     setVItems([]);
-    if (!currentId || !currentVersions || currentVersions < 2) return;
+    if (!currentId || !currentVersions || currentVersions < 2) { enterAtEndRef.current = false; return; }
     let alive = true;
     fetch(`/api/versions?fileId=${encodeURIComponent(currentId)}`)
       .then(r => (r.ok ? r.json() : null))
@@ -1044,6 +1047,15 @@ export default function GalleryPage() {
       .catch(() => {});
     return () => { alive = false; };
   }, [currentId, currentVersions, versionsTick]);
+
+  // came back into a picture with versions: start from its last version
+  useEffect(() => {
+    if (!enterAtEndRef.current || open === null || vItems.length < 2) return;
+    enterAtEndRef.current = false;
+    const lastV = vItems[vItems.length - 1];
+    setAlt(lastV.id === items[open]?.id ? null : lastV);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vItems]);
 
   async function versionAction(op: 'primary' | 'unlink', fileId: string) {
     const r = await fetch('/api/versions', {
@@ -1071,19 +1083,19 @@ export default function GalleryPage() {
     });
   }, [items]);
 
-  /**
-   * The viewer's arrows and swipes. On touch screens they walk through a picture's versions
-   * first, then move on to the next picture; elsewhere they move between pictures.
-   */
-  const touchScreen = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  /** Which version of the open picture is showing (-1 when it has none). */
   const versionIndex = (() => {
     if (open === null || vItems.length < 2) return -1;
     const showing = alt ?? items[open];
     return vItems.findIndex(v => v.id === showing?.id);
   })();
 
+  /**
+   * The viewer's arrows, keys and swipes: a picture's versions come first, then the next picture.
+   * Going back into a picture that has versions lands on its last version.
+   */
   const stepView = useCallback((d: number) => {
-    if (touchScreen() && open !== null && vItems.length > 1) {
+    if (open !== null && vItems.length > 1) {
       const showing = alt ?? items[open];
       const idx = vItems.findIndex(v => v.id === showing?.id);
       const target = idx + d;
@@ -1093,6 +1105,7 @@ export default function GalleryPage() {
         return;
       }
     }
+    enterAtEndRef.current = d < 0;
     step(d);
   }, [open, vItems, alt, items, step]);
 
@@ -1314,8 +1327,8 @@ export default function GalleryPage() {
       const main = items[open];
       const showing = alt ?? main;
       if (e.key === 'Escape') close();
-      else if (e.key === 'ArrowRight') step(1);
-      else if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight') stepView(1);
+      else if (e.key === 'ArrowLeft') stepView(-1);
       else if (e.key.toLowerCase() === 'f' && showing) void toggleFav(showing);
       else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && vItems.length > 1) {
         e.preventDefault();
@@ -1334,7 +1347,7 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, step, confirm, reportFor, saveFor, isAdmin, items, vItems, alt, toggleFav]);
+  }, [open, close, stepView, confirm, reportFor, saveFor, isAdmin, items, vItems, alt, toggleFav]);
 
   useEffect(() => {
     if (!confirm) return;
@@ -1589,7 +1602,7 @@ export default function GalleryPage() {
       {isInbox && (
         <div className="newbar">
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          <span className="muted">sent from Grok, grouped by post · only you see these</span>
+          <span className="muted">sent from Grok, grouped by send · only you see these</span>
           <span style={{ marginLeft: 'auto' }} />
           {!selecting && <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>}
           {selecting && (
@@ -1813,8 +1826,8 @@ export default function GalleryPage() {
           shown={shown}
           alt={alt}
           position={position}
-          hasPrev={open !== null && (open > 0 || (touchScreen() && versionIndex > 0))}
-          hasNext={open !== null && (open < items.length - 1 || (touchScreen() && versionIndex >= 0 && versionIndex < vItems.length - 1))}
+          hasPrev={open !== null && (open > 0 || versionIndex > 0)}
+          hasNext={open !== null && (open < items.length - 1 || (versionIndex >= 0 && versionIndex < vItems.length - 1))}
           vItems={vItems}
           isAdmin={!!isAdmin}
           restricted={restricted}

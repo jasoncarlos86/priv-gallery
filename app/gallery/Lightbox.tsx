@@ -392,8 +392,6 @@ export default function Lightbox(p: {
 
       <TagStrip fileId={shown.id} isAdmin={isAdmin} onTag={p.onTag} />
 
-      {isAdmin && <PromptBox fileId={shown.id} versionIds={p.vItems.map(v => v.id)} />}
-
       {showComments && (eng ? (
         <Comments
           fileId={shown.id}
