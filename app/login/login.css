@@ -1,0 +1,106 @@
+/* Sign-in page: one box — glass sign-in on one side, coloured sign-up on the other. */
+
+.lg-page {
+  min-height: 100dvh; display: grid; place-items: center; padding: 16px;
+  background: #111; color: #eee; font-family: system-ui, sans-serif;
+}
+.lg-page.has-photos { background: #0b0b0b; }
+.lg-backdrop { position: fixed; inset: 0; overflow: hidden; }
+
+/* ---------- the box ---------- */
+.lg-box {
+  position: relative; z-index: 1; width: 100%; max-width: 840px;
+  display: grid; grid-template-columns: 1fr auto 1fr;
+  border-radius: 22px; overflow: hidden;
+  border: 1px solid #ffffff26; box-shadow: 0 30px 90px #000c;
+}
+.lg-box.one { max-width: 380px; grid-template-columns: 1fr; }
+
+.lg-side { display: grid; gap: 10px; align-content: start; padding: 30px 28px; }
+.lg-side h1 { margin: 0 0 2px; font-size: 22px; }
+.lg-side .sub { margin: 0 0 8px; font-size: 13px; line-height: 1.5; opacity: .75; }
+
+.lg-side.glass {
+  background: rgba(18, 18, 18, .62);
+  backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+.lg-side.color {
+  background: linear-gradient(155deg, #1f6feb 0%, #4b4fd8 50%, #7a3fd1 100%);
+  color: #fff;
+}
+
+/* the line between the two halves, with "or" in the middle */
+.lg-sep { position: relative; width: 1px; background: linear-gradient(180deg, transparent, #ffffff55, transparent); }
+.lg-sep span {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%;
+  background: #161616; border: 1px solid #ffffff33; font-size: 12px; color: #ccc;
+}
+
+/* ---------- fields and buttons ---------- */
+.lg-input {
+  width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid #ffffff2e; background: rgba(0, 0, 0, .35); color: #eee; font: 14px system-ui;
+}
+.lg-input:focus { outline: none; border-color: #8ab4f8; }
+.lg-side.color .lg-input {
+  background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .35); color: #fff;
+}
+.lg-side.color .lg-input::placeholder { color: rgba(255, 255, 255, .75); }
+.lg-side.color .lg-input:focus { border-color: #fff; }
+
+.lg-btn {
+  padding: 12px; border-radius: 10px; border: 1px solid #ffffff2e;
+  background: rgba(255, 255, 255, .1); color: #fff; font: 600 14px system-ui; cursor: pointer;
+}
+.lg-btn:hover { background: rgba(255, 255, 255, .16); }
+.lg-btn:disabled { opacity: .55; cursor: default; }
+.lg-btn.light { border: 0; background: #fff; color: #2b3fb8; }
+.lg-btn.light:hover { background: #eef2ff; }
+.lg-btn.blue { border: 0; background: #1f6feb; }
+.lg-btn.full { width: 100%; }
+
+.lg-link {
+  justify-self: start; padding: 0; border: 0; background: none;
+  color: #8ab4f8; font: 13px system-ui; cursor: pointer;
+}
+
+.lg-check { display: flex; gap: 9px; align-items: flex-start; margin: 2px 0; font-size: 13px; cursor: pointer; }
+.lg-check input { width: 16px; height: 16px; margin-top: 1px; accent-color: #fff; }
+
+.lg-label { display: grid; gap: 5px; font-size: 13px; color: #ccc; }
+
+.lg-note { margin: 0; padding: 9px 11px; border-radius: 8px; font-size: 13px; }
+.lg-note.good { background: #2ea04320; border: 1px solid #2ea04355; color: #7ee787; }
+.lg-note.warn { background: #d2992220; border: 1px solid #d2992255; color: #e3b341; }
+.lg-err { margin: 0; font-size: 13px; color: #ff7b72; }
+.lg-side.color .lg-err { color: #ffe0e0; }
+
+/* a field people never see — only bots fill it in */
+.lg-trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+
+/* ---------- phones: one half at a time, tabs inside the box ---------- */
+.lg-tabs { display: none; }
+.lg-mobile-only { display: none; }
+
+@media (max-width: 760px) {
+  .lg-box { max-width: 440px; grid-template-columns: 1fr; }
+  .lg-sep { display: none; }
+  .lg-tabs {
+    display: flex; gap: 4px; padding: 6px;
+    background: rgba(18, 18, 18, .75);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid #ffffff1f;
+  }
+  .lg-tabs button {
+    flex: 1; padding: 10px; border: 0; border-radius: 10px;
+    background: transparent; color: #bbb; font: 600 14px system-ui; cursor: pointer;
+  }
+  .lg-tabs button[aria-pressed="true"] { background: #2a2a2a; color: #fff; }
+  .lg-tabs button.join { color: #8ab4f8; }
+  .lg-tabs button.join[aria-pressed="true"] { background: linear-gradient(135deg, #1f6feb, #7a3fd1); color: #fff; }
+  .lg-box:not(.one) > .lg-side { display: none; }
+  .lg-box:not(.one) > .lg-side.show { display: grid; }
+  .lg-mobile-only { display: block; margin-top: 6px; }
+  .lg-side { padding: 24px 20px; }
+}

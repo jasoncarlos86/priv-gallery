@@ -3,58 +3,7 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import '../gallery/account.css';
-
-const input: React.CSSProperties = {
-  padding: '10px 12px', borderRadius: 9, border: '1px solid #444', background: '#1b1b1b',
-  color: '#eee', font: '14px system-ui', width: '100%', boxSizing: 'border-box'
-};
-const btnDark: React.CSSProperties = {
-  padding: '11px', borderRadius: 10, border: '1px solid #444', background: '#2a2a2a',
-  color: '#eee', font: '600 14px system-ui', cursor: 'pointer'
-};
-const btnBlue: React.CSSProperties = { ...btnDark, border: 0, background: '#1f6feb', color: '#fff' };
-const link: React.CSSProperties = {
-  background: 'none', border: 0, padding: 0, color: '#8ab4f8', font: '13px system-ui', cursor: 'pointer', justifySelf: 'start'
-};
-const note: React.CSSProperties = { margin: 0, padding: '9px 11px', borderRadius: 8, fontSize: 13 };
-const good = { ...note, background: '#2ea04320', border: '1px solid #2ea04355', color: '#7ee787' };
-const warn = { ...note, background: '#d2992220', border: '1px solid #d2992255', color: '#e3b341' };
-const bad: React.CSSProperties = { color: '#ff7b72', fontSize: 13, margin: 0 };
-
-const CSS = `
-.lg-wrap { position: relative; z-index: 1; width: 100%; display: grid; gap: 14px; }
-.lg-wrap.two { max-width: 780px; grid-template-columns: 1fr 1fr; align-items: stretch; }
-.lg-wrap.one { max-width: 360px; }
-.lg-card {
-  display: grid; gap: 10px; align-content: start; padding: 24px 22px; border-radius: 18px;
-  background: rgba(20,20,20,.88); border: 1px solid #ffffff1f;
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 60px #000a;
-}
-.lg-card h1 { font-size: 20px; margin: 0 0 2px; }
-.lg-card .sub { margin: 0 0 6px; font-size: 13px; color: #aaa; }
-.lg-card.join {
-  border-color: #1f6feb99;
-  background: linear-gradient(180deg, rgba(31,111,235,.22), rgba(20,20,20,.92) 50%);
-}
-.lg-tabs { display: none; grid-column: 1 / -1; padding: 4px; border-radius: 12px; background: rgba(20,20,20,.88); border: 1px solid #ffffff1f; }
-.lg-tabs button {
-  flex: 1; padding: 10px; border: 0; border-radius: 9px; background: transparent; color: #bbb;
-  font: 600 14px system-ui; cursor: pointer;
-}
-.lg-tabs button[aria-pressed="true"] { background: #2a2a2a; color: #fff; }
-.lg-tabs button.join[aria-pressed="true"] { background: #1f6feb; }
-.lg-tabs button.join:not([aria-pressed="true"]) { color: #8ab4f8; }
-.lg-mobile-only { display: none; }
-.lg-check { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; color: #ddd; cursor: pointer; margin: 2px 0; }
-.lg-check input { margin-top: 2px; width: 16px; height: 16px; }
-@media (max-width: 760px) {
-  .lg-wrap.two { grid-template-columns: 1fr; max-width: 420px; }
-  .lg-tabs { display: flex; }
-  .lg-wrap.two > .lg-card { display: none; }
-  .lg-wrap.two > .lg-card.show { display: grid; }
-  .lg-mobile-only { display: block; }
-}
-`;
+import './login.css';
 
 async function call(url: string, body: Record<string, unknown>) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -75,9 +24,10 @@ function Backdrop({ photos }: { photos: string[] }) {
   }, [photos]);
   if (!cols.length) return null;
   return (
-    <div style={{ position: 'fixed', inset: 0, overflow: 'hidden' }} aria-hidden>
+    <div className="lg-backdrop" aria-hidden>
       <div className="wl-cols">
         {cols.map((list, i) => (
+          // the one value that differs per column, so it stays inline
           <div key={i} className={`wl-col${i % 2 === 0 ? ' down' : ''}`} style={{ animationDuration: `${40 + (i % 4) * 6 + Math.floor(i / 4) * 4}s` }}>
             {[...list, ...list].map((src, j) => <img key={j} src={src} alt="" draggable={false} loading="lazy" />)}
           </div>
@@ -88,7 +38,7 @@ function Backdrop({ photos }: { photos: string[] }) {
   );
 }
 
-/* ---------- sign in (and forgot password) ---------- */
+/* ---------- sign in (and forgot password) — the glass side ---------- */
 
 function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: string; onJoin: () => void; show: boolean }) {
   const router = useRouter();
@@ -166,51 +116,53 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
     }
   }
 
+  const cls = `lg-side glass${show ? ' show' : ''}`;
+
   if (mode === 'forgot') {
     return (
-      <form className={`lg-card${show ? ' show' : ''}`} onSubmit={questions ? reset : findQuestions}>
+      <form className={cls} onSubmit={questions ? reset : findQuestions}>
         <h1>Forgot your password?</h1>
         {!questions ? (
           <>
             <p className="sub">Enter your username. If you set security questions, you can choose a new password here.</p>
-            <input value={username} onChange={e => { setUsername(e.target.value); setNoQuestions(false); }} placeholder="Username" autoComplete="username" autoFocus required style={input} />
-            {noQuestions && <p style={warn}>There are no security questions for this account. Ask the admin to reset your password.</p>}
-            <button type="submit" disabled={busy || !username.trim()} style={btnDark}>{busy ? 'Checking…' : 'Continue'}</button>
+            <input className="lg-input" value={username} onChange={e => { setUsername(e.target.value); setNoQuestions(false); }} placeholder="Username" autoComplete="username" autoFocus required />
+            {noQuestions && <p className="lg-note warn">There are no security questions for this account. Ask the admin to reset your password.</p>}
+            <button type="submit" className="lg-btn" disabled={busy || !username.trim()}>{busy ? 'Checking…' : 'Continue'}</button>
           </>
         ) : (
           <>
             {questions.map((qn, i) => (
-              <label key={i} style={{ display: 'grid', gap: 5, fontSize: 13, color: '#ccc' }}>
+              <label key={i} className="lg-label">
                 {qn}
-                <input value={answers[i]} onChange={e => setAnswers(a => a.map((x, j) => (j === i ? e.target.value : x)))} autoComplete="off" spellCheck={false} autoFocus={i === 0} style={input} />
+                <input className="lg-input" value={answers[i]} onChange={e => setAnswers(a => a.map((x, j) => (j === i ? e.target.value : x)))} autoComplete="off" spellCheck={false} autoFocus={i === 0} />
               </label>
             ))}
-            <input type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="New password" autoComplete="new-password" style={input} />
-            <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="New password again" autoComplete="new-password" style={input} />
-            <button type="submit" disabled={busy} style={btnDark}>{busy ? 'Checking…' : 'Set new password'}</button>
+            <input className="lg-input" type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="New password" autoComplete="new-password" />
+            <input className="lg-input" type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="New password again" autoComplete="new-password" />
+            <button type="submit" className="lg-btn" disabled={busy}>{busy ? 'Checking…' : 'Set new password'}</button>
           </>
         )}
-        {err && <p style={bad}>{err}</p>}
-        <button type="button" onClick={() => back()} style={link}>← Back to sign in</button>
+        {err && <p className="lg-err">{err}</p>}
+        <button type="button" className="lg-link" onClick={() => back()}>← Back to sign in</button>
       </form>
     );
   }
 
   return (
-    <form className={`lg-card${show ? ' show' : ''}`} onSubmit={submit}>
+    <form className={cls} onSubmit={submit}>
       <h1>Welcome back</h1>
       <p className="sub">Sign in to your gallery.</p>
-      {ended && <p style={warn}>Your access has ended. Contact the admin if you think this is a mistake.</p>}
-      {msg && <p style={good}>{msg}</p>}
-      <input name="username" placeholder="Username" autoComplete="username" required value={username} onChange={e => setUsername(e.target.value)} style={input} />
-      <input name="password" type="password" placeholder="Password" autoComplete="current-password" required style={input} />
-      <button type="submit" disabled={busy} style={btnDark}>{busy ? 'Checking…' : 'Sign in'}</button>
-      {err && <p style={bad}>{err}</p>}
+      {ended && <p className="lg-note warn">Your access has ended. Contact the admin if you think this is a mistake.</p>}
+      {msg && <p className="lg-note good">{msg}</p>}
+      <input className="lg-input" name="username" placeholder="Username" autoComplete="username" required value={username} onChange={e => setUsername(e.target.value)} />
+      <input className="lg-input" name="password" type="password" placeholder="Password" autoComplete="current-password" required />
+      <button type="submit" className="lg-btn" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
+      {err && <p className="lg-err">{err}</p>}
       {signups && (
         <>
-          <button type="button" onClick={() => { setMode('forgot'); setErr(''); setMsg(''); }} style={link}>Forgot password?</button>
-          <div className="lg-mobile-only" style={{ marginTop: 6 }}>
-            <button type="button" onClick={onJoin} style={{ ...btnBlue, width: '100%' }}>New here? Create an account</button>
+          <button type="button" className="lg-link" onClick={() => { setMode('forgot'); setErr(''); setMsg(''); }}>Forgot password?</button>
+          <div className="lg-mobile-only">
+            <button type="button" className="lg-btn blue full" onClick={onJoin}>New here? Create an account</button>
           </div>
         </>
       )}
@@ -218,7 +170,7 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
   );
 }
 
-/* ---------- create account ---------- */
+/* ---------- create account — the coloured side ---------- */
 
 function Join({ show, onSent }: { show: boolean; onSent: (message: string) => void }) {
   const router = useRouter();
@@ -250,23 +202,19 @@ function Join({ show, onSent }: { show: boolean; onSent: (message: string) => vo
   }
 
   return (
-    <form className={`lg-card join${show ? ' show' : ''}`} onSubmit={submit}>
+    <form className={`lg-side color${show ? ' show' : ''}`} onSubmit={submit}>
       <h1>New here?</h1>
       <p className="sub">Create an account — it only takes a moment. The admin approves new accounts.</p>
-      <input value={username} onChange={e => setUsername(e.target.value)} placeholder="Choose a username" autoComplete="username" required style={input} />
-      <input type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="Password (8+ characters)" autoComplete="new-password" required style={input} />
-      <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="Confirm password" autoComplete="new-password" required style={input} />
+      <input className="lg-input" value={username} onChange={e => setUsername(e.target.value)} placeholder="Choose a username" autoComplete="username" required />
+      <input className="lg-input" type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="Password (8+ characters)" autoComplete="new-password" required />
+      <input className="lg-input" type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="Confirm password" autoComplete="new-password" required />
       <label className="lg-check">
         <input type="checkbox" checked={adult} onChange={e => setAdult(e.target.checked)} required />
         <span>I confirm I am 18 years of age or older.</span>
       </label>
-      {/* only bots fill this in */}
-      <input value={trap} onChange={e => setTrap(e.target.value)} name="website" tabIndex={-1} autoComplete="off" aria-hidden
-        style={{ position: 'absolute', left: -9999, width: 1, height: 1, opacity: 0 }} />
-      <button type="submit" disabled={busy || !adult} style={{ ...btnBlue, opacity: busy || !adult ? 0.6 : 1 }}>
-        {busy ? 'Creating…' : 'Create account'}
-      </button>
-      {err && <p style={bad}>{err}</p>}
+      <input className="lg-trap" value={trap} onChange={e => setTrap(e.target.value)} name="website" tabIndex={-1} autoComplete="off" aria-hidden />
+      <button type="submit" className="lg-btn light" disabled={busy || !adult}>{busy ? 'Creating…' : 'Create account'}</button>
+      {err && <p className="lg-err">{err}</p>}
     </form>
   );
 }
@@ -279,19 +227,20 @@ function Panels({ signups }: { signups: boolean }) {
 
   if (!signups) {
     return (
-      <div className="lg-wrap one">
+      <div className="lg-box one">
         <SignIn signups={false} info="" onJoin={() => {}} show />
       </div>
     );
   }
 
   return (
-    <div className="lg-wrap two">
+    <div className="lg-box">
       <div className="lg-tabs" role="tablist">
         <button aria-pressed={tab === 'in'} onClick={() => setTab('in')}>Sign in</button>
         <button className="join" aria-pressed={tab === 'join'} onClick={() => setTab('join')}>Create account</button>
       </div>
       <SignIn signups info={info} onJoin={() => setTab('join')} show={tab === 'in'} />
+      <div className="lg-sep" aria-hidden><span>or</span></div>
       <Join show={tab === 'join'} onSent={m => { setInfo(m); setTab('in'); }} />
     </div>
   );
@@ -310,13 +259,7 @@ export default function LoginPage() {
   }, []);
 
   return (
-    <main
-      style={{
-        minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 16,
-        background: cfg.photos.length ? '#0b0b0b' : '#111', color: '#eee', fontFamily: 'system-ui'
-      }}
-    >
-      <style>{CSS}</style>
+    <main className={`lg-page${cfg.photos.length ? ' has-photos' : ''}`}>
       <Backdrop photos={cfg.photos} />
       <Suspense fallback={null}>
         <Panels signups={cfg.signups} />
