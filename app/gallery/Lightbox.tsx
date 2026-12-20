@@ -12,7 +12,6 @@ import { TagStrip } from './TagSheets';
 import CoverButton from './CoverButton';
 import SigninButton from './SigninButton';
 import ShareSheet from './ShareSheet';
-import PromptBox from './PromptBox';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
