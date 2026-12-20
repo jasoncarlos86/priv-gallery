@@ -20,6 +20,7 @@ export const maxDuration = 60;
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 type IK = NonNullable<ReturnType<typeof ikClient>>;
 type Row = { file_id: string; note: string | null; batch: string | null; batch_label: string | null; prompt: string | null };
@@ -88,9 +89,9 @@ export async function GET(req: NextRequest) {
         id: f.fileId, name: f.name, media, size: f.size ?? null, created: f.createdAt ?? null,
         width: dim(f.width), height: dim(f.height), versions: null,
         thumb: u.thumb, view: u.view, original: u.original,
-        // one heading per Grok post, with its prompt underneath
-        ...(r?.batch
-          ? { groupId: `inbox:${r.batch}`, group: r.batch_label || 'Grok post', groupNote: r.prompt || undefined }
+        ...(r?.prompt ? { prompt: r.prompt } : {}),
+        // one heading per Grok send, named the way it was sent
+        ...(r?.batch ? { groupId: `inbox:${r.batch}:${r.batch_label || ''}`, group: r.batch_label || 'Grok post' }
           : r?.note ? { reason: r.note } : {})
       };
     });
@@ -159,7 +160,7 @@ export async function POST(req: NextRequest) {
         await ensureGroupTables();
         const [g] = await q<{ folder: string }>`SELECT folder FROM file_groups WHERE id = ${group}::bigint`;
         if (!g) return fail('That group is gone');
-        to = g.folder;
+        to = cleanPath(g.folder);
       }
       const newFolder = safeFolderName(String(body?.newFolder ?? ''));
       if (newFolder) {
@@ -173,7 +174,23 @@ export async function POST(req: NextRequest) {
       // read the Grok details before the inbox rows go
       const info = await rowsFor(ids);
 
-      const moved: { id: string; path: string; media: string; src: string }[] = [];
+      /** After a move, make sure we know the file by its current id (ask ImageKit, by its new path). */
+      const idAt = async (oldId: string, path: string): Promise<string> => {
+        const d = (await x.getFileDetails(oldId).catch(() => null)) as IKFile | null;
+        if (d?.filePath === path) return oldId;
+        const name = path.split('/').pop() as string;
+        const dir = path.slice(0, -(name.length + 1)) || '/';
+        for (let a = 0; a < 4; a++) {
+          const hits = (await ik.listFiles({ path: dir, type: 'file', searchQuery: `name = "${name}"`, limit: 5 } as never)
+            .catch(() => [])) as unknown as IKFile[];
+          const h = hits.find(f => f.filePath === path);
+          if (h) return h.fileId;
+          await sleep(700);
+        }
+        return oldId;
+      };
+
+      const moved: { id: string; was: string; path: string; media: string; src: string }[] = [];
       const failed: { id: string; error: string }[] = [];
       await pool(ids, 3, async id => {
         try {
@@ -191,9 +208,10 @@ export async function POST(req: NextRequest) {
               } catch { /* name taken — try the next number */ }
             }
           }
+          const now = await idAt(id, path);
           const media = mediaOf(d);
           moved.push({
-            id, path, media,
+            id: now, was: id, path, media,
             src: media === 'image' ? signedUrl(ik, path, [{ width: '512', quality: '80' }]) : signedUrl(ik, path)
           });
         } catch (e) {
@@ -205,46 +223,43 @@ export async function POST(req: NextRequest) {
       if (moved.length && process.env.DATABASE_URL) {
         const movedIds = moved.map(m => m.id);
 
-        // prompts stay with the files
-        for (const id of movedIds) {
-          const r = info.get(id);
+        // each file keeps its own prompt
+        for (const m of moved) {
+          const r = info.get(m.was);
           if (r?.prompt) {
             await q`
-              INSERT INTO file_prompts (file_id, prompt, source) VALUES (${id}, ${r.prompt}, ${r.batch})
+              INSERT INTO file_prompts (file_id, prompt, source) VALUES (${m.id}, ${r.prompt}, ${r.batch})
               ON CONFLICT (file_id) DO UPDATE SET prompt = EXCLUDED.prompt`;
           }
         }
 
         if (byPost) {
-          // one group per Grok post, named from its prompt
-          const byBatch = new Map<string, { label: string; prompt: string | null; ids: string[] }>();
-          for (const id of movedIds) {
-            const r = info.get(id);
+          // one group per Grok send, named the way it was sent (same name → same group)
+          const byName = new Map<string, string[]>();
+          for (const m of moved) {
+            const r = info.get(m.was);
             if (!r?.batch) continue;
-            const b = byBatch.get(r.batch) ?? { label: cleanGroupName(r.batch_label || '') || 'Grok post', prompt: r.prompt, ids: [] };
-            b.ids.push(id);
-            byBatch.set(r.batch, b);
+            const name = cleanGroupName(r.batch_label || '') || `Grok · ${r.batch.slice(0, 8)}`;
+            byName.set(name, [...(byName.get(name) ?? []), m.id]);
           }
-          for (const b of byBatch.values()) {
-            const gid = await groupNamed(to, b.label, b.prompt);
-            grouped += await addToGroup(gid, b.ids);
-          }
+          for (const [name, list] of byName) grouped += await addToGroup(await groupNamed(to, name), list);
         } else if (group === '__new' && groupName) {
           grouped += await addToGroup(await groupNamed(to, groupName), movedIds);
         } else if (/^\d+$/.test(group)) {
           grouped += await addToGroup(group, movedIds);
         }
 
-        await q`DELETE FROM inbox_items WHERE file_id = ANY(${movedIds}::text[])`;
+        await q`DELETE FROM inbox_items WHERE file_id = ANY(${moved.map(m => m.was)}::text[])`;
         await recordFiles(ik, movedIds).catch(() => {});
       }
 
       await invalidateCounts();
+      const changed = moved.filter(m => m.id !== m.was).length;
       await logEvent({
         actor: v.username, action: 'inbox_file', target: `${moved.length} file${moved.length === 1 ? '' : 's'}`,
-        ip, detail: `to ${to.split('/').pop()}${grouped ? ` · ${grouped} in groups` : ''}`
+        ip, detail: `to ${to.split('/').pop()}${grouped ? ` · ${grouped} in groups` : ''}${changed ? ` · ${changed} new ids` : ''}`
       });
-      return NextResponse.json({ moved, failed, folder: to, grouped }, noStore);
+      return NextResponse.json({ moved, failed, folder: to, grouped, changed }, noStore);
     }
 
     return fail('Unknown operation');

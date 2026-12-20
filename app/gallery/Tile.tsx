@@ -1,8 +1,10 @@
 'use client';
 
-import { Heart, Play, Music, Layers, Lock } from 'lucide-react';
+import { useState } from 'react';
+import { Heart, Play, Music, Layers, Lock, FileText, Check } from 'lucide-react';
 import Thumb from './Thumb';
 import type { Item } from './types';
+import './tile.css';
 
 export default function Tile({ it, ratio, selecting, selected, fav, isNew, onActivate, onFav }: {
   it: Item;
@@ -14,11 +16,23 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
   onActivate: () => void;
   onFav: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  // the aspect ratio is per tile, so it stays inline
   const style = ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined;
+  const prompt = (it as Item & { prompt?: string }).prompt;
+
   const keys = (e: React.KeyboardEvent) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate(); }
   };
+
+  async function copyPrompt(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!prompt) return;
+    try { await navigator.clipboard.writeText(prompt); } catch { /* the tooltip still shows it */ }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1400);
+  }
 
   /* locked for this person: heavy blur, a lock in the middle, tap to unlock */
   if (it.locked) {
@@ -26,33 +40,18 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
       <div
         role="button"
         tabIndex={0}
-        className="cell"
-        style={{ ...style, overflow: 'hidden', background: '#1a1a1a' }}
+        className="cell locked"
+        style={style}
         onClick={onActivate}
         onKeyDown={keys}
         title="Locked — tap to unlock"
         aria-label="Locked file. Tap to unlock"
       >
-        {it.thumb && (
-          <img
-            src={it.thumb}
-            alt=""
-            draggable={false}
-            loading="lazy"
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: 'blur(10px) saturate(1.2)', transform: 'scale(1.15)' }}
-          />
-        )}
-        <span
-          style={{
-            position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', alignContent: 'center', gap: 6,
-            background: 'rgba(0,0,0,.28)', color: '#fff', textAlign: 'center', pointerEvents: 'none'
-          }}
-        >
-          <span style={{ width: 54, height: 54, borderRadius: '50%', display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,.55)', backdropFilter: 'blur(4px)' }}>
-            <Lock size={26} />
-          </span>
-          <span style={{ font: '600 12px system-ui', textShadow: '0 1px 4px #000' }}>Locked</span>
-          <span style={{ font: '11px system-ui', opacity: 0.85, textShadow: '0 1px 4px #000' }}>Tap to unlock</span>
+        {it.thumb && <img className="t-blur" src={it.thumb} alt="" draggable={false} loading="lazy" />}
+        <span className="t-lockover">
+          <span className="ring"><Lock size={26} /></span>
+          <b>Locked</b>
+          <small>Tap to unlock</small>
         </span>
       </div>
     );
@@ -76,24 +75,21 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
       {it.versions && it.versions > 1 ? <span className="badge-v"><Layers size={10} /> {it.versions}</span> : null}
       {!selecting && isNew && <span className="badge-new">NEW</span>}
       {it.lockMark && (
-        <span
-          title="Locked for others"
-          style={{ position: 'absolute', left: 6, top: !selecting && isNew ? 30 : 6, display: 'grid', placeItems: 'center', width: 22, height: 22, borderRadius: 6, background: '#000b', color: '#ffd76a', pointerEvents: 'none', zIndex: 2 }}
-        >
+        <span className={`t-lockmark${!selecting && isNew ? ' below-new' : ''}`} title="Locked for others">
           <Lock size={12} />
         </span>
       )}
-      {!selecting && it.reason && (
-        <span
-          style={{
-            position: 'absolute', left: 6, bottom: 6, maxWidth: 'calc(100% - 46px)',
-            padding: '2px 7px', borderRadius: 999, background: '#000b', color: '#ddd',
-            font: '600 10px system-ui', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-            pointerEvents: 'none', backdropFilter: 'blur(4px)'
-          }}
+      {!selecting && it.reason && <span className="t-reason">{it.reason}</span>}
+      {!selecting && prompt && (
+        <button
+          type="button"
+          className={`t-prompt${it.reason ? ' raised' : ''}${copied ? ' copied' : ''}`}
+          title={prompt}
+          aria-label="Copy the prompt"
+          onClick={e => void copyPrompt(e)}
         >
-          {it.reason}
-        </span>
+          {copied ? <Check size={11} /> : <FileText size={11} />} {copied ? 'Copied' : 'Prompt'}
+        </button>
       )}
       {!selecting && (
         <button

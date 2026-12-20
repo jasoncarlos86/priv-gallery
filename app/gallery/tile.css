@@ -1,0 +1,43 @@
+/* Gallery tiles: locked look, admin marks, reason chip, and the admin's prompt button. */
+
+.cell.locked { overflow: hidden; background: #1a1a1a; }
+.t-blur {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  filter: blur(10px) saturate(1.2); transform: scale(1.15);
+}
+.t-lockover {
+  position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 6px;
+  background: rgba(0, 0, 0, .28); color: #fff; text-align: center; pointer-events: none;
+}
+.t-lockover .ring {
+  width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+.t-lockover b { font: 600 12px system-ui; text-shadow: 0 1px 4px #000; }
+.t-lockover small { font: 11px system-ui; opacity: .85; text-shadow: 0 1px 4px #000; }
+
+.t-lockmark {
+  position: absolute; left: 6px; top: 6px; z-index: 2; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 6px; background: #000b; color: #ffd76a; pointer-events: none;
+}
+.t-lockmark.below-new { top: 30px; }
+
+.t-reason {
+  position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 46px);
+  padding: 2px 7px; border-radius: 999px; background: #000b; color: #ddd;
+  font: 600 10px system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+
+/* admin only: the file's prompt — hover to read, tap to copy */
+.t-prompt {
+  position: absolute; left: 6px; bottom: 6px; z-index: 3; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border: 0; border-radius: 999px; background: #000c; color: #cfd8ff;
+  font: 600 10px system-ui; cursor: pointer; opacity: 0; transition: opacity .15s;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+.t-prompt.raised { bottom: 30px; }
+.cell:hover .t-prompt, .cell:focus-within .t-prompt { opacity: 1; }
+.t-prompt:hover { background: #1f6febdd; color: #fff; }
+.t-prompt.copied { background: #2ea043dd; color: #fff; }
+@media (hover: none) { .t-prompt { opacity: .9; } }

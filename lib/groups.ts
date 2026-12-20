@@ -3,7 +3,8 @@ import { q, ensureSchema } from './db';
 /*
  * Named groups inside a folder ("Beach day", "Studio set"). A file is in at most one group.
  * Groups live only in the database; the files stay where they are in ImageKit.
- * A group can carry a description (e.g. the Grok prompt) and a file lock.
+ * A group can carry a description and a file lock.
+ * Folder paths are compared without a trailing slash, so "/a" and "/a/" are the same folder.
  */
 
 let ready = false;
@@ -35,6 +36,8 @@ export async function ensureGroupTables(): Promise<void> {
 
 export type Group = { id: string; name: string; position: number; lock: string | null; note: string | null };
 
+const bare = (folder: string) => folder.replace(/\/+$/, '');
+
 /** A folder's groups, in the admin's order. */
 export async function groupsIn(folder: string): Promise<Group[]> {
   if (!process.env.DATABASE_URL || !folder) return [];
@@ -42,7 +45,7 @@ export async function groupsIn(folder: string): Promise<Group[]> {
   return q<Group>`
     SELECT id::text AS id, name, position, lock_group_id::text AS lock, description AS note
       FROM file_groups
-     WHERE folder = ${folder}
+     WHERE rtrim(folder, '/') = ${bare(folder)}
      ORDER BY position, id`;
 }
 
@@ -52,7 +55,7 @@ export async function membership(folder: string): Promise<Map<string, string>> {
   const rows = await q<{ file_id: string; group_id: string }>`
     SELECT i.file_id, i.group_id::text AS group_id
       FROM file_group_items i JOIN file_groups g ON g.id = i.group_id
-     WHERE g.folder = ${folder}`;
+     WHERE rtrim(g.folder, '/') = ${bare(folder)}`;
   return new Map(rows.map(r => [r.file_id, r.group_id]));
 }
 
@@ -62,19 +65,23 @@ export const cleanGroupName = (s: string) => s.replace(/\s+/g, ' ').trim().slice
 export async function groupNamed(folder: string, name: string, note?: string | null): Promise<string> {
   await ensureGroupTables();
   const [g] = await q<{ id: string }>`
-    SELECT id::text AS id FROM file_groups WHERE folder = ${folder} AND name = ${name} ORDER BY id LIMIT 1`;
+    SELECT id::text AS id FROM file_groups
+     WHERE rtrim(folder, '/') = ${bare(folder)} AND name = ${name}
+     ORDER BY id LIMIT 1`;
   if (g) {
     if (note) await q`UPDATE file_groups SET description = COALESCE(description, ${note}) WHERE id = ${g.id}::bigint`;
     return g.id;
   }
   const [n] = await q<{ id: string }>`
     INSERT INTO file_groups (folder, name, position, description)
-    VALUES (${folder}, ${name}, COALESCE((SELECT max(position) + 1 FROM file_groups WHERE folder = ${folder}), 0), ${note ?? null})
+    VALUES (${bare(folder)}, ${name},
+            COALESCE((SELECT max(position) + 1 FROM file_groups WHERE rtrim(folder, '/') = ${bare(folder)}), 0),
+            ${note ?? null})
     RETURNING id::text AS id`;
   return n.id;
 }
 
-/** Put files in a group (moving them out of any other). */
+/** Put files in a group (moving them out of any other). Returns how many. */
 export async function addToGroup(groupId: string, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
   await ensureGroupTables();

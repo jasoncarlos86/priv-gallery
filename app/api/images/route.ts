@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { q } from '@/lib/db';
 import { getViewer, canSee, type Viewer } from '@/lib/users';
 import {
   ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, folderOf, dim, type IKFile
@@ -12,6 +13,7 @@ import { lockShaper } from '@/lib/filelocks';
 import { CORNER } from '@/lib/corner';
 import { groupsIn, membership } from '@/lib/groups';
 import { allFiles } from '@/lib/library';
+import { promptsMap } from '@/lib/inbox';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,6 +30,20 @@ const SORTS: Record<string, string> = {
 };
 
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
+
+/** A version stack sits in its main file's group — or, failing that, any member's. */
+async function stackGroups(member: Map<string, string>): Promise<void> {
+  if (!process.env.DATABASE_URL) return;
+  const rows = await q<{ file_id: string; vg: string; is_primary: boolean }>`
+    SELECT file_id, group_id::text AS vg, is_primary FROM versions`.catch(() => []);
+  const stacks = new Map<string, { id: string; main: boolean }[]>();
+  for (const r of rows) stacks.set(r.vg, [...(stacks.get(r.vg) ?? []), { id: r.file_id, main: r.is_primary }]);
+  for (const list of stacks.values()) {
+    const main = list.find(m => m.main);
+    const g = (main && member.get(main.id)) || list.map(m => member.get(m.id)).find(Boolean);
+    if (g) for (const m of list) member.set(m.id, g);
+  }
+}
 
 export async function GET(req: NextRequest) {
   let viewer: Viewer | null = null;
@@ -174,9 +190,13 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
   const sort = SORTS[searchParams.get('sort') || 'newest'] || 'DESC_CREATED';
 
+  // prompts are for the admin only
+  const prompts = isAdmin ? await promptsMap().catch(() => new Map<string, string>()) : new Map<string, string>();
+
   const toItem = (f: IKFile) => {
     const media = mediaOf(f);
     const u = urlsFor(ik, f.filePath, media);
+    const p = prompts.get(f.fileId);
     return {
       id: f.fileId,
       name: f.name,
@@ -188,7 +208,8 @@ export async function GET(req: NextRequest) {
       versions: vinfo.sizes.get(f.fileId) ?? null,
       thumb: u.thumb,
       view: u.view,
-      original: restricted ? '' : u.original
+      original: restricted ? '' : u.original,
+      ...(p ? { prompt: p } : {})
     };
   };
 
@@ -198,6 +219,7 @@ export async function GET(req: NextRequest) {
   if (groups.length) {
     try {
       const member = await membership(folder);
+      await stackGroups(member);
       const listed = (await allFiles(ik)).filter(f => folderOf(f.filePath) === folder && matches(f));
       const fresh = (await recentMissing(ik, folder, new Set(listed.map(f => f.fileId))).catch(() => [])).filter(matches);
       const files = [...fresh, ...listed];
@@ -226,7 +248,7 @@ export async function GET(req: NextRequest) {
             ? {
                 groupId: g.id,
                 group: g.name,
-                ...(g.note ? { groupNote: g.note } : {}),
+                ...(isAdmin && g.note ? { groupNote: g.note } : {}),
                 ...(isAdmin && g.lock ? { groupLocked: true } : {})
               }
             : {})

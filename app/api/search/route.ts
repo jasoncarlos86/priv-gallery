@@ -13,7 +13,7 @@ export const maxDuration = 60;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-/** Files whose name, folder or prompt contains every word of the query, in folders this viewer may open. */
+/** Files whose name or folder (and, for the admin, prompt) contains every word, in folders this viewer may open. */
 export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
@@ -30,9 +30,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(sp.get('count') === '1' ? { total: 0 } : { items: [], nextSkip: null }, noStore);
     }
 
+    const isAdmin = v.role === 'admin';
     const folders = v.folders ?? null;
     const vinfo = await versionInfo();
-    const [files, prompts] = await Promise.all([allFiles(ik), promptsMap().catch(() => new Map<string, string>())]);
+    const [files, prompts] = await Promise.all([
+      allFiles(ik),
+      isAdmin ? promptsMap().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>())
+    ]);
 
     const hits = files.filter(f => {
       if (vinfo.hidden.has(f.fileId)) return false;
@@ -49,7 +53,10 @@ export async function GET(req: NextRequest) {
     const restricted = !!v.restricted;
     const lockIt = await lockShaper(ik, v);
     return NextResponse.json({
-      items: hits.slice(skip, skip + limit).map(f => lockIt(toItem(ik, f, vinfo, restricted), f.filePath)),
+      items: hits.slice(skip, skip + limit).map(f => {
+        const p = prompts.get(f.fileId);
+        return lockIt({ ...toItem(ik, f, vinfo, restricted), ...(p ? { prompt: p } : {}) }, f.filePath);
+      }),
       nextSkip: skip + limit < hits.length ? skip + limit : null
     }, noStore);
   } catch (e) {

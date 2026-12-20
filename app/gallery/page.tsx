@@ -1392,6 +1392,10 @@ export default function GalleryPage() {
         groupId: it.groupId, groupLocked: it.groupLocked, note: (it as GItem).groupNote
       });
     });
+    // in a folder with groups, say plainly which month headings are "not in a group"
+    if (!isInbox && out.some(s => s.groupId)) {
+      out.forEach(s => { if (!s.groupId) s.label = `${s.label} · not in a group`; });
+    }
     return out;
   }, [items, favId, sort, isTagView, isInbox, ranked]);
   const groupIds = groups.filter(g => g.groupId).map(g => g.groupId as string);
