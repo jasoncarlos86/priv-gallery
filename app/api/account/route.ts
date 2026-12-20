@@ -36,7 +36,9 @@ async function photos(v: Viewer): Promise<string[]> {
   const ik = ikClient();
   if (!ik) return [];
   const vinfo = await versionInfo();
-  const locked = await lockedIdsFor(v).catch(() => new Set<string>());
+  // fail closed: if the locks can't be read, show no pictures rather than possibly locked ones
+  const locked = await lockedIdsFor(v).catch(() => null);
+  if (!locked) return [];
   const files = (await allFiles(ik)).filter(f =>
     mediaOf(f) === 'image' && !vinfo.hidden.has(f.fileId) && !locked.has(f.fileId) &&
     canSee(v.folders ?? null, folderOf(f.filePath))

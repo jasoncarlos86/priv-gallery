@@ -10,6 +10,9 @@ import type { Viewer } from './users';
  * thumbnail and no address for the real file. A lock group = one code; people can be let in
  * by the admin (no code, no notice) or by typing the code once.
  * A file is locked if it has its own lock, or sits in a folder group that carries one.
+ *
+ * FAIL CLOSED: if the locks can't be read, nothing is shown to non-admins — the error goes up
+ * and the request fails. Never fall back to "no locks".
  */
 
 let ready = false;
@@ -65,7 +68,7 @@ async function allLocked(): Promise<{ file_id: string; group_id: string }[]> {
      WHERE NOT EXISTS (SELECT 1 FROM file_locks fl WHERE fl.file_id = i.file_id)`;
 }
 
-/** Locked file id → its lock, for files this person can't open. */
+/** Locked file id → its lock, for files this person can't open. Throws if the locks can't be read. */
 async function lockedMap(v: Viewer): Promise<Map<string, string>> {
   const [rows, mine] = await Promise.all([
     allLocked(),
@@ -75,6 +78,10 @@ async function lockedMap(v: Viewer): Promise<Map<string, string>> {
   return new Map(rows.filter(r => !open.has(r.group_id)).map(r => [r.file_id, r.group_id]));
 }
 
+/**
+ * Files this person can't open. Throws when the locks can't be read —
+ * callers must let that fail the request, never treat it as "nothing locked".
+ */
 export async function lockedIdsFor(v: Viewer | null): Promise<Set<string>> {
   if (!v || v.role === 'admin' || !process.env.DATABASE_URL) return new Set();
   await ensureFileLockTables();
@@ -84,37 +91,41 @@ export async function lockedIdsFor(v: Viewer | null): Promise<Set<string>> {
 /**
  * Returns a function that turns a gallery item into what this viewer may see:
  * unchanged, unchanged with a small lock mark (admin), or locked (blurred, no addresses).
+ * For anyone but the admin, a failure to read the locks throws (fail closed).
  */
 export async function lockShaper(ik: ImageKit, v: Viewer | null): Promise<Shaper> {
   if (!v || !process.env.DATABASE_URL) return pass;
-  try {
-    await ensureFileLockTables();
 
-    if (v.role === 'admin') {
+  if (v.role === 'admin') {
+    // the admin may see everything anyway; a failure only costs the small lock marks
+    try {
+      await ensureFileLockTables();
       const all = new Set((await allLocked()).map(r => r.file_id));
       if (!all.size) return pass;
       return <T extends LockableItem>(item: T) =>
         (all.has(item.id) ? { ...item, lockMark: true } : item) as T & LockFields;
+    } catch (e) {
+      console.error('[file locks] admin marks unavailable', e);
+      return pass;
     }
-
-    const locked = await lockedMap(v);
-    if (!locked.size) return pass;
-    return <T extends LockableItem>(item: T, filePath: string) => {
-      const g = locked.get(item.id);
-      if (!g) return item as T & LockFields;
-      const src = item.media === 'image' ? filePath : item.media === 'video' ? posterPath(filePath) : '';
-      return {
-        ...item,
-        name: 'Locked',
-        thumb: src ? signedUrl(ik, src, [{ width: '200', quality: '40', blur: '90' }]) : '',
-        view: '',
-        original: '',
-        locked: true,
-        lockGroup: g
-      } as T & LockFields;
-    };
-  } catch (e) {
-    console.error('[file locks]', e);
-    return pass;
   }
+
+  // everyone else: no try/catch — if this fails, the request fails and nothing locked is shown
+  await ensureFileLockTables();
+  const locked = await lockedMap(v);
+  if (!locked.size) return pass;
+  return <T extends LockableItem>(item: T, filePath: string) => {
+    const g = locked.get(item.id);
+    if (!g) return item as T & LockFields;
+    const src = item.media === 'image' ? filePath : item.media === 'video' ? posterPath(filePath) : '';
+    return {
+      ...item,
+      name: 'Locked',
+      thumb: src ? signedUrl(ik, src, [{ width: '200', quality: '40', blur: '90' }]) : '',
+      view: '',
+      original: '',
+      locked: true,
+      lockGroup: g
+    } as T & LockFields;
+  };
 }
