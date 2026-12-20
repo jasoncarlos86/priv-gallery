@@ -12,6 +12,7 @@ import { TagStrip } from './TagSheets';
 import CoverButton from './CoverButton';
 import SigninButton from './SigninButton';
 import ShareSheet from './ShareSheet';
+import PromptBox from './PromptBox';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
@@ -392,6 +393,7 @@ export default function Lightbox(p: {
       <TagStrip fileId={shown.id} isAdmin={isAdmin} onTag={p.onTag} />
 
       {showComments && (eng ? (
+        {p.isAdmin && <PromptBox fileId={shown.id} versionIds={p.vItems.map(v => v.id)} />}
         <Comments
           fileId={shown.id}
           comments={eng.comments}
