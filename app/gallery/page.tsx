@@ -34,6 +34,7 @@ import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
 import { GroupSheet, GroupTools } from './GroupSheets';
 import { FileInboxSheet } from './InboxSheets';
 import LockedStrip from './LockedStrip';
+import PromptDock from './PromptDock';
 import IntroTour from './IntroTour';
 import Account from './Account';
 import { loadClipText, packVector } from '@/lib/clip-client';
@@ -131,6 +132,7 @@ export default function GalleryPage() {
   const [inboxCount, setInboxCount] = useState(0);
   const [fileFor, setFileFor] = useState<string[] | null>(null);
   const [lockGroupFor, setLockGroupFor] = useState<{ id: string; name: string } | null>(null);
+  const [promptFor, setPromptFor] = useState<Item | null>(null);
 
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
@@ -1440,6 +1442,7 @@ export default function GalleryPage() {
       isNew={isNewItem(it)}
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
+      onPrompt={isAdmin ? () => setPromptFor(it) : undefined}
     />
   );
 
@@ -1944,6 +1947,13 @@ export default function GalleryPage() {
 
       {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}
       {saveFor && <SaveSheet item={saveFor} onClose={onSaveClosed} />}
+      <PromptDock
+        isAdmin={!!isAdmin}
+        shown={shown ?? null}
+        versions={vItems}
+        request={promptFor}
+        onClearRequest={() => setPromptFor(null)}
+      />
       {me && !ended && <IntroTour me={me} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>

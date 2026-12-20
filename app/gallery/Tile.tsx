@@ -1,12 +1,11 @@
 'use client';
 
-import { useState } from 'react';
-import { Heart, Play, Music, Layers, Lock, FileText, Check } from 'lucide-react';
+import { Heart, Play, Music, Layers, Lock, FileText } from 'lucide-react';
 import Thumb from './Thumb';
 import type { Item } from './types';
 import './tile.css';
 
-export default function Tile({ it, ratio, selecting, selected, fav, isNew, onActivate, onFav }: {
+export default function Tile({ it, ratio, selecting, selected, fav, isNew, onActivate, onFav, onPrompt }: {
   it: Item;
   ratio?: number;
   selecting: boolean;
@@ -15,24 +14,17 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
   isNew: boolean;
   onActivate: () => void;
   onFav: () => void;
+  /** Admin: open the prompt panel for this file. */
+  onPrompt?: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
   // the aspect ratio is per tile, so it stays inline
   const style = ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined;
-  const prompt = (it as Item & { prompt?: string }).prompt;
+  const hasPrompt = !!(it as Item & { prompt?: string }).prompt;
 
   const keys = (e: React.KeyboardEvent) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate(); }
   };
-
-  async function copyPrompt(e: React.MouseEvent) {
-    e.stopPropagation();
-    if (!prompt) return;
-    try { await navigator.clipboard.writeText(prompt); } catch { /* the tooltip still shows it */ }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
-  }
 
   /* locked for this person: heavy blur, a lock in the middle, tap to unlock */
   if (it.locked) {
@@ -80,15 +72,14 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
         </span>
       )}
       {!selecting && it.reason && <span className="t-reason">{it.reason}</span>}
-      {!selecting && prompt && (
+      {!selecting && hasPrompt && onPrompt && (
         <button
           type="button"
-          className={`t-prompt${it.reason ? ' raised' : ''}${copied ? ' copied' : ''}`}
-          title={prompt}
-          aria-label="Copy the prompt"
-          onClick={e => void copyPrompt(e)}
+          className={`t-prompt${it.reason ? ' raised' : ''}`}
+          aria-label="Show the prompt"
+          onClick={e => { e.stopPropagation(); onPrompt(); }}
         >
-          {copied ? <Check size={11} /> : <FileText size={11} />} {copied ? 'Copied' : 'Prompt'}
+          <FileText size={11} /> Prompt
         </button>
       )}
       {!selecting && (
