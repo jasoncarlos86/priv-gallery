@@ -25,17 +25,19 @@ export async function ensureGroupTables(): Promise<void> {
       added_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
   await q`CREATE INDEX IF NOT EXISTS file_group_items_group ON file_group_items (group_id)`;
+  // a whole group can carry a file lock (a lock_groups id); its files are locked while they're in it
+  await q`ALTER TABLE file_groups ADD COLUMN IF NOT EXISTS lock_group_id BIGINT`;
   ready = true;
 }
 
-export type Group = { id: string; name: string; position: number };
+export type Group = { id: string; name: string; position: number; lock: string | null };
 
 /** A folder's groups, in the admin's order. */
 export async function groupsIn(folder: string): Promise<Group[]> {
   if (!process.env.DATABASE_URL || !folder) return [];
   await ensureGroupTables();
   return q<Group>`
-    SELECT id::text AS id, name, position FROM file_groups
+    SELECT id::text AS id, name, position, lock_group_id::text AS lock FROM file_groups
      WHERE folder = ${folder} ORDER BY position, id`;
 }
 

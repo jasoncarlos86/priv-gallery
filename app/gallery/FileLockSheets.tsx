@@ -9,8 +9,10 @@ type Group = { id: string; name: string; isDefault: boolean; hasCode: boolean; f
 const randomCode = () => Math.random().toString(36).slice(2, 8);
 
 /** Admin: lock the selected files — default code, an existing code, or a new one — and pick who's let in. */
-export function LockFilesSheet({ ids, onClose, onDone }: {
+export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
   ids: string[];
+  /** Lock a whole folder group instead of single files. */
+  fileGroup?: { id: string; name: string };
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -54,7 +56,7 @@ export function LockFilesSheet({ ids, onClose, onDone }: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          op: 'lock', ids,
+          op: 'lock', ids, fileGroupId: fileGroup?.id,
           group: mode === 'existing' ? existing : mode,
           code: needsCode ? code.trim() : undefined,
           name: mode === 'new' ? name : undefined,
@@ -74,10 +76,12 @@ export function LockFilesSheet({ ids, onClose, onDone }: {
     <div className="gm" onClick={() => { if (!busy) onClose(); }}>
       <div className="gm-sheet wide" onClick={e => e.stopPropagation()}>
         <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <Lock size={18} /> Lock {ids.length} {ids.length === 1 ? 'file' : 'files'}
+          <Lock size={18} /> {fileGroup ? `Lock the group “${fileGroup.name}”` : `Lock ${ids.length} ${ids.length === 1 ? 'file' : 'files'}`}
         </h3>
         <p className="muted" style={{ margin: '0 0 12px' }}>
-          They stay where they are. Everyone else sees them heavily blurred with a lock, and needs the code to open them.
+          {fileGroup
+            ? 'Every file in this group — and any you add to it later — is locked. They stay where they are; others see one blurred row and need the code.'
+            : 'They stay where they are. Everyone else sees them heavily blurred with a lock, and needs the code to open them.'}
         </p>
 
         {!groups ? <p className="muted">Loading…</p> : (

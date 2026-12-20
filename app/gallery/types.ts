@@ -22,6 +22,8 @@ export type Item = {
   /** The named group this file belongs to in its folder, if any. */
   groupId?: string;
   group?: string;
+  /** Admin only: this file's group carries a lock. */
+  groupLocked?: boolean;
 };
 export type VItem = Item & { primary: boolean };
 /**

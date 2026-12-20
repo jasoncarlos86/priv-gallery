@@ -155,7 +155,8 @@ export async function POST(req: NextRequest) {
 
     /* lock files: with the default code, an existing group, or a new code */
     if (op === 'lock') {
-      if (!ids.length) return fail('Nothing selected');
+      const fileGroupId = /^\d+$/.test(String(body?.fileGroupId ?? '')) ? String(body?.fileGroupId) : '';
+      if (!ids.length && !fileGroupId) return fail('Nothing selected');
       const which = String(body?.group ?? 'default');
       let gid: string;
 
@@ -187,7 +188,7 @@ export async function POST(req: NextRequest) {
         return fail('Choose a code');
       }
 
-      await q`
+      if (ids.length) await q`
         INSERT INTO file_locks (file_id, group_id, locked_by)
         SELECT f, ${gid}::bigint, ${v.username} FROM unnest(${ids}::text[]) AS f
         ON CONFLICT (file_id) DO UPDATE SET group_id = EXCLUDED.group_id, locked_by = EXCLUDED.locked_by, locked_at = now()`;
@@ -197,8 +198,21 @@ export async function POST(req: NextRequest) {
           SELECT ${gid}::bigint, u, 'admin' FROM unnest(${usernames}::text[]) AS u
           ON CONFLICT (group_id, username) DO UPDATE SET via = 'admin'`;
       }
+      // a whole folder group: the lock sits on the group, so files added later are locked too
+      if (fileGroupId) {
+        await q`UPDATE file_groups SET lock_group_id = ${gid}::bigint WHERE id = ${fileGroupId}::bigint`;
+        await logEvent({ actor: v.username, action: 'file_lock', target: 'a whole group', ip });
+      }
       await logEvent({ actor: v.username, action: 'file_lock', target: `${ids.length} file${ids.length === 1 ? '' : 's'}`, ip });
       return NextResponse.json({ ok: true, groupId: gid }, noStore);
+    }
+
+    if (op === 'unlock_file_group') {
+      const fg = String(body?.fileGroupId ?? '');
+      if (!/^\d+$/.test(fg)) return fail('Bad group');
+      await q`UPDATE file_groups SET lock_group_id = NULL WHERE id = ${fg}::bigint`;
+      await logEvent({ actor: v.username, action: 'file_unlock', target: 'a whole group', ip });
+      return NextResponse.json({ ok: true }, noStore);
     }
 
     if (op === 'unlock') {

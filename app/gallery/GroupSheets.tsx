@@ -116,20 +116,36 @@ export function GroupSheet({ folder, ids, onClose, onDone }: {
   );
 }
 
-/** Admin tools on a group heading: rename, move up/down, delete. */
-export function GroupTools({ id, name, first, last, onChanged, onError }: {
+/** Admin tools on a group heading: lock, rename, move up/down, delete. */
+export function GroupTools({ id, name, first, last, locked, onLock, onChanged, onError }: {
   id: string;
   name: string;
   first: boolean;
   last: boolean;
+  locked: boolean;
+  onLock: () => void;
   onChanged: () => void;
   onError: (msg: string) => void;
 }) {
   const run = async (body: Record<string, unknown>) => {
     try { await post(body); onChanged(); } catch (e) { onError((e as Error).message); }
   };
+  const unlock = async () => {
+    if (!window.confirm(`Unlock the group “${name}”? Everyone will see its files normally.`)) return;
+    const r = await fetch('/api/admin/filelocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'unlock_file_group', fileGroupId: id })
+    });
+    if (r.ok) onChanged(); else onError('Could not unlock the group');
+  };
   return (
     <span className="gtools">
+      {locked ? (
+        <button className="locked" title="Locked — tap to unlock the group" aria-label={`Unlock ${name}`} onClick={() => void unlock()}><Lock size={13} /></button>
+      ) : (
+        <button title="Lock the whole group" aria-label={`Lock ${name}`} onClick={onLock}><LockOpen size={13} /></button>
+      )}
       <button
         title="Rename"
         aria-label={`Rename ${name}`}

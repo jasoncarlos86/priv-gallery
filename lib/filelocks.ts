@@ -2,18 +2,21 @@ import type ImageKit from 'imagekit';
 import { q } from './db';
 import { signedUrl, posterPath } from './imagekit';
 import { ensureLockTables } from './locks';
+import { ensureGroupTables } from './groups';
 import type { Viewer } from './users';
 
 /*
  * Locked files stay where they are. People without access get a heavily blurred, nameless
  * thumbnail and no address for the real file. A lock group = one code; people can be let in
  * by the admin (no code, no notice) or by typing the code once.
+ * A file is locked if it has its own lock, or sits in a folder group that carries one.
  */
 
 let ready = false;
 export async function ensureFileLockTables(): Promise<void> {
   if (ready) return;
-  await ensureLockTables(); // lock_attempts, shared with folder locks
+  await ensureLockTables();
+  await ensureGroupTables();
   await q`
     CREATE TABLE IF NOT EXISTS lock_groups (
       id         BIGSERIAL PRIMARY KEY,
@@ -33,7 +36,6 @@ export async function ensureFileLockTables(): Promise<void> {
       locked_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
   await q`CREATE INDEX IF NOT EXISTS file_locks_group ON file_locks (group_id)`;
-  // via = 'admin' (let in by the admin) or 'code' (typed the code)
   await q`
     CREATE TABLE IF NOT EXISTS lock_group_users (
       group_id BIGINT NOT NULL REFERENCES lock_groups(id) ON DELETE CASCADE,
@@ -51,14 +53,26 @@ export type Shaper = <T extends LockableItem>(item: T, filePath: string) => T & 
 
 const pass: Shaper = <T extends LockableItem>(item: T) => item as T & LockFields;
 
-/** Locked file id → its group, for files this person can't open. Empty for the admin. */
+/** Every locked file with its lock: its own lock first, otherwise its folder group's. */
+async function allLocked(): Promise<{ file_id: string; group_id: string }[]> {
+  return q<{ file_id: string; group_id: string }>`
+    SELECT file_id, group_id::text AS group_id FROM file_locks
+    UNION ALL
+    SELECT i.file_id, lg.id::text AS group_id
+      FROM file_group_items i
+      JOIN file_groups g  ON g.id = i.group_id
+      JOIN lock_groups lg ON lg.id = g.lock_group_id
+     WHERE NOT EXISTS (SELECT 1 FROM file_locks fl WHERE fl.file_id = i.file_id)`;
+}
+
+/** Locked file id → its lock, for files this person can't open. */
 async function lockedMap(v: Viewer): Promise<Map<string, string>> {
-  const rows = await q<{ file_id: string; group_id: string }>`
-    SELECT fl.file_id, fl.group_id::text AS group_id
-      FROM file_locks fl
-     WHERE NOT EXISTS (
-       SELECT 1 FROM lock_group_users u WHERE u.group_id = fl.group_id AND u.username = ${v.username})`;
-  return new Map(rows.map(r => [r.file_id, r.group_id]));
+  const [rows, mine] = await Promise.all([
+    allLocked(),
+    q<{ group_id: string }>`SELECT group_id::text AS group_id FROM lock_group_users WHERE username = ${v.username}`
+  ]);
+  const open = new Set(mine.map(r => r.group_id));
+  return new Map(rows.filter(r => !open.has(r.group_id)).map(r => [r.file_id, r.group_id]));
 }
 
 export async function lockedIdsFor(v: Viewer | null): Promise<Set<string>> {
@@ -77,7 +91,7 @@ export async function lockShaper(ik: ImageKit, v: Viewer | null): Promise<Shaper
     await ensureFileLockTables();
 
     if (v.role === 'admin') {
-      const all = new Set((await q<{ file_id: string }>`SELECT file_id FROM file_locks`).map(r => r.file_id));
+      const all = new Set((await allLocked()).map(r => r.file_id));
       if (!all.size) return pass;
       return <T extends LockableItem>(item: T) =>
         (all.has(item.id) ? { ...item, lockMark: true } : item) as T & LockFields;

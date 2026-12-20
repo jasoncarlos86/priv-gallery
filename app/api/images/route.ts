@@ -184,6 +184,8 @@ export async function GET(req: NextRequest) {
       const files = [...fresh, ...listed];
       const order = new Map(groups.map((g, i) => [g.id, i]));
       const names = new Map(groups.map(g => [g.id, g.name]));
+      const groupLocks = new Set(groups.filter(g => g.lock).map(g => g.id));
+      const isAdminView = viewer?.role === 'admin';
       const rank = (f: IKFile) => {
         const g = member.get(f.fileId);
         return g !== undefined && order.has(g) ? (order.get(g) as number) : groups.length;
@@ -214,7 +216,9 @@ export async function GET(req: NextRequest) {
           thumb: u.thumb,
           view: u.view,
           original: restricted ? '' : u.original,
-          ...(gid && names.has(gid) ? { groupId: gid, group: names.get(gid) } : {})
+          ...(gid && names.has(gid)
+            ? { groupId: gid, group: names.get(gid), ...(isAdminView && groupLocks.has(gid) ? { groupLocked: true } : {}) }
+            : {})
         }, f.filePath);
       });
       return NextResponse.json({ items, nextSkip: cursor + limit < files.length ? cursor + limit : null }, noStore);

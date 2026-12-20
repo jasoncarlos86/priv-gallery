@@ -31,6 +31,7 @@ import { BulkTagSheet, loadAllTags } from './TagSheets';
 import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
 import { GroupSheet, GroupTools } from './GroupSheets';
 import { FileInboxSheet } from './InboxSheets';
+import LockedStrip from './LockedStrip';
 import IntroTour from './IntroTour';
 import Account from './Account';
 import { loadClipText, packVector } from '@/lib/clip-client';
@@ -112,6 +113,7 @@ export default function GalleryPage() {
   const [lockGroups, setLockGroups] = useState<{ id: string; name: string; n: number }[]>([]);
   const [inboxCount, setInboxCount] = useState(0);
   const [fileFor, setFileFor] = useState<string[] | null>(null);
+  const [lockGroupFor, setLockGroupFor] = useState<{ id: string; name: string } | null>(null);
 
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
@@ -1343,13 +1345,13 @@ export default function GalleryPage() {
   const groups = useMemo(() => {
     const dated = !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView);
     if (!dated) return [{ key: 'all', label: '', start: 0, items, groupId: undefined as string | undefined }];
-    const out: { key: string; label: string; start: number; items: Item[]; groupId?: string }[] = [];
+    const out: { key: string; label: string; start: number; items: Item[]; groupId?: string; groupLocked?: boolean }[] = [];
     items.forEach((it, i) => {
       const key = it.groupId ? `g:${it.groupId}` : it.created ? it.created.slice(0, 7) : 'undated';
       const last = out[out.length - 1];
       if (last && last.key === key) { last.items.push(it); return; }
       const label = it.groupId ? it.group || 'Group' : key === 'undated' ? 'Undated' : monthLabel(key);
-      out.push({ key, label, start: i, items: [it], groupId: it.groupId });
+      out.push({ key, label, start: i, items: [it], groupId: it.groupId, groupLocked: it.groupLocked });
     });
     return out;
   }, [items, favId, sort, isTagView, ranked]);
@@ -1642,6 +1644,8 @@ export default function GalleryPage() {
                   <GroupTools
                     id={g.groupId}
                     name={g.label}
+                    locked={!!g.groupLocked}
+                    onLock={() => setLockGroupFor({ id: g.groupId as string, name: g.label })}
                     first={groupIds[0] === g.groupId}
                     last={groupIds[groupIds.length - 1] === g.groupId}
                     onChanged={refreshInPlace}
@@ -1650,13 +1654,26 @@ export default function GalleryPage() {
                 )}
               </h2>
             )}
-            {view === 'masonry' ? (
-              <Masonry items={g.items} render={(it, i, r) => renderCell(it, g.start + i, r)} />
-            ) : (
-              <div className="grid">
-                {g.items.map((it, i) => renderCell(it, g.start + i))}
-              </div>
-            )}
+            {(() => {
+              // open files as usual; locked ones (for this person) gathered into one faded row
+              const openItems: Item[] = [];
+              const openIdx: number[] = [];
+              const lockedItems: Item[] = [];
+              g.items.forEach((it, i) => {
+                if (it.locked) lockedItems.push(it);
+                else { openItems.push(it); openIdx.push(g.start + i); }
+              });
+              return (
+                <>
+                  {openItems.length > 0 && (view === 'masonry' ? (
+                    <Masonry items={openItems} render={(it, i, r) => renderCell(it, openIdx[i], r)} />
+                  ) : (
+                    <div className="grid">{openItems.map((it, i) => renderCell(it, openIdx[i]))}</div>
+                  ))}
+                  {lockedItems.length > 0 && <LockedStrip items={lockedItems} onUnlock={setUnlockFile} />}
+                </>
+              );
+            })()}
           </section>
         ))
       )}
@@ -1811,6 +1828,19 @@ export default function GalleryPage() {
       )}
 
       {tagFor && <BulkTagSheet ids={tagFor} onClose={() => setTagFor(null)} onDone={onTagged} />}
+
+      {lockGroupFor && (
+        <LockFilesSheet
+          ids={[]}
+          fileGroup={lockGroupFor}
+          onClose={() => setLockGroupFor(null)}
+          onDone={() => {
+            setToast(`Locked the group “${lockGroupFor.name}”`);
+            setLockGroupFor(null);
+            refreshInPlace();
+          }}
+        />
+      )}
 
       {fileFor && (
         <FileInboxSheet
