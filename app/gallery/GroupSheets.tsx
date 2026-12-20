@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { FolderTree, Pencil, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
+import { FolderTree, Pencil, ArrowUp, ArrowDown, Trash2, Lock, LockOpen } from 'lucide-react';
 import './groups.css';
 
 type G = { id: string; name: string; n: number };
@@ -32,7 +32,7 @@ export async function assignGroup(folder: string, ids: string[], choice: string,
   await post({ op: 'assign', folder, ids, groupId: choice });
 }
 
-/** A group picker — used in the upload window and the Group… sheet. */
+/** A group picker — used in the upload window, the inbox and the Group… sheet. */
 export function GroupPicker({ folder, value, onChange, newName, onNewName, disabled, mainLabel = 'Main folder (no group)' }: {
   folder: string;
   value: string;
@@ -105,7 +105,15 @@ export function GroupSheet({ folder, ids, onClose, onDone }: {
     <div className="gm" onClick={() => { if (!busy) onClose(); }}>
       <div className="gm-sheet" onClick={e => e.stopPropagation()}>
         <h3 className="sheet-title"><FolderTree size={18} /> Group {ids.length} {ids.length === 1 ? 'file' : 'files'}</h3>
-        <GroupPicker folder={folder} value={choice} onChange={setChoice} newName={name} onNewName={setName} disabled={busy} mainLabel="Main folder — take them out of any group" />
+        <GroupPicker
+          folder={folder}
+          value={choice}
+          onChange={setChoice}
+          newName={name}
+          onNewName={setName}
+          disabled={busy}
+          mainLabel="Main folder — take them out of any group"
+        />
         {err && <p className="gm-err">{err}</p>}
         <div className="gm-acts">
           <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
@@ -130,6 +138,7 @@ export function GroupTools({ id, name, first, last, locked, onLock, onChanged, o
   const run = async (body: Record<string, unknown>) => {
     try { await post(body); onChanged(); } catch (e) { onError((e as Error).message); }
   };
+
   const unlock = async () => {
     if (!window.confirm(`Unlock the group “${name}”? Everyone will see its files normally.`)) return;
     const r = await fetch('/api/admin/filelocks', {
@@ -139,12 +148,17 @@ export function GroupTools({ id, name, first, last, locked, onLock, onChanged, o
     });
     if (r.ok) onChanged(); else onError('Could not unlock the group');
   };
+
   return (
     <span className="gtools">
       {locked ? (
-        <button className="locked" title="Locked — tap to unlock the group" aria-label={`Unlock ${name}`} onClick={() => void unlock()}><Lock size={13} /></button>
+        <button className="locked" title="Locked — tap to unlock the group" aria-label={`Unlock ${name}`} onClick={() => void unlock()}>
+          <Lock size={13} />
+        </button>
       ) : (
-        <button title="Lock the whole group" aria-label={`Lock ${name}`} onClick={onLock}><LockOpen size={13} /></button>
+        <button title="Lock the whole group" aria-label={`Lock ${name}`} onClick={onLock}>
+          <LockOpen size={13} />
+        </button>
       )}
       <button
         title="Rename"
@@ -156,8 +170,12 @@ export function GroupTools({ id, name, first, last, locked, onLock, onChanged, o
       >
         <Pencil size={13} />
       </button>
-      <button title="Move up" aria-label="Move up" disabled={first} onClick={() => void run({ op: 'move', groupId: id, dir: -1 })}><ArrowUp size={13} /></button>
-      <button title="Move down" aria-label="Move down" disabled={last} onClick={() => void run({ op: 'move', groupId: id, dir: 1 })}><ArrowDown size={13} /></button>
+      <button title="Move up" aria-label="Move up" disabled={first} onClick={() => void run({ op: 'move', groupId: id, dir: -1 })}>
+        <ArrowUp size={13} />
+      </button>
+      <button title="Move down" aria-label="Move down" disabled={last} onClick={() => void run({ op: 'move', groupId: id, dir: 1 })}>
+        <ArrowDown size={13} />
+      </button>
       <button
         className="danger"
         title="Delete the group (the files stay in the folder)"
