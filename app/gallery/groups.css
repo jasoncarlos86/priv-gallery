@@ -1,0 +1,17 @@
+/* Named groups inside a folder: the admin's tools on each heading. */
+.mhead .gtools { display: inline-flex; gap: 2px; margin-left: 8px; opacity: .55; transition: opacity .15s; }
+.mhead:hover .gtools, .mhead .gtools:focus-within { opacity: 1; }
+.gtools button {
+  display: grid; place-items: center; width: 26px; height: 26px;
+  border: 0; border-radius: 7px; background: transparent; color: #ccc; cursor: pointer;
+}
+.gtools button:hover { background: #ffffff14; color: #fff; }
+.gtools button.danger:hover { color: #ff9b93; }
+.gtools button:disabled { opacity: .35; cursor: default; }
+.mhead .gcount { font-size: 12px; font-weight: 500; opacity: .5; }
+
+@media (hover: none) {
+  .mhead .gtools { opacity: 1; }
+}
+
+.sheet-title { display: flex; gap: 8px; align-items: center; }

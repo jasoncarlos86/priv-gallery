@@ -49,6 +49,8 @@ export const LABEL: Record<string, string> = {
   file_rename: 'renamed',
   file_move: 'moved',
   file_lock: 'locked',
+  group_assign: 'put into a group:',
+  group_delete: 'deleted the group',
   file_unlock: 'unlocked',
   file_unlock_code: 'opened locked files with the code:',
   file_unlock_failed: 'entered a wrong code for locked files:',

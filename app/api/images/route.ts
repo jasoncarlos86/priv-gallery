@@ -8,6 +8,9 @@ import { coversFor } from '@/lib/covers';
 import { recentFolders, forgetFolders, recentMissing } from '@/lib/recent';
 import { lockShaper } from '@/lib/filelocks';
 import { CORNER } from '@/lib/corner';
+import { groupsIn, membership } from '@/lib/groups';
+import { allFiles } from '@/lib/library';
+import { folderOf } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -169,6 +172,57 @@ export async function GET(req: NextRequest) {
   const cursor = Math.max(0, parseInt(searchParams.get('skip') || '0', 10) || 0);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '40', 10) || 40));
   const sort = SORTS[searchParams.get('sort') || 'newest'] || 'DESC_CREATED';
+
+  /* a folder with groups, sorted by date: its groups first (admin's order), then everything else */
+  const datedSort = sort === 'DESC_CREATED' || sort === 'ASC_CREATED';
+  const groups = datedSort && folder ? await groupsIn(folder).catch(() => []) : [];
+  if (groups.length) {
+    try {
+      const member = await membership(folder);
+      const listed = (await allFiles(ik)).filter(f => folderOf(f.filePath) === folder && matches(f));
+      const fresh = (await recentMissing(ik, folder, new Set(listed.map(f => f.fileId))).catch(() => [])).filter(matches);
+      const files = [...fresh, ...listed];
+      const order = new Map(groups.map((g, i) => [g.id, i]));
+      const names = new Map(groups.map(g => [g.id, g.name]));
+      const rank = (f: IKFile) => {
+        const g = member.get(f.fileId);
+        return g !== undefined && order.has(g) ? (order.get(g) as number) : groups.length;
+      };
+      const asc = sort === 'ASC_CREATED';
+      files.sort((a, b) => {
+        const d = rank(a) - rank(b);
+        if (d) return d;
+        const ta = Date.parse(a.createdAt || '') || 0;
+        const tb = Date.parse(b.createdAt || '') || 0;
+        return asc ? ta - tb : tb - ta;
+      });
+
+      const lockIt = await lockShaper(ik, viewer);
+      const items = files.slice(cursor, cursor + limit).map(f => {
+        const media = mediaOf(f);
+        const u = urlsFor(ik, f.filePath, media);
+        const gid = member.get(f.fileId);
+        return lockIt({
+          id: f.fileId,
+          name: f.name,
+          media,
+          size: f.size ?? null,
+          created: f.createdAt ?? null,
+          width: dim(f.width),
+          height: dim(f.height),
+          versions: vinfo.sizes.get(f.fileId) ?? null,
+          thumb: u.thumb,
+          view: u.view,
+          original: restricted ? '' : u.original,
+          ...(gid && names.has(gid) ? { groupId: gid, group: names.get(gid) } : {})
+        }, f.filePath);
+      });
+      return NextResponse.json({ items, nextSkip: cursor + limit < files.length ? cursor + limit : null }, noStore);
+    } catch (e) {
+      console.error('[images groups]', e instanceof Error ? e.message : e);
+      // fall through to the plain listing
+    }
+  }
 
   try {
     const CHUNK = 100;

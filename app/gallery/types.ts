@@ -19,6 +19,9 @@ export type Item = {
   lockGroup?: string;
   /** Admin only: this file is locked for others. */
   lockMark?: boolean;
+  /** The named group this file belongs to in its folder, if any. */
+  groupId?: string;
+  group?: string;
 };
 export type VItem = Item & { primary: boolean };
 /**

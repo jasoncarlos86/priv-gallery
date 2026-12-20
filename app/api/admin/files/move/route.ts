@@ -27,6 +27,8 @@ async function followMove(fileId: string, newPath: string) {
   await q`UPDATE file_meta SET file_path = ${newPath}, folder = ${folderLabel(newPath)} WHERE file_id = ${fileId}`;
   try { await q`UPDATE video_sums SET file_path = ${newPath} WHERE file_id = ${fileId}`; } catch { /* table may not exist yet */ }
   try { await q`UPDATE file_tags SET file_path = ${newPath} WHERE file_id = ${fileId}`; } catch { /* table may not exist yet */ }
+  // groups belong to a folder — a file that leaves the folder leaves its group
+  try { await q`DELETE FROM file_group_items WHERE file_id = ${fileId}`; } catch { /* no table yet */ }
 }
 
 export async function POST(req: NextRequest) {

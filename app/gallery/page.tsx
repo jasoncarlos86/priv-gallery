@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen, UserRound
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen, UserRound, FolderTree
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -29,6 +29,7 @@ import TrashConfirm from './TrashConfirm';
 import { UnlockSheet, MoveSheet } from './FolderSheets';
 import { BulkTagSheet, loadAllTags } from './TagSheets';
 import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
+import { GroupSheet, GroupTools } from './GroupSheets';
 import IntroTour from './IntroTour';
 import Account from './Account';
 import { loadClipText, packVector } from '@/lib/clip-client';
@@ -97,6 +98,7 @@ export default function GalleryPage() {
   const [tagFor, setTagFor] = useState<string[] | null>(null);
   const [lockFor, setLockFor] = useState<string[] | null>(null);
   const [unlockFile, setUnlockFile] = useState<Item | null>(null);
+  const [groupFor, setGroupFor] = useState<string[] | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [unlockFor, setUnlockFor] = useState<Folder | null>(null);
@@ -1324,18 +1326,21 @@ export default function GalleryPage() {
 
   /* ---------------- month headings (only where dates mean something) ---------------- */
   const ranked = isForYou || isSmart || isSimView || isLockedView;
+  // headings: the folder's own groups first (when it has any), then months
   const groups = useMemo(() => {
     const dated = !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView);
-    if (!dated) return [{ key: 'all', label: '', start: 0, items }];
-    const out: { key: string; label: string; start: number; items: Item[] }[] = [];
+    if (!dated) return [{ key: 'all', label: '', start: 0, items, groupId: undefined as string | undefined }];
+    const out: { key: string; label: string; start: number; items: Item[]; groupId?: string }[] = [];
     items.forEach((it, i) => {
-      const ym = it.created ? it.created.slice(0, 7) : 'undated';
+      const key = it.groupId ? `g:${it.groupId}` : it.created ? it.created.slice(0, 7) : 'undated';
       const last = out[out.length - 1];
-      if (last && last.key === ym) last.items.push(it);
-      else out.push({ key: ym, label: ym === 'undated' ? 'Undated' : monthLabel(ym), start: i, items: [it] });
+      if (last && last.key === key) { last.items.push(it); return; }
+      const label = it.groupId ? it.group || 'Group' : key === 'undated' ? 'Undated' : monthLabel(key);
+      out.push({ key, label, start: i, items: [it], groupId: it.groupId });
     });
     return out;
   }, [items, favId, sort, isTagView, ranked]);
+  const groupIds = groups.filter(g => g.groupId).map(g => g.groupId as string);
 
   if (ended) {
     return (
@@ -1581,7 +1586,22 @@ export default function GalleryPage() {
       ) : (
         groups.map(g => (
           <section key={`${g.key}-${g.start}`} className="mgroup">
-            {g.label && <h2 className="mhead">{g.label}</h2>}
+            {g.label && (
+              <h2 className="mhead">
+                {g.label}
+                {g.groupId && <span className="gcount">{g.items.length}</span>}
+                {isAdmin && g.groupId && (
+                  <GroupTools
+                    id={g.groupId}
+                    name={g.label}
+                    first={groupIds[0] === g.groupId}
+                    last={groupIds[groupIds.length - 1] === g.groupId}
+                    onChanged={refreshInPlace}
+                    onError={setToast}
+                  />
+                )}
+              </h2>
+            )}
             {view === 'masonry' ? (
               <Masonry items={g.items} render={(it, i, r) => renderCell(it, g.start + i, r)} />
             ) : (
@@ -1645,6 +1665,16 @@ export default function GalleryPage() {
           >
             <LockOpen size={14} /> Unlock
           </button>
+          {isPlainFolder && folder && (
+            <button
+              className="btn btn-ic"
+              disabled={!selected.size}
+              title="Put them in a group inside this folder"
+              onClick={() => setGroupFor([...selected])}
+            >
+              <FolderTree size={14} /> Group…
+            </button>
+          )}
           <button
             className="btn btn-ic"
             disabled={!selected.size || selected.size > 200}
@@ -1732,6 +1762,21 @@ export default function GalleryPage() {
       )}
 
       {tagFor && <BulkTagSheet ids={tagFor} onClose={() => setTagFor(null)} onDone={onTagged} />}
+
+      {groupFor && folder && (
+        <GroupSheet
+          folder={folder}
+          ids={groupFor}
+          onClose={() => setGroupFor(null)}
+          onDone={() => {
+            const n = groupFor.length;
+            setGroupFor(null);
+            exitSelect();
+            setToast(`Grouped ${n}`);
+            refreshInPlace();
+          }}
+        />
+      )}
 
       {lockFor && (
         <LockFilesSheet

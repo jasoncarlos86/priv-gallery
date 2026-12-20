@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { makePoster } from '@/lib/poster-client';
 import { indexNew, type ToIndex } from '@/lib/autoindex-client';
+import { GroupPicker, assignGroup } from './GroupSheets';
 import {
   fmtSize, UPLOAD_CONCURRENCY, MAX_VIDEO_BYTES, MAX_OTHER_BYTES,
   type Auth, type Folder
@@ -19,19 +20,43 @@ type Up = {
   thumb?: boolean;
 };
 
-type Uploaded = { filePath: string; fileId: string };
+type Uploaded = { filePath: string; fileId: string; name?: string };
 
-function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, onProgress: (p: number) => void): Promise<Uploaded> {
+const RENAME_KEY = 'g.cameraNames';
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** IMG_20261220_143022.jpg — from the file's own date; the kind decides IMG / VID / AUD. */
+function cameraName(f: File): string {
+  const d = new Date(f.lastModified || Date.now());
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const prefix = f.type.startsWith('video/') ? 'VID' : f.type.startsWith('audio/') ? 'AUD' : f.type.startsWith('image/') ? 'IMG' : 'FILE';
+  const dot = f.name.lastIndexOf('.');
+  let ext = dot > 0 ? f.name.slice(dot + 1).toLowerCase() : (f.type.split('/')[1] || 'bin');
+  if (ext === 'jpeg') ext = 'jpg';
+  return `${prefix}_${stamp}.${ext}`;
+}
+
+const withSuffix = (name: string, n: number) => {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? `${name.slice(0, dot)}_${n}${name.slice(dot)}` : `${name}_${n}`;
+};
+
+function uploadOne(
+  file: File, fileName: string, exact: boolean, folder: string, auth: Auth, publicKey: string,
+  onProgress: (p: number) => void
+): Promise<Uploaded> {
   return new Promise((resolve, reject) => {
     const fd = new FormData();
     fd.append('file', file);
-    fd.append('fileName', file.name);
+    fd.append('fileName', fileName);
     fd.append('publicKey', publicKey);
     fd.append('signature', auth.signature);
     fd.append('expire', String(auth.expire));
     fd.append('token', auth.token);
     fd.append('folder', folder || '/');
-    fd.append('useUniqueFileName', 'true');
+    // exact camera names: never overwrite — a clash comes back as an error and we try _2, _3…
+    fd.append('useUniqueFileName', exact ? 'false' : 'true');
+    if (exact) fd.append('overwriteFile', 'false');
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload');
@@ -50,6 +75,8 @@ function uploadOne(file: File, folder: string, auth: Auth, publicKey: string, on
   });
 }
 
+const clash = (e: unknown) => /already exists|same name/i.test((e as Error)?.message || '');
+
 export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   folders: Folder[];
   current: string | null;
@@ -64,6 +91,9 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
 
   const [target, setTarget] = useState<string>(initial);
   const [newName, setNewName] = useState('');
+  const [group, setGroup] = useState('__main');
+  const [groupName, setGroupName] = useState('');
+  const [rename, setRename] = useState(true);
   const [list, setList] = useState<Up[]>([]);
   const [running, setRunning] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -71,6 +101,11 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<Up[]>([]);
   useEffect(() => { listRef.current = list; }, [list]);
+
+  useEffect(() => {
+    try { setRename(localStorage.getItem(RENAME_KEY) !== '0'); } catch {}
+  }, []);
+  useEffect(() => { setGroup('__main'); setGroupName(''); }, [target]);
 
   const creatingNew = target === '__new';
   const newSafe = safeFolderName(newName);
@@ -98,26 +133,47 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
 
   async function start() {
     if (creatingNew && !folderPath) return;
+    if (group === '__new' && !groupName.trim()) return;
     const queue = listRef.current.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error'));
     if (!queue.length) return;
     setRunning(true);
+    try { localStorage.setItem(RENAME_KEY, rename ? '1' : '0'); } catch {}
     queue.forEach(u => patch(u.key, { state: 'queued', progress: 0, error: undefined }));
 
     let ok = 0;
     let bad = 0;
     const uploadedIds: string[] = [];
     const toIndex: ToIndex[] = [];
+    const taken = new Set<string>(); // camera names used in this batch
     let i = 0;
+
+    const nameFor = (f: File) => {
+      if (!rename) return f.name;
+      let n = cameraName(f);
+      for (let k = 2; taken.has(n); k++) n = withSuffix(cameraName(f), k);
+      taken.add(n);
+      return n;
+    };
+
     const worker = async () => {
       while (i < queue.length) {
         const u = queue[i++];
         patch(u.key, { state: 'uploading', progress: 0 });
         try {
-          const a = await fetch('/api/admin/upload?n=1');
-          const d = await a.json().catch(() => ({}));
-          if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
-          const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
-          const res = await uploadOne(u.file, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
+          let name = nameFor(u.file);
+          let res: Uploaded | null = null;
+          for (let attempt = 0; !res; attempt++) {
+            const a = await fetch('/api/admin/upload?n=1');
+            const d = await a.json().catch(() => ({}));
+            if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
+            const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
+            try {
+              res = await uploadOne(u.file, name, rename, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
+            } catch (e) {
+              if (!rename || !clash(e) || attempt >= 8) throw e;
+              name = withSuffix(cameraName(u.file), attempt + 2);
+            }
+          }
           patch(u.key, { state: 'done', progress: 1 });
           ok++;
           if (res.fileId) uploadedIds.push(res.fileId);
@@ -142,6 +198,13 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
       }
     };
     await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
+
+    // into the chosen group
+    if (uploadedIds.length && group !== '__main' && folderPath) {
+      await assignGroup(folderPath, uploadedIds, group, groupName.trim()).catch(e => {
+        setIndexMsg(`Uploaded, but could not add them to the group: ${(e as Error).message}`);
+      });
+    }
     setRunning(false);
 
     // tell the server what just arrived, so it shows before ImageKit's list catches up
@@ -205,6 +268,25 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           </div>
         )}
 
+        {folderPath && (
+          <GroupPicker
+            folder={creatingNew ? '' : folderPath}
+            value={group}
+            onChange={setGroup}
+            newName={groupName}
+            onNewName={setGroupName}
+            disabled={running}
+          />
+        )}
+
+        <label className="check-row">
+          <input type="checkbox" checked={rename} onChange={e => setRename(e.target.checked)} disabled={running} />
+          <span>
+            <b>Camera-style names</b>
+            <br /><span className="muted">IMG_20261220_143022.jpg · VID_… · AUD_… — from each file’s own date</span>
+          </span>
+        </label>
+
         <div
           className={`drop${drag ? ' on' : ''}`}
           onClick={() => !running && inputRef.current?.click()}
@@ -219,7 +301,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
             type="file"
             multiple
             accept="image/*,video/*,audio/*"
-            style={{ display: 'none' }}
+            hidden
             onChange={e => { if (e.target.files) add(e.target.files); e.target.value = ''; }}
           />
         </div>
@@ -241,7 +323,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         )}
 
         {list.length > 0 && (
-          <p className="muted" style={{ margin: '4px 0 0' }}>
+          <p className="muted">
             {doneCount} uploaded
             {failedCount ? ` · ${failedCount} failed` : ''}
             {blockedCount ? ` · ${blockedCount} too big` : ''}
@@ -249,13 +331,13 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
             {running && ' — keep this window open'}
           </p>
         )}
-        {indexMsg && <p className="muted" style={{ margin: '4px 0 0' }}>✨ {indexMsg}</p>}
+        {indexMsg && <p className="muted">✨ {indexMsg}</p>}
 
         <div className="gm-acts">
           <button className="btn" onClick={onClose} disabled={running}>{doneCount && !pending ? 'Done' : 'Close'}</button>
           <button
             className="btn btn-primary"
-            disabled={running || !pending || (creatingNew && !folderPath)}
+            disabled={running || !pending || (creatingNew && !folderPath) || (group === '__new' && !groupName.trim())}
             onClick={() => void start()}
           >
             {running ? 'Uploading…' : failedCount && pending === failedCount ? `Retry ${failedCount}` : `Upload ${pending || ''}`}
