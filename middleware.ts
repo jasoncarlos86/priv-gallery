@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { COOKIE, readSession } from './lib/auth';
+import { COOKIE, readSession, createSession, cookieOptions, issuedAt, REFRESH_AFTER } from './lib/auth';
 
 export async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;
   const isApi = path.startsWith('/api/');
-  const session = await readSession(req.cookies.get(COOKIE)?.value);
+  const token = req.cookies.get(COOKIE)?.value;
+  const session = await readSession(token);
 
   if (!session) {
     if (isApi) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -23,7 +24,13 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  return NextResponse.next();
+  // keep active people signed in: about once a day, hand out a fresh 30-day cookie
+  const res = NextResponse.next();
+  const iat = issuedAt(token);
+  if (iat && Date.now() / 1000 - iat > REFRESH_AFTER) {
+    res.cookies.set(COOKIE, await createSession(session), cookieOptions);
+  }
+  return res;
 }
 
 export const config = {

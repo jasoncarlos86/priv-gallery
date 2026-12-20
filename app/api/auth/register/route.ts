@@ -29,6 +29,7 @@ export async function POST(req: Request) {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     // a hidden field people never see — only bots fill it in; act as if it worked
     if (String(body?.website ?? '').trim()) return NextResponse.json({ ok: true, guest: false }, noStore);
+    if (body?.adult !== true) return fail('Please confirm you are 18 or older');
 
     const username = String(body?.username ?? '').trim().toLowerCase();
     const password = String(body?.password ?? '');

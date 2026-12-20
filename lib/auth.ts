@@ -1,7 +1,9 @@
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, jwtVerify, decodeJwt } from 'jose';
 
 export const COOKIE = 'gallery_session';
-const MAX_AGE = 60 * 60 * 8; // 8 hours
+const MAX_AGE = 60 * 60 * 24 * 30; // 30 days
+/** People who keep using the gallery get a fresh 30 days about once a day. */
+export const REFRESH_AFTER = 60 * 60 * 24;
 
 export type Role = 'admin' | 'user';
 export type Session = { u: string; r: Role; id?: number; v?: number };
@@ -32,6 +34,17 @@ export async function readSession(token?: string): Promise<Session | null> {
       id: typeof id === 'number' ? id : undefined,
       v: typeof v === 'number' ? v : undefined
     };
+  } catch {
+    return null;
+  }
+}
+
+/** When a (already verified) token was issued, in seconds. */
+export function issuedAt(token?: string): number | null {
+  if (!token) return null;
+  try {
+    const p = decodeJwt(token);
+    return typeof p.iat === 'number' ? p.iat : null;
   } catch {
     return null;
   }

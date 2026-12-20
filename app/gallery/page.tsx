@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen, UserRound
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -1033,6 +1033,31 @@ export default function GalleryPage() {
     });
   }, [items]);
 
+  /**
+   * The viewer's arrows and swipes. On touch screens they walk through a picture's versions
+   * first, then move on to the next picture; elsewhere they move between pictures.
+   */
+  const touchScreen = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const versionIndex = (() => {
+    if (open === null || vItems.length < 2) return -1;
+    const showing = alt ?? items[open];
+    return vItems.findIndex(v => v.id === showing?.id);
+  })();
+
+  const stepView = useCallback((d: number) => {
+    if (touchScreen() && open !== null && vItems.length > 1) {
+      const showing = alt ?? items[open];
+      const idx = vItems.findIndex(v => v.id === showing?.id);
+      const target = idx + d;
+      if (idx >= 0 && target >= 0 && target < vItems.length) {
+        const next = vItems[target];
+        setAlt(next.id === items[open]?.id ? null : next);
+        return;
+      }
+    }
+    step(d);
+  }, [open, vItems, alt, items, step]);
+
   /* ---------------- remove items from the visible list ---------------- */
   const dropItems = useCallback((gone: Set<string>) => {
     if (!gone.size) return;
@@ -1366,7 +1391,11 @@ export default function GalleryPage() {
           <h1>Gallery</h1>
           <span className="muted">{countLabel}</span>
           <span style={{ marginLeft: 'auto' }} />
-          {me && <Link href="/gallery/profile" className="muted who" title="Your account" style={{ textDecoration: 'none' }}>{me.username}</Link>}
+          {me && (
+            <Link href="/gallery/profile" className="btn btn-ic" title="Your account" aria-label={`Your account (${me.username})`}>
+              <UserRound size={15} /> <span className="who">{me.username}</span>
+            </Link>
+          )}
           <button
             className="icon-btn"
             onClick={() => window.dispatchEvent(new Event('gallery:tour'))}
@@ -1657,8 +1686,8 @@ export default function GalleryPage() {
           shown={shown}
           alt={alt}
           position={position}
-          hasPrev={open !== null && open > 0}
-          hasNext={open !== null && open < items.length - 1}
+          hasPrev={open !== null && (open > 0 || (touchScreen() && versionIndex > 0))}
+          hasNext={open !== null && (open < items.length - 1 || (touchScreen() && versionIndex >= 0 && versionIndex < vItems.length - 1))}
           vItems={vItems}
           isAdmin={!!isAdmin}
           restricted={restricted}
@@ -1666,7 +1695,7 @@ export default function GalleryPage() {
           fav={favIds.has(shown.id)}
           copied={copied}
           onClose={close}
-          onStep={step}
+          onStep={stepView}
           onCopy={() => void copyLink(shown.original)}
           onFav={() => void toggleFav(shown)}
           onCollections={() => setSaveFor(shown)}

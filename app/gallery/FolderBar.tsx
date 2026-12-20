@@ -10,9 +10,14 @@ import './scrollrow.css';
 
 export const FORYOU = 'foryou';
 
-/** A row that scrolls sideways, with ‹ › when there's more in that direction. */
+/**
+ * A row that scrolls sideways, with ‹ › when there's more in that direction.
+ * The first time it has more to show in a session, it nudges sideways and back,
+ * so people notice there's more.
+ */
 function ScrollRow({ className, label, children }: { className: string; label: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const nudged = useRef(false);
   const [can, setCan] = useState({ l: false, r: false });
 
   const update = useCallback(() => {
@@ -34,6 +39,23 @@ function ScrollRow({ className, label, children }: { className: string; label: s
   }, [update]);
 
   useEffect(() => { update(); });
+
+  // the nudge: once per row per session, only when something is actually hidden
+  useEffect(() => {
+    if (!can.r || nudged.current) return;
+    nudged.current = true;
+    const key = `g.nudge.${label}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch { /* private mode — nudge anyway */ }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    setTimeout(() => {
+      const el = ref.current;
+      if (el) el.scrollTo({ left: Math.min(160, el.scrollWidth - el.clientWidth), behavior: 'smooth' });
+    }, 900);
+    setTimeout(() => { ref.current?.scrollTo({ left: 0, behavior: 'smooth' }); }, 1800);
+  }, [can.r, label]);
 
   const go = (dir: number) => {
     const el = ref.current;
@@ -80,7 +102,7 @@ function titleOf(f: Folder): string {
   return f.name;
 }
 
-/** Folder cards on one row; For you, New, collections and tags on the next. */
+/** Folder cards on one row; For you, New, Locked (admin), collections and tags on the next. */
 export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, onPick, onNew }: {
   folders: Folder[];
   collections: Collection[];
