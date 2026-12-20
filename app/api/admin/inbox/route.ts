@@ -6,7 +6,7 @@ import {
 } from '@/lib/imagekit';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
-import { ensureGroupTables, cleanGroupName } from '@/lib/groups';
+import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
 import { recordFiles, recordFolder, recentMissing } from '@/lib/recent';
 import { invalidateCounts } from '@/lib/counts';
 import { pool } from '@/lib/walk';
@@ -22,6 +22,7 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 type IK = NonNullable<ReturnType<typeof ikClient>>;
+type Row = { file_id: string; note: string | null; batch: string | null; batch_label: string | null; prompt: string | null };
 
 async function inboxFiles(ik: IK): Promise<IKFile[]> {
   const out: IKFile[] = [];
@@ -33,6 +34,14 @@ async function inboxFiles(ik: IK): Promise<IKFile[]> {
   }
   const fresh = await recentMissing(ik, INBOX, new Set(out.map(f => f.fileId))).catch(() => []);
   return [...fresh, ...out];
+}
+
+async function rowsFor(ids: string[]): Promise<Map<string, Row>> {
+  if (!process.env.DATABASE_URL || !ids.length) return new Map();
+  await ensureInboxTable();
+  const rows = await q<Row>`
+    SELECT file_id, note, batch, batch_label, prompt FROM inbox_items WHERE file_id = ANY(${ids}::text[])`;
+  return new Map(rows.map(r => [r.file_id, r]));
 }
 
 /** IMG_20261220_143022 in the gallery's time zone. */
@@ -54,7 +63,7 @@ function cameraName(f: IKFile, n: number): string {
   return `${prefix}_${stamp(f.createdAt)}${n > 1 ? `_${n}` : ''}.${ext}`;
 }
 
-/** ?count=1 → how many waiting · ?key=1 → key status · otherwise one page of the inbox as tiles. */
+/** ?count=1 → how many waiting · ?key=1 → key status · otherwise one page of the inbox as tiles, by Grok post. */
 export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
@@ -68,24 +77,21 @@ export async function GET(req: NextRequest) {
     const files = await inboxFiles(ik);
     if (sp.get('count') === '1') return NextResponse.json({ total: files.length }, noStore);
 
-    let notes = new Map<string, string>();
-    if (process.env.DATABASE_URL) {
-      await ensureInboxTable();
-      const rows = await q<{ file_id: string; note: string | null }>`
-        SELECT file_id, note FROM inbox_items WHERE file_id = ANY(${files.map(f => f.fileId)}::text[])`;
-      notes = new Map(rows.filter(r => r.note).map(r => [r.file_id, r.note as string]));
-    }
-
+    const info = await rowsFor(files.map(f => f.fileId));
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
     const items = files.slice(skip, skip + limit).map(f => {
       const media = mediaOf(f);
       const u = urlsFor(ik, f.filePath, media);
+      const r = info.get(f.fileId);
       return {
         id: f.fileId, name: f.name, media, size: f.size ?? null, created: f.createdAt ?? null,
         width: dim(f.width), height: dim(f.height), versions: null,
         thumb: u.thumb, view: u.view, original: u.original,
-        ...(notes.get(f.fileId) ? { reason: notes.get(f.fileId) } : {})
+        // one heading per Grok post, with its prompt underneath
+        ...(r?.batch
+          ? { groupId: `inbox:${r.batch}`, group: r.batch_label || 'Grok post', groupNote: r.prompt || undefined }
+          : r?.note ? { reason: r.note } : {})
       };
     });
     return NextResponse.json({ items, nextSkip: skip + limit < files.length ? skip + limit : null }, noStore);
@@ -97,8 +103,8 @@ export async function GET(req: NextRequest) {
 
 /**
  * { op: 'key' }      a new key (shown once) · { op: 'key_off' } turn the key off
- * { op: 'file', ids, to | newFolder, group?, groupName?, rename }   file them into a folder
- * { op: 'discard', ids }                                             delete for good
+ * { op: 'file', ids, to | newFolder, byPost?, group?, groupName?, rename }   file them into a folder
+ * { op: 'discard', ids }                                                     delete for good
  */
 export async function POST(req: NextRequest) {
   try {
@@ -143,7 +149,18 @@ export async function POST(req: NextRequest) {
 
     if (op === 'file') {
       const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
+      const byPost = body?.byPost === true;
+      const group = byPost ? '__main' : String(body?.group ?? '__main');
+      const groupName = cleanGroupName(String(body?.groupName ?? ''));
+
+      // where to: a chosen group decides its own folder, so the two can never disagree
       let to = cleanPath(String(body?.to ?? ''));
+      if (/^\d+$/.test(group) && process.env.DATABASE_URL) {
+        await ensureGroupTables();
+        const [g] = await q<{ folder: string }>`SELECT folder FROM file_groups WHERE id = ${group}::bigint`;
+        if (!g) return fail('That group is gone');
+        to = g.folder;
+      }
       const newFolder = safeFolderName(String(body?.newFolder ?? ''));
       if (newFolder) {
         to = `${root}/${newFolder}`;
@@ -152,6 +169,9 @@ export async function POST(req: NextRequest) {
       }
       if (!to || !to.startsWith(root) || isTrashPath(to) || !isValidFolderPath(to)) return fail('Pick a folder');
       const rename = body?.rename !== false;
+
+      // read the Grok details before the inbox rows go
+      const info = await rowsFor(ids);
 
       const moved: { id: string; path: string; media: string; src: string }[] = [];
       const failed: { id: string; error: string }[] = [];
@@ -181,41 +201,50 @@ export async function POST(req: NextRequest) {
         }
       });
 
+      let grouped = 0;
       if (moved.length && process.env.DATABASE_URL) {
         const movedIds = moved.map(m => m.id);
-        await ensureInboxTable();
-        await q`DELETE FROM inbox_items WHERE file_id = ANY(${movedIds}::text[])`;
 
-        // into a group of that folder, if one was chosen
-        const group = String(body?.group ?? '__main');
-        const groupName = cleanGroupName(String(body?.groupName ?? ''));
-        if (group !== '__main') {
-          await ensureGroupTables();
-          let gid = /^\d+$/.test(group) ? group : '';
-          if (group === '__new' && groupName) {
-            const [g] = await q<{ id: string }>`
-              INSERT INTO file_groups (folder, name, position)
-              VALUES (${to}, ${groupName}, COALESCE((SELECT max(position) + 1 FROM file_groups WHERE folder = ${to}), 0))
-              RETURNING id::text AS id`;
-            gid = g.id;
-          }
-          if (gid) {
+        // prompts stay with the files
+        for (const id of movedIds) {
+          const r = info.get(id);
+          if (r?.prompt) {
             await q`
-              INSERT INTO file_group_items (file_id, group_id)
-              SELECT f, ${gid}::bigint FROM unnest(${movedIds}::text[]) AS f
-               WHERE EXISTS (SELECT 1 FROM file_groups WHERE id = ${gid}::bigint AND folder = ${to})
-              ON CONFLICT (file_id) DO UPDATE SET group_id = EXCLUDED.group_id`;
+              INSERT INTO file_prompts (file_id, prompt, source) VALUES (${id}, ${r.prompt}, ${r.batch})
+              ON CONFLICT (file_id) DO UPDATE SET prompt = EXCLUDED.prompt`;
           }
         }
+
+        if (byPost) {
+          // one group per Grok post, named from its prompt
+          const byBatch = new Map<string, { label: string; prompt: string | null; ids: string[] }>();
+          for (const id of movedIds) {
+            const r = info.get(id);
+            if (!r?.batch) continue;
+            const b = byBatch.get(r.batch) ?? { label: cleanGroupName(r.batch_label || '') || 'Grok post', prompt: r.prompt, ids: [] };
+            b.ids.push(id);
+            byBatch.set(r.batch, b);
+          }
+          for (const b of byBatch.values()) {
+            const gid = await groupNamed(to, b.label, b.prompt);
+            grouped += await addToGroup(gid, b.ids);
+          }
+        } else if (group === '__new' && groupName) {
+          grouped += await addToGroup(await groupNamed(to, groupName), movedIds);
+        } else if (/^\d+$/.test(group)) {
+          grouped += await addToGroup(group, movedIds);
+        }
+
+        await q`DELETE FROM inbox_items WHERE file_id = ANY(${movedIds}::text[])`;
         await recordFiles(ik, movedIds).catch(() => {});
       }
 
       await invalidateCounts();
       await logEvent({
         actor: v.username, action: 'inbox_file', target: `${moved.length} file${moved.length === 1 ? '' : 's'}`,
-        ip, detail: `to ${to.split('/').pop()}`
+        ip, detail: `to ${to.split('/').pop()}${grouped ? ` · ${grouped} in groups` : ''}`
       });
-      return NextResponse.json({ moved, failed, folder: to }, noStore);
+      return NextResponse.json({ moved, failed, folder: to, grouped }, noStore);
     }
 
     return fail('Unknown operation');

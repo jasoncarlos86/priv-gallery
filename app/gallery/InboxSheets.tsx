@@ -29,16 +29,17 @@ function imageBlob(url: string): Promise<Blob> {
   });
 }
 
-/** Inbox → a folder (and group): renamed camera-style, thumbnails made, prepared for Similar & tags. */
+/** Inbox → a folder (and groups): renamed camera-style, thumbnails made, prepared for Similar & tags. */
 export function FileInboxSheet({ ids, folders, onClose, onDone }: {
   ids: string[];
   folders: Folder[];
   onClose: () => void;
-  onDone: (n: number, folder: string) => void;
+  onDone: (n: number, folder: string, grouped: number) => void;
 }) {
   const writable = folders.filter(f => isValidFolderPath(f.path));
   const [target, setTarget] = useState(writable[0]?.path ?? '__new');
   const [newName, setNewName] = useState('');
+  const [byPost, setByPost] = useState(true);
   const [group, setGroup] = useState('__main');
   const [groupName, setGroupName] = useState('');
   const [rename, setRename] = useState(true);
@@ -58,19 +59,21 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
 
   async function go() {
     if (creating && !safe) return setErr('Give the new folder a name');
-    if (group === '__new' && !groupName.trim()) return setErr('Give the new group a name');
+    if (!byPost && group === '__new' && !groupName.trim()) return setErr('Give the new group a name');
     setBusy(true); setErr(''); setMsg('Moving…');
     try {
       const r = await fetch('/api/admin/inbox', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          op: 'file', ids, rename,
+          op: 'file', ids, rename, byPost,
           to: creating ? '' : target, newFolder: creating ? safe : '',
-          group, groupName: groupName.trim()
+          group: byPost ? '__main' : group, groupName: groupName.trim()
         })
       });
-      const d = (await r.json().catch(() => ({}))) as { moved?: Moved[]; failed?: { error: string }[]; folder?: string; error?: string };
+      const d = (await r.json().catch(() => ({}))) as {
+        moved?: Moved[]; failed?: { error: string }[]; folder?: string; grouped?: number; error?: string;
+      };
       if (!r.ok) throw new Error(d.error || 'Could not file them');
       const moved = d.moved ?? [];
 
@@ -87,7 +90,7 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
       if (toIndex.length) await indexNew(toIndex, setMsg).catch(() => {});
 
       if (d.failed?.length && !moved.length) throw new Error(d.failed[0].error);
-      onDone(moved.length, d.folder || '');
+      onDone(moved.length, d.folder || '', d.grouped ?? 0);
     } catch (x) {
       setErr((x as Error).message);
       setBusy(false);
@@ -115,14 +118,24 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
           </div>
         )}
 
-        <GroupPicker
-          folder={creating ? '' : target}
-          value={group}
-          onChange={setGroup}
-          newName={groupName}
-          onNewName={setGroupName}
-          disabled={busy}
-        />
+        <label className="check-row">
+          <input type="checkbox" checked={byPost} onChange={e => setByPost(e.target.checked)} disabled={busy} />
+          <span>
+            <b>One group per Grok post</b>
+            <br /><span className="muted">Named from the prompt, with the full prompt under the heading. Files without a post go to the main folder.</span>
+          </span>
+        </label>
+
+        {!byPost && (
+          <GroupPicker
+            folder={creating ? '' : target}
+            value={group}
+            onChange={setGroup}
+            newName={groupName}
+            onNewName={setGroupName}
+            disabled={busy}
+          />
+        )}
 
         <label className="check-row">
           <input type="checkbox" checked={rename} onChange={e => setRename(e.target.checked)} disabled={busy} />

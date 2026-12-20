@@ -5,6 +5,8 @@ import { getSetting, setSetting } from './settings';
 /*
  * The inbox: files the Grok script sends in, hidden from everyone until the admin files them.
  * The script proves itself with a key; only its hash is stored.
+ * Each file can carry its Grok post (batch), a short label and the prompt; prompts stay with
+ * the file after it's filed (file_prompts) and are searchable.
  */
 
 let ready = false;
@@ -18,7 +20,27 @@ export async function ensureInboxTable(): Promise<void> {
       source  TEXT,
       at      TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  await q`
+    ALTER TABLE inbox_items
+      ADD COLUMN IF NOT EXISTS batch TEXT,
+      ADD COLUMN IF NOT EXISTS batch_label TEXT,
+      ADD COLUMN IF NOT EXISTS prompt TEXT`;
+  await q`
+    CREATE TABLE IF NOT EXISTS file_prompts (
+      file_id TEXT PRIMARY KEY,
+      prompt  TEXT NOT NULL,
+      source  TEXT,
+      at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
   ready = true;
+}
+
+/** Every stored prompt, by file id (for search). */
+export async function promptsMap(): Promise<Map<string, string>> {
+  if (!process.env.DATABASE_URL) return new Map();
+  await ensureInboxTable();
+  const rows = await q<{ file_id: string; prompt: string }>`SELECT file_id, prompt FROM file_prompts`;
+  return new Map(rows.map(r => [r.file_id, r.prompt]));
 }
 
 type KeySetting = { hash: string; createdAt: string };

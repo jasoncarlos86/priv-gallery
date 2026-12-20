@@ -4,6 +4,7 @@ import { ikClient, mediaOf, folderOf } from '@/lib/imagekit';
 import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
 import { lockShaper } from '@/lib/filelocks';
+import { promptsMap } from '@/lib/inbox';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,7 @@ export const maxDuration = 60;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-/** Files whose name or folder contains every word of the query, in folders this viewer may open. */
+/** Files whose name, folder or prompt contains every word of the query, in folders this viewer may open. */
 export async function GET(req: NextRequest) {
   try {
     const v = await getViewer(req);
@@ -31,13 +32,13 @@ export async function GET(req: NextRequest) {
 
     const folders = v.folders ?? null;
     const vinfo = await versionInfo();
-    const files = await allFiles(ik);
+    const [files, prompts] = await Promise.all([allFiles(ik), promptsMap().catch(() => new Map<string, string>())]);
 
     const hits = files.filter(f => {
       if (vinfo.hidden.has(f.fileId)) return false;
       if (!canSee(folders, folderOf(f.filePath))) return false;
       if (kind !== 'all' && mediaOf(f) !== kind) return false;
-      const hay = `${f.name} ${folderOf(f.filePath)}`.toLowerCase();
+      const hay = `${f.name} ${folderOf(f.filePath)} ${prompts.get(f.fileId) ?? ''}`.toLowerCase();
       return words.every(w => hay.includes(w));
     });
 

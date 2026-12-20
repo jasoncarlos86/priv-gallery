@@ -8,12 +8,16 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const clip = (v: unknown, n: number) => {
+  const s = String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  return s || null;
+};
 
-/** The Grok script reports a finished upload: { fileId, note?, source? }. */
+/** The Grok script reports a finished upload: { fileId, note?, source?, batch?, batchLabel?, prompt? }. */
 export async function POST(req: Request) {
   try {
     if (!(await keyOk(req))) return NextResponse.json({ error: 'Wrong or missing inbox key' }, { status: 401 });
-    const body = (await req.json().catch(() => null)) as { fileId?: unknown; note?: unknown; source?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const fileId = String(body?.fileId ?? '');
     if (!ID_RE.test(fileId)) return NextResponse.json({ error: 'Bad file' }, { status: 400 });
 
@@ -24,8 +28,9 @@ export async function POST(req: Request) {
 
     await ensureInboxTable();
     await q`
-      INSERT INTO inbox_items (file_id, note, source)
-      VALUES (${fileId}, ${String(body?.note ?? '').slice(0, 200) || null}, ${String(body?.source ?? '').slice(0, 500) || null})
+      INSERT INTO inbox_items (file_id, note, source, batch, batch_label, prompt)
+      VALUES (${fileId}, ${clip(body?.note, 200)}, ${clip(body?.source, 500)},
+              ${clip(body?.batch, 80)}, ${clip(body?.batchLabel, 60)}, ${clip(body?.prompt, 2000)})
       ON CONFLICT (file_id) DO NOTHING`;
     await recordFiles(ik, [fileId]).catch(() => {}); // shows in the inbox before ImageKit's list catches up
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });

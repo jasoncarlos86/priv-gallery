@@ -1,4 +1,4 @@
-/* Named groups inside a folder: the admin's tools on each heading. */
+/* Named groups inside a folder: headings, the prompt under them, and the admin's tools. */
 .mhead .gtools { display: inline-flex; gap: 2px; margin-left: 8px; opacity: .55; transition: opacity .15s; }
 .mhead:hover .gtools, .mhead .gtools:focus-within { opacity: 1; }
 .gtools button {
@@ -8,10 +8,17 @@
 .gtools button:hover { background: #ffffff14; color: #fff; }
 .gtools button.danger:hover { color: #ff9b93; }
 .gtools button:disabled { opacity: .35; cursor: default; }
-.mhead .gcount { font-size: 12px; font-weight: 500; opacity: .5; }
+.mhead .gcount { margin-left: 8px; font-size: 12px; font-weight: 500; opacity: .5; }
+
+/* the group's description (e.g. a Grok prompt): two lines, tap to read it all */
+.gnote {
+  margin: -4px 0 10px; max-width: 900px; font-size: 13px; line-height: 1.5; color: #9a9a9a;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer;
+}
+.gnote.open { display: block; -webkit-line-clamp: unset; cursor: default; }
+
+.sheet-title { display: flex; gap: 8px; align-items: center; }
 
 @media (hover: none) {
   .mhead .gtools { opacity: 1; }
 }
-
-.sheet-title { display: flex; gap: 8px; align-items: center; }

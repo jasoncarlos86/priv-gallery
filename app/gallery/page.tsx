@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen, UserRound, FolderTree, Inbox
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen,
+  UserRound, FolderTree, Inbox
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
+import './groups.css';
 import {
   type Item, type VItem, type Folder, type Collection, type Tag, type Kind, type Sort, type View, type Me,
   type Restore, type BellState, type NewResp,
@@ -38,22 +40,27 @@ import { loadClipText, packVector } from '@/lib/clip-client';
 
 /*
  * Views that aren't folders are kept in the same "folder" key:
- *   q:<text>      search by names & folders
+ *   q:<text>      search by names, folders & prompts
  *   smart:<text>  smart search — describe the picture
  *   tag:<id>      one tag
  *   sim:<fileId>  pictures like one picture
+ *   locked:<id>   admin: locked files (all, or one code)
+ *   inbox         admin: files sent from Grok
  */
 const SEARCH = 'q:';
 const SMART = 'smart:';
 const TAG = 'tag:';
 const SIM = 'sim:';
+const LOCKED = 'locked:';
+const INBOX = 'inbox';
 const isSearchKey = (f: string | null): boolean => !!f && f.startsWith(SEARCH);
 const isSmartKey = (f: string | null): boolean => !!f && f.startsWith(SMART);
 const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
-const LOCKED = 'locked:';
 const isLockedKey = (f: string | null): boolean => !!f && f.startsWith(LOCKED);
-const INBOX = 'inbox';
+
+/** Items can carry their group's description (a Grok prompt). */
+type GItem = Item & { groupNote?: string };
 
 const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Tags → Auto-tag.';
 const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Tags → Auto-tag.';
@@ -61,6 +68,16 @@ const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares
 function monthLabel(ym: string): string {
   const d = new Date(`${ym}-01T12:00:00`);
   return Number.isNaN(d.getTime()) ? ym : d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+/** A group's description: two lines, tap to read all of it. */
+function GroupNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <p className={`gnote${open ? ' open' : ''}`} onClick={() => setOpen(true)} title={open ? undefined : 'Tap to read it all'}>
+      {text}
+    </p>
+  );
 }
 
 export default function GalleryPage() {
@@ -151,7 +168,8 @@ export default function GalleryPage() {
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
-  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView && !isLockedView && !isInbox;
+  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart
+    && !isTagView && !isSimView && !isLockedView && !isInbox;
 
   const isNewItem = useCallback((it: Item) => {
     if (it.locked) return false;
@@ -243,6 +261,9 @@ export default function GalleryPage() {
     setTagFor(null);
     setLockFor(null);
     setUnlockFile(null);
+    setGroupFor(null);
+    setFileFor(null);
+    setLockGroupFor(null);
     setUnlockFor(null);
     setBellOpen(false);
     setUploadOpen(false);
@@ -347,7 +368,7 @@ export default function GalleryPage() {
     return () => clearInterval(t);
   }, [isAdmin]);
 
-  /* ================= admin: how much is locked ================= */
+  /* ================= admin: locked files and the inbox ================= */
   const loadLockInfo = useCallback(() => {
     fetch('/api/admin/inbox?count=1')
       .then(r => (r.ok ? r.json() : null))
@@ -1173,6 +1194,21 @@ export default function GalleryPage() {
     refreshInPlace();
   }
 
+  async function discardSelected() {
+    if (!window.confirm(`Delete ${selected.size} file${selected.size === 1 ? '' : 's'} from the inbox for good?`)) return;
+    const ids = [...selected];
+    const r = await fetch('/api/admin/inbox', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'discard', ids })
+    });
+    const d = (await r.json().catch(() => ({}))) as { discarded?: number; error?: string };
+    setToast(r.ok ? `Discarded ${d.discarded ?? 0}` : d.error || 'Could not discard');
+    dropItems(new Set(ids));
+    exitSelect();
+    setInboxCount(c => Math.max(0, c - (d.discarded ?? 0)));
+  }
+
   async function doDelete(ids: string[]) {
     setDeleting(true);
     setDelErr('');
@@ -1339,22 +1375,25 @@ export default function GalleryPage() {
     setFolder(key);
   }
 
-  /* ---------------- month headings (only where dates mean something) ---------------- */
+  /* ---------------- headings: the folder's own groups first, then months ---------------- */
   const ranked = isForYou || isSmart || isSimView || isLockedView;
-  // headings: the folder's own groups first (when it has any), then months
   const groups = useMemo(() => {
-    const dated = !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView);
-    if (!dated) return [{ key: 'all', label: '', start: 0, items, groupId: undefined as string | undefined }];
-    const out: { key: string; label: string; start: number; items: Item[]; groupId?: string; groupLocked?: boolean }[] = [];
+    type Section = { key: string; label: string; start: number; items: Item[]; groupId?: string; groupLocked?: boolean; note?: string };
+    const dated = !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView || isInbox);
+    if (!dated) return [{ key: 'all', label: '', start: 0, items } as Section];
+    const out: Section[] = [];
     items.forEach((it, i) => {
       const key = it.groupId ? `g:${it.groupId}` : it.created ? it.created.slice(0, 7) : 'undated';
       const last = out[out.length - 1];
       if (last && last.key === key) { last.items.push(it); return; }
       const label = it.groupId ? it.group || 'Group' : key === 'undated' ? 'Undated' : monthLabel(key);
-      out.push({ key, label, start: i, items: [it], groupId: it.groupId, groupLocked: it.groupLocked });
+      out.push({
+        key, label, start: i, items: [it],
+        groupId: it.groupId, groupLocked: it.groupLocked, note: (it as GItem).groupNote
+      });
     });
     return out;
-  }, [items, favId, sort, isTagView, ranked]);
+  }, [items, favId, sort, isTagView, isInbox, ranked]);
   const groupIds = groups.filter(g => g.groupId).map(g => g.groupId as string);
 
   if (ended) {
@@ -1384,7 +1423,7 @@ export default function GalleryPage() {
   const sinceLabel = newSince ? new Date(newSince).toLocaleDateString() : '';
   const showNewChip = newCount > 0 || isNewView;
   const bellCount = newCount + notes.unread;
-  const fixedOrder = isNewView || isSearch || isTagView || ranked;
+  const fixedOrder = isNewView || isSearch || isTagView || ranked || isInbox;
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -1485,7 +1524,7 @@ export default function GalleryPage() {
               <LayoutGrid size={16} />
             </button>
           </div>
-          {isAdmin && !selecting && (
+          {isAdmin && !selecting && !isInbox && (
             <>
               {isPlainFolder && <button className="btn btn-primary btn-ic" onClick={() => setUploadOpen(true)}><Upload size={15} /> Upload</button>}
               <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>
@@ -1546,37 +1585,24 @@ export default function GalleryPage() {
       {isInbox && (
         <div className="newbar">
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          <span className="muted">sent from Grok · only you see these</span>
+          <span className="muted">sent from Grok, grouped by post · only you see these</span>
           <span style={{ marginLeft: 'auto' }} />
           {!selecting && <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>}
           {selecting && (
             <>
+              <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>All {items.length}</button>
               <button className="btn btn-primary btn-ic" disabled={!selected.size} onClick={() => setFileFor([...selected])}>
                 <FolderInput size={14} /> File {selected.size || ''} them…
               </button>
-              <button
-                className="btn btn-danger btn-ic"
-                disabled={!selected.size}
-                onClick={async () => {
-                  if (!window.confirm(`Delete ${selected.size} file${selected.size === 1 ? '' : 's'} from the inbox for good?`)) return;
-                  const r = await fetch('/api/admin/inbox', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ op: 'discard', ids: [...selected] })
-                  });
-                  const d = (await r.json().catch(() => ({}))) as { discarded?: number; error?: string };
-                  setToast(r.ok ? `Discarded ${d.discarded ?? 0}` : d.error || 'Could not discard');
-                  dropItems(new Set(selected));
-                  exitSelect();
-                  setInboxCount(c => Math.max(0, c - (d.discarded ?? 0)));
-                }}
-              >
+              <button className="btn btn-danger btn-ic" disabled={!selected.size} onClick={() => void discardSelected()}>
                 <Trash2 size={14} /> Discard
               </button>
+              <button className="btn" onClick={exitSelect}>Done</button>
             </>
           )}
         </div>
       )}
+
       {isLockedView && (
         <div className="newbar">
           <span className="nb-title"><Lock size={15} /> Locked files</span>
@@ -1595,7 +1621,7 @@ export default function GalleryPage() {
             className="btn btn-ic"
             disabled={!items.length}
             onClick={async () => {
-              const label = lockedGroup === 'all' ? `all ${lockedTotal} locked files` : `every file with this code`;
+              const label = lockedGroup === 'all' ? `all ${lockedTotal} locked files` : 'every file with this code';
               if (!window.confirm(`Unlock ${label}? Everyone will see them normally.`)) return;
               const r = await fetch('/api/admin/filelocks', {
                 method: 'POST',
@@ -1640,20 +1666,21 @@ export default function GalleryPage() {
               <h2 className="mhead">
                 {g.label}
                 {g.groupId && <span className="gcount">{g.items.length}</span>}
-                {isAdmin && g.groupId && (
+                {isAdmin && g.groupId && !isInbox && (
                   <GroupTools
                     id={g.groupId}
                     name={g.label}
-                    locked={!!g.groupLocked}
-                    onLock={() => setLockGroupFor({ id: g.groupId as string, name: g.label })}
                     first={groupIds[0] === g.groupId}
                     last={groupIds[groupIds.length - 1] === g.groupId}
+                    locked={!!g.groupLocked}
+                    onLock={() => setLockGroupFor({ id: g.groupId as string, name: g.label })}
                     onChanged={refreshInPlace}
                     onError={setToast}
                   />
                 )}
               </h2>
             )}
+            {g.note && <GroupNote text={g.note} />}
             {(() => {
               // open files as usual; locked ones (for this person) gathered into one faded row
               const openItems: Item[] = [];
@@ -1709,12 +1736,22 @@ export default function GalleryPage() {
 
       <div ref={sentinel} className="sentinel" />
 
-      {selecting && (
+      {selecting && !isInbox && (
         <div className="selbar">
           <span>{selected.size} selected</span>
           <span className="grow" />
           <button className="btn" onClick={() => setSelected(new Set(items.map(i => i.id)))}>All {items.length}</button>
           <button className="btn" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
+          {isPlainFolder && folder && (
+            <button
+              className="btn btn-ic"
+              disabled={!selected.size}
+              title="Put them in a group inside this folder"
+              onClick={() => setGroupFor([...selected])}
+            >
+              <FolderTree size={14} /> Group…
+            </button>
+          )}
           <button
             className="btn btn-ic"
             disabled={!selected.size || selected.size > 500}
@@ -1731,16 +1768,6 @@ export default function GalleryPage() {
           >
             <LockOpen size={14} /> Unlock
           </button>
-          {isPlainFolder && folder && (
-            <button
-              className="btn btn-ic"
-              disabled={!selected.size}
-              title="Put them in a group inside this folder"
-              onClick={() => setGroupFor([...selected])}
-            >
-              <FolderTree size={14} /> Group…
-            </button>
-          )}
           <button
             className="btn btn-ic"
             disabled={!selected.size || selected.size > 200}
@@ -1829,50 +1856,6 @@ export default function GalleryPage() {
 
       {tagFor && <BulkTagSheet ids={tagFor} onClose={() => setTagFor(null)} onDone={onTagged} />}
 
-      {lockGroupFor && (
-        <LockFilesSheet
-          ids={[]}
-          fileGroup={lockGroupFor}
-          onClose={() => setLockGroupFor(null)}
-          onDone={() => {
-            setToast(`Locked the group “${lockGroupFor.name}”`);
-            setLockGroupFor(null);
-            refreshInPlace();
-          }}
-        />
-      )}
-
-      {fileFor && (
-        <FileInboxSheet
-          ids={fileFor}
-          folders={folders}
-          onClose={() => setFileFor(null)}
-          onDone={(n, to) => {
-            setFileFor(null);
-            dropItems(new Set(fileFor));
-            exitSelect();
-            setInboxCount(c => Math.max(0, c - n));
-            setToast(`Filed ${n} into ${to.split('/').pop() || 'the folder'}`);
-            void reloadFolders();
-          }}
-        />
-      )}
-      
-      {groupFor && folder && (
-        <GroupSheet
-          folder={folder}
-          ids={groupFor}
-          onClose={() => setGroupFor(null)}
-          onDone={() => {
-            const n = groupFor.length;
-            setGroupFor(null);
-            exitSelect();
-            setToast(`Grouped ${n}`);
-            refreshInPlace();
-          }}
-        />
-      )}
-
       {lockFor && (
         <LockFilesSheet
           ids={lockFor}
@@ -1887,6 +1870,19 @@ export default function GalleryPage() {
         />
       )}
 
+      {lockGroupFor && (
+        <LockFilesSheet
+          ids={[]}
+          fileGroup={lockGroupFor}
+          onClose={() => setLockGroupFor(null)}
+          onDone={() => {
+            setToast(`Locked the group “${lockGroupFor.name}”`);
+            setLockGroupFor(null);
+            refreshInPlace();
+          }}
+        />
+      )}
+
       {unlockFile && (
         <UnlockFileSheet
           item={unlockFile}
@@ -1894,6 +1890,37 @@ export default function GalleryPage() {
           onUnlocked={() => {
             setUnlockFile(null);
             setToast('Unlocked');
+            refreshInPlace();
+          }}
+        />
+      )}
+
+      {fileFor && (
+        <FileInboxSheet
+          ids={fileFor}
+          folders={folders}
+          onClose={() => setFileFor(null)}
+          onDone={(n, to, grouped) => {
+            setFileFor(null);
+            dropItems(new Set(fileFor));
+            exitSelect();
+            setInboxCount(c => Math.max(0, c - n));
+            setToast(`Filed ${n} into ${to.split('/').pop() || 'the folder'}${grouped ? ` · ${grouped} in groups` : ''}`);
+            void reloadFolders();
+          }}
+        />
+      )}
+
+      {groupFor && folder && (
+        <GroupSheet
+          folder={folder}
+          ids={groupFor}
+          onClose={() => setGroupFor(null)}
+          onDone={() => {
+            const n = groupFor.length;
+            setGroupFor(null);
+            exitSelect();
+            setToast(`Grouped ${n}`);
             refreshInPlace();
           }}
         />
