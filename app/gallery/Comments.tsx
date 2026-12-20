@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { X, Send, Trash2, Ban, MessageCircle, Reply, CornerDownRight } from 'lucide-react';
 import './comments.css';
 
@@ -57,13 +57,25 @@ function Body({ text }: { text: string }) {
   );
 }
 
-export default function Comments({ fileId, comments, muted, canModerate, onChange, onClose }: {
+/** The side panel's top part, shared by the panel and its loading state. */
+export function CommentsHead({ count, onClose }: { count?: number; onClose: () => void }) {
+  return (
+    <div className="cmts-head">
+      <MessageCircle size={16} /> Comments {!!count && <span className="muted">{count}</span>}
+      <button className="x" onClick={onClose} aria-label="Close comments"><X size={16} /></button>
+    </div>
+  );
+}
+
+export default function Comments({ fileId, comments, muted, canModerate, onChange, onClose, top }: {
   fileId: string;
   comments: C[];
   muted: boolean;
   canModerate: boolean;
   onChange: (list: C[]) => void;
   onClose: () => void;
+  /** Shown under the heading, above the comments (the admin's prompt box). */
+  top?: ReactNode;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -188,10 +200,9 @@ export default function Comments({ fileId, comments, muted, canModerate, onChang
 
   return (
     <div className="cmts" onClick={e => e.stopPropagation()}>
-      <div className="cmts-head">
-        <MessageCircle size={16} /> Comments {comments.length > 0 && <span className="muted">{comments.length}</span>}
-        <button className="x" onClick={onClose} aria-label="Close comments"><X size={16} /></button>
-      </div>
+      <CommentsHead count={comments.length} onClose={onClose} />
+
+      {top && <div className="cmts-top">{top}</div>}
 
       <div className="cmts-list" ref={listRef}>
         {threads.length === 0 ? (
@@ -202,7 +213,7 @@ export default function Comments({ fileId, comments, muted, canModerate, onChang
       </div>
 
       {note && <div className="cmts-note">{note}</div>}
-      {err && <div className="cmts-note" style={{ color: '#ff7b72' }}>{err}</div>}
+      {err && <div className="cmts-note error">{err}</div>}
 
       {muted ? (
         <div className="cmts-note">Commenting is turned off for your account.</div>

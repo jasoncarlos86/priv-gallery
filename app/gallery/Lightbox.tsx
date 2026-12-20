@@ -6,12 +6,13 @@ import {
   Share2, Layers, Play, Pause, Music, FileText, Info, Images
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
-import Comments, { type C } from './Comments';
+import Comments, { CommentsHead, type C } from './Comments';
 import FileStats from './FileStats';
 import { TagStrip } from './TagSheets';
 import CoverButton from './CoverButton';
 import SigninButton from './SigninButton';
 import ShareSheet from './ShareSheet';
+import PromptBox from './PromptBox';
 import './comments.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
@@ -24,7 +25,7 @@ const wide = () => typeof window !== 'undefined' && window.matchMedia('(min-widt
 /** Report one look at a file. keepalive lets it finish even as the page closes. */
 function sendDwell(id: string, ms: number, media: Media, pb: Playback | null) {
   const hasMedia = !!pb && pb.dur > 0;
-  if (ms < 500 && !(hasMedia && pb!.played > 0)) return;
+  if (ms < 500 && !(hasMedia && (pb?.played ?? 0) > 0)) return;
   fetch('/api/track', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -34,8 +35,8 @@ function sendDwell(id: string, ms: number, media: Media, pb: Playback | null) {
         id,
         ms: Math.round(ms),
         media,
-        played: hasMedia ? Math.round(pb!.played * 1000) : undefined,
-        duration: hasMedia ? Math.round(pb!.dur * 1000) : undefined
+        played: hasMedia && pb ? Math.round(pb.played * 1000) : undefined,
+        duration: hasMedia && pb ? Math.round(pb.dur * 1000) : undefined
       }]
     }),
     keepalive: true
@@ -233,6 +234,9 @@ export default function Lightbox(p: {
   const showComments = !showStats && commentsOpen;
   const panelOpen = showStats || showComments;
 
+  // admin only: the prompt sits at the top of the comments panel (nothing at all when there's none)
+  const promptTop = isAdmin ? <PromptBox fileId={shown.id} versionIds={vItems.map(v => v.id)} /> : null;
+
   return (
     <div
       className={`lb lb2${hasV ? ' has-v' : ''}${panelOpen ? ' has-p' : ''}`}
@@ -261,7 +265,7 @@ export default function Lightbox(p: {
             onClick={() => setSpeed(s => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length])}
             title="Seconds per picture"
           >
-            <span className="cnt" style={{ margin: 0, fontSize: 12 }}>{speed}s</span>
+            <span className="cnt lb-speed">{speed}s</span>
           </button>
         )}
         {canCopy && (
@@ -399,13 +403,12 @@ export default function Lightbox(p: {
           canModerate={eng.canModerate}
           onChange={list => setEng(e => (e ? { ...e, comments: list } : e))}
           onClose={() => setComments(false)}
+          top={promptTop}
         />
       ) : (
         <div className="cmts" onClick={e => e.stopPropagation()}>
-          <div className="cmts-head">
-            <MessageCircle size={16} /> Comments
-            <button className="x" onClick={() => setComments(false)} aria-label="Close comments"><X size={16} /></button>
-          </div>
+          <CommentsHead onClose={() => setComments(false)} />
+          {promptTop && <div className="cmts-top">{promptTop}</div>}
           <div className="cmts-list"><p className="cmts-empty">Loading…</p></div>
         </div>
       ))}
