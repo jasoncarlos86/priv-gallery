@@ -1,0 +1,7 @@
+/* Small layout helpers for the gallery header and the view bars. */
+.push { margin-left: auto; }
+.nb-thumb { width: 34px; height: 34px; border-radius: 7px; object-fit: cover; }
+.nb-select { max-width: 220px; }
+.page-note { margin-top: 18px; text-align: center; }
+.page-note.left { margin-top: 24px; text-align: left; }
+.page-err { margin-top: 18px; color: #ff7b72; }
