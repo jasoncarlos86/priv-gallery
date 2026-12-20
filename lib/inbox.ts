@@ -1,0 +1,52 @@
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { q, ensureSchema } from './db';
+import { getSetting, setSetting } from './settings';
+
+/*
+ * The inbox: files the Grok script sends in, hidden from everyone until the admin files them.
+ * The script proves itself with a key; only its hash is stored.
+ */
+
+let ready = false;
+export async function ensureInboxTable(): Promise<void> {
+  if (ready) return;
+  await ensureSchema();
+  await q`
+    CREATE TABLE IF NOT EXISTS inbox_items (
+      file_id TEXT PRIMARY KEY,
+      note    TEXT,
+      source  TEXT,
+      at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+  ready = true;
+}
+
+type KeySetting = { hash: string; createdAt: string };
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export async function inboxKeyInfo(): Promise<{ on: boolean; createdAt: string | null }> {
+  const k = await getSetting<KeySetting>('inbox', { hash: '', createdAt: '' });
+  return { on: !!k.hash, createdAt: k.createdAt || null };
+}
+
+/** A new key — shown once; replaces any old one. */
+export async function newInboxKey(): Promise<string> {
+  const key = `gk_${randomBytes(24).toString('base64url')}`;
+  await setSetting<KeySetting>('inbox', { hash: sha(key), createdAt: new Date().toISOString() });
+  return key;
+}
+
+export async function turnOffInboxKey(): Promise<void> {
+  await setSetting<KeySetting>('inbox', { hash: '', createdAt: '' });
+}
+
+/** Does this request carry the current key (header X-Inbox-Key)? */
+export async function keyOk(req: Request): Promise<boolean> {
+  const given = req.headers.get('x-inbox-key') || '';
+  if (!given || given.length > 200) return false;
+  const k = await getSetting<KeySetting>('inbox', { hash: '', createdAt: '' });
+  if (!k.hash) return false;
+  const a = Buffer.from(sha(given), 'hex');
+  const b = Buffer.from(k.hash, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}

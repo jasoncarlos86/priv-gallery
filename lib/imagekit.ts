@@ -5,6 +5,7 @@ import type ImageKit from 'imagekit'; // the shape the rest of the gallery expec
 export const TRASH = '/_trash';
 export const ARCHIVE = '/_archive';
 export const POSTERS = '/_posters';
+export const INBOX = '/_inbox';
 
 export type Media = 'image' | 'video' | 'audio' | 'other';
 export type IKFile = {
@@ -204,7 +205,10 @@ const under = (p: string, base: string) => p === base || p.startsWith(base + '/'
  * (The name is kept because many files already call it.)
  */
 export const isTrashPath = (p: string | undefined | null): boolean =>
-  !!p && (under(p, TRASH) || under(p, ARCHIVE) || under(p, POSTERS));
+  !!p && (under(p, TRASH) || under(p, ARCHIVE) || under(p, POSTERS) || under(p, INBOX));
+
+/** Files sent from outside (the Grok script), waiting for the admin to file them. */
+export const isInboxPath = (p: string | undefined | null): boolean => !!p && under(p, INBOX);
 
 /** Only the archive. */
 export const isArchivePath = (p: string | undefined | null): boolean => !!p && under(p, ARCHIVE);

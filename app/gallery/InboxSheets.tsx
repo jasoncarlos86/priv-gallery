@@ -1,0 +1,141 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Inbox } from 'lucide-react';
+import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { makePoster } from '@/lib/poster-client';
+import { indexNew, type ToIndex } from '@/lib/autoindex-client';
+import { GroupPicker } from './GroupSheets';
+import type { Folder } from './types';
+
+type Moved = { id: string; path: string; media: string; src: string };
+
+/** A picture from a (CORS-enabled) address as a Blob, through a canvas. */
+function imageBlob(url: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        c.getContext('2d')?.drawImage(img, 0, 0);
+        c.toBlob(b => (b ? resolve(b) : reject(new Error('no picture'))), 'image/jpeg', 0.9);
+      } catch (e) { reject(e as Error); }
+    };
+    img.onerror = () => reject(new Error('could not load the picture'));
+    img.src = url;
+  });
+}
+
+/** Inbox → a folder (and group): renamed camera-style, thumbnails made, prepared for Similar & tags. */
+export function FileInboxSheet({ ids, folders, onClose, onDone }: {
+  ids: string[];
+  folders: Folder[];
+  onClose: () => void;
+  onDone: (n: number, folder: string) => void;
+}) {
+  const writable = folders.filter(f => isValidFolderPath(f.path));
+  const [target, setTarget] = useState(writable[0]?.path ?? '__new');
+  const [newName, setNewName] = useState('');
+  const [group, setGroup] = useState('__main');
+  const [groupName, setGroupName] = useState('');
+  const [rename, setRename] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  useEffect(() => { setGroup('__main'); setGroupName(''); }, [target]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [busy, onClose]);
+
+  const creating = target === '__new';
+  const safe = safeFolderName(newName);
+
+  async function go() {
+    if (creating && !safe) return setErr('Give the new folder a name');
+    if (group === '__new' && !groupName.trim()) return setErr('Give the new group a name');
+    setBusy(true); setErr(''); setMsg('Moving…');
+    try {
+      const r = await fetch('/api/admin/inbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          op: 'file', ids, rename,
+          to: creating ? '' : target, newFolder: creating ? safe : '',
+          group, groupName: groupName.trim()
+        })
+      });
+      const d = (await r.json().catch(() => ({}))) as { moved?: Moved[]; failed?: { error: string }[]; folder?: string; error?: string };
+      if (!r.ok) throw new Error(d.error || 'Could not file them');
+      const moved = d.moved ?? [];
+
+      // thumbnails for videos, and everything ready for Similar, smart search and tags
+      const toIndex: ToIndex[] = [];
+      for (let i = 0; i < moved.length; i++) {
+        const m = moved[i];
+        setMsg(`Preparing ${i + 1} of ${moved.length}…`);
+        try {
+          if (m.media === 'video') toIndex.push({ fileId: m.id, blob: await makePoster(m.src, m.path) });
+          else if (m.media === 'image') toIndex.push({ fileId: m.id, blob: await imageBlob(m.src) });
+        } catch { /* can be done later from Settings */ }
+      }
+      if (toIndex.length) await indexNew(toIndex, setMsg).catch(() => {});
+
+      if (d.failed?.length && !moved.length) throw new Error(d.failed[0].error);
+      onDone(moved.length, d.folder || '');
+    } catch (x) {
+      setErr((x as Error).message);
+      setBusy(false);
+      setMsg('');
+    }
+  }
+
+  return (
+    <div className="gm" onClick={() => { if (!busy) onClose(); }}>
+      <div className="gm-sheet" onClick={e => e.stopPropagation()}>
+        <h3 className="sheet-title"><Inbox size={18} /> File {ids.length} {ids.length === 1 ? 'file' : 'files'}</h3>
+
+        <div className="field">
+          <label>Into folder</label>
+          <select value={target} onChange={e => setTarget(e.target.value)} disabled={busy}>
+            {writable.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
+            <option value="__new">+ New folder…</option>
+          </select>
+        </div>
+        {creating && (
+          <div className="field">
+            <label>New folder name</label>
+            <input value={newName} onChange={e => setNewName(e.target.value)} disabled={busy} autoFocus placeholder="e.g. Grok December" />
+            {newName && <span className="muted">Will be created as “{safe || '…'}”</span>}
+          </div>
+        )}
+
+        <GroupPicker
+          folder={creating ? '' : target}
+          value={group}
+          onChange={setGroup}
+          newName={groupName}
+          onNewName={setGroupName}
+          disabled={busy}
+        />
+
+        <label className="check-row">
+          <input type="checkbox" checked={rename} onChange={e => setRename(e.target.checked)} disabled={busy} />
+          <span><b>Camera-style names</b> <span className="muted">— IMG_20261220_143022.jpg · VID_…</span></span>
+        </label>
+
+        {msg && <p className="muted">{msg}</p>}
+        {err && <p className="gm-err">{err}</p>}
+        <div className="gm-acts">
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" onClick={() => void go()} disabled={busy}>{busy ? 'Working…' : 'File them'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}

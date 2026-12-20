@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Heart, Bookmark, Trash2, Check, LayoutGrid, LayoutDashboard, Upload, ShieldCheck, LogOut,
-  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen, UserRound, FolderTree
+  Layers, Sparkles, Bell, Pencil, FolderInput, Tags, Hash, Compass, CircleHelp, Images, Lock, LockOpen, UserRound, FolderTree, Inbox
 } from 'lucide-react';
 import '../features.css';
 import './gallery-head.css';
@@ -30,6 +30,7 @@ import { UnlockSheet, MoveSheet } from './FolderSheets';
 import { BulkTagSheet, loadAllTags } from './TagSheets';
 import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
 import { GroupSheet, GroupTools } from './GroupSheets';
+import { FileInboxSheet } from './InboxSheets';
 import IntroTour from './IntroTour';
 import Account from './Account';
 import { loadClipText, packVector } from '@/lib/clip-client';
@@ -51,6 +52,7 @@ const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
 const LOCKED = 'locked:';
 const isLockedKey = (f: string | null): boolean => !!f && f.startsWith(LOCKED);
+const INBOX = 'inbox';
 
 const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Tags → Auto-tag.';
 const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Tags → Auto-tag.';
@@ -108,6 +110,8 @@ export default function GalleryPage() {
   const [pendingSignups, setPendingSignups] = useState(0);
   const [lockedTotal, setLockedTotal] = useState(0);
   const [lockGroups, setLockGroups] = useState<{ id: string; name: string; n: number }[]>([]);
+  const [inboxCount, setInboxCount] = useState(0);
+  const [fileFor, setFileFor] = useState<string[] | null>(null);
 
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
@@ -136,6 +140,7 @@ export default function GalleryPage() {
   const isSimView = isSimKey(folder);
   const isLockedView = isLockedKey(folder);
   const lockedGroup = isLockedView ? (folder as string).slice(LOCKED.length) : '';
+  const isInbox = folder === INBOX;
   const searchText = isSearch ? (folder as string).slice(SEARCH.length)
     : isSmart ? (folder as string).slice(SMART.length) : '';
   const currentTag = isTagView ? tags.find(t => t.id === (folder as string).slice(TAG.length)) || null : null;
@@ -144,7 +149,7 @@ export default function GalleryPage() {
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
   const newSinceMs = newSince ? Date.parse(newSince) : 0;
-  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView && !isLockedView;
+  const isPlainFolder = folder !== null && !isNewView && !isForYou && !favId && !isSearch && !isSmart && !isTagView && !isSimView && !isLockedView && !isInbox;
 
   const isNewItem = useCallback((it: Item) => {
     if (it.locked) return false;
@@ -342,6 +347,10 @@ export default function GalleryPage() {
 
   /* ================= admin: how much is locked ================= */
   const loadLockInfo = useCallback(() => {
+    fetch('/api/admin/inbox?count=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setInboxCount(d.total); })
+      .catch(() => {});
     fetch('/api/admin/filelocks?count=1')
       .then(r => (r.ok ? r.json() : null))
       .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setLockedTotal(d.total); })
@@ -589,6 +598,7 @@ export default function GalleryPage() {
     if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
     if (want !== null && isSimKey(want) && /^[A-Za-z0-9_-]{6,64}$/.test(want.slice(SIM.length))) return want;
     if (want !== null && isLockedKey(want)) return want;
+    if (want === INBOX) return want;
     const valid = new Set([NEW, FORYOU, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
     if (want !== null && valid.has(want)) return want;
     const first = list.find(canOpen)?.path;
@@ -664,6 +674,7 @@ export default function GalleryPage() {
       else if (isTagKey(q.folder)) { qs.set('tag', q.folder.slice(TAG.length)); url = `/api/tags/items?${qs}`; }
       else if (isSimKey(q.folder)) { qs.set('fileId', q.folder.slice(SIM.length)); url = `/api/similar?${qs}`; }
       else if (isLockedKey(q.folder)) { qs.set('items', '1'); qs.set('group', q.folder.slice(LOCKED.length)); url = `/api/admin/filelocks?${qs}`; }
+      else if (q.folder === INBOX) url = `/api/admin/inbox?${qs}`;
       else if (fid) { qs.set('list', fid); url = `/api/favorites/items?${qs}`; }
       else { if (q.folder) qs.set('folder', q.folder); url = `/api/images?${qs}`; }
 
@@ -769,6 +780,8 @@ export default function GalleryPage() {
       countReq = fetch(`/api/similar?${new URLSearchParams({ count: '1', kind, fileId: folder.slice(SIM.length) })}`);
     } else if (isLockedKey(folder)) {
       countReq = fetch(`/api/admin/filelocks?${new URLSearchParams({ items: '1', total: '1', kind, group: folder.slice(LOCKED.length) })}`);
+    } else if (folder === INBOX) {
+      countReq = fetch('/api/admin/inbox?count=1');
     } else {
       const qs = new URLSearchParams({ count: '1', kind });
       if (fid) qs.set('list', fid);
@@ -1443,6 +1456,7 @@ export default function GalleryPage() {
           newCount={newCount}
           showNew={showNewChip}
           lockedCount={isAdmin ? lockedTotal : 0}
+          inboxCount={isAdmin ? inboxCount : 0}
           onPick={pickFolder}
           onNew={() => viewNew()}
         />
@@ -1527,6 +1541,40 @@ export default function GalleryPage() {
         </div>
       )}
 
+      {isInbox && (
+        <div className="newbar">
+          <span className="nb-title"><Inbox size={15} /> Inbox</span>
+          <span className="muted">sent from Grok · only you see these</span>
+          <span style={{ marginLeft: 'auto' }} />
+          {!selecting && <button className="btn" onClick={() => setSelecting(true)} disabled={!items.length}>Select</button>}
+          {selecting && (
+            <>
+              <button className="btn btn-primary btn-ic" disabled={!selected.size} onClick={() => setFileFor([...selected])}>
+                <FolderInput size={14} /> File {selected.size || ''} them…
+              </button>
+              <button
+                className="btn btn-danger btn-ic"
+                disabled={!selected.size}
+                onClick={async () => {
+                  if (!window.confirm(`Delete ${selected.size} file${selected.size === 1 ? '' : 's'} from the inbox for good?`)) return;
+                  const r = await fetch('/api/admin/inbox', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ op: 'discard', ids: [...selected] })
+                  });
+                  const d = (await r.json().catch(() => ({}))) as { discarded?: number; error?: string };
+                  setToast(r.ok ? `Discarded ${d.discarded ?? 0}` : d.error || 'Could not discard');
+                  dropItems(new Set(selected));
+                  exitSelect();
+                  setInboxCount(c => Math.max(0, c - (d.discarded ?? 0)));
+                }}
+              >
+                <Trash2 size={14} /> Discard
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {isLockedView && (
         <div className="newbar">
           <span className="nb-title"><Lock size={15} /> Locked files</span>
@@ -1623,6 +1671,7 @@ export default function GalleryPage() {
             : isSimView ? 'No pictures close enough to this one.'
             : isTagView ? 'Nothing with this tag that you can see.'
             : isLockedView ? 'Nothing is locked here.'
+            : isInbox ? 'The inbox is empty. Send files from Grok with the script’s 📤 gallery button.'
             : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
             : `No ${noun} in this folder.`}
         </p>
@@ -1763,6 +1812,22 @@ export default function GalleryPage() {
 
       {tagFor && <BulkTagSheet ids={tagFor} onClose={() => setTagFor(null)} onDone={onTagged} />}
 
+      {fileFor && (
+        <FileInboxSheet
+          ids={fileFor}
+          folders={folders}
+          onClose={() => setFileFor(null)}
+          onDone={(n, to) => {
+            setFileFor(null);
+            dropItems(new Set(fileFor));
+            exitSelect();
+            setInboxCount(c => Math.max(0, c - n));
+            setToast(`Filed ${n} into ${to.split('/').pop() || 'the folder'}`);
+            void reloadFolders();
+          }}
+        />
+      )}
+      
       {groupFor && folder && (
         <GroupSheet
           folder={folder}

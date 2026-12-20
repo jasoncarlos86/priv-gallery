@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass,
-  ChevronLeft, ChevronRight, Hourglass
+  ChevronLeft, ChevronRight, Hourglass, Inbox
 } from 'lucide-react';
 import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Tag } from './types';
 import './scrollrow.css';
@@ -103,7 +103,7 @@ function titleOf(f: Folder): string {
 }
 
 /** Folder cards on one row; For you, New, Locked (admin), collections and tags on the next. */
-export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, onPick, onNew }: {
+export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, inboxCount, onPick, onNew }: {
   folders: Folder[];
   collections: Collection[];
   tags: Tag[];
@@ -112,6 +112,8 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
   showNew: boolean;
   /** Admin only: how many files are locked (0 hides the chip). */
   lockedCount?: number;
+  /** Admin only: files sent from Grok waiting to be filed (0 hides the chip). */
+  inboxCount?: number;
   onPick: (key: string) => void;
   onNew: () => void;
 }) {
@@ -150,6 +152,11 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
           <Compass size={13} /> For you
         </button>
+        {!!inboxCount && (
+          <button className="chip new" aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent from Grok, waiting to be filed">
+            <Inbox size={13} /> Inbox <span className="cnt">{inboxCount}</span>
+          </button>
+        )}
         {!!lockedCount && (
           <button
             className="chip"
