@@ -146,9 +146,11 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
           </button>
         )}
       </ScrollRow>
+      <details className="legacy-library" open={!!current && (current.startsWith('/') || current.startsWith('fav:'))}>
+        <summary>Original library &amp; collections</summary>
       {folders.length > 0 && (
-        <ScrollRow className="fcards" label="folders">
-          <span className="row-label">Folders:</span>
+        <ScrollRow className="fcards" label="Original library">
+          <span className="row-label">Original library</span>
           {folders.map(f => {
             const shut = !canOpen(f);
             const on = current === f.path;
@@ -179,7 +181,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         {collections.length > 0 && (
           <>
             <span className="row-sep" aria-hidden />
-            <span className="row-label">Collections:</span>
+            <span className="row-label">Legacy collections</span>
             {collections.map(c => (
               <button
                 key={c.id}
@@ -210,6 +212,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
           </>
         )}
       </ScrollRow>}
+      </details>
     </>
   );
 }

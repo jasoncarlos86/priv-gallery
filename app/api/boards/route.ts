@@ -1,0 +1,161 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { randomUUID } from 'node:crypto';
+import { getViewer, canSee } from '@/lib/users';
+import { q } from '@/lib/db';
+import { ikClient, folderOf, isTrashPath, mediaOf } from '@/lib/imagekit';
+import { allFiles } from '@/lib/library';
+import { mediaAccessFor } from '@/lib/media-access';
+import { actorFor, ensureBoardTables, ownerActive, boardSummary, ownedBoard, readBoardItems, assetDetails, boardMedia, usageFor, type Board, type Asset } from '@/lib/boards';
+import { validBoardMutation, UUID, FILE_ID, isVisibility, mayReadBoard, type BoardActor } from '@/lib/board-policy';
+import { takeRateLimit, limited } from '@/lib/rate-limit';
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+export const maxDuration=60;
+const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
+const fail=(error:string,status=400)=>json({error},status);
+const str=(x:unknown,n=100)=>typeof x==='string'?x.trim().slice(0,n):'';
+const skipOf=(x:string|null)=>Math.min(100000,Math.max(0,parseInt(x||'0',10)||0));
+async function readable(b:Board, a:BoardActor) {
+  const invited = b.visibility==='shared' && !!(await q`SELECT 1 FROM board_members WHERE board_id=${b.id}::uuid AND member_key=${a.key}`)[0];
+  return mayReadBoard(a,b,invited) && (b.owner_key===a.key || await ownerActive(b));
+}
+export async function GET(req:NextRequest) {
+  try {
+    const v=await getViewer(req); if(!v) return fail('Sign in required',401);
+    const a=actorFor(v); if(!a.writable) return fail('Boards are available to active members with saving access.',403);
+    await ensureBoardTables();
+    const p=req.nextUrl.searchParams, mode=p.get('mode')||'mine', id=p.get('id')||'', skip=skipOf(p.get('skip'));
+    if(mode==='uploads'||id){const rate=await takeRateLimit('board-media-read',a.key,90,60);if(!rate.allowed)return limited(rate.retryAfter);}
+    if(mode==='uploads'){
+      const ik=ikClient(); if(!ik)return fail('Media storage unavailable',503);
+      const rows=await q<Asset>`SELECT * FROM board_assets WHERE owner_key=${a.key} AND NOT hidden ORDER BY created_at DESC,file_id LIMIT 24 OFFSET ${skip}`;
+      const items=(await Promise.all(rows.map(async r=>{const f=await assetDetails(ik,r);return f?boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)):null}))).filter(Boolean);
+      return json({items,nextSkip:rows.length===24?skip+24:null,usage:await usageFor(a)});
+    }
+    if(id){
+      if(!UUID.test(id))return fail('Board not found',404);
+      const [b]=await q<Board>`SELECT * FROM boards WHERE id=${id}::uuid AND deleted_at IS NULL`;
+      if(!b||!(await readable(b,a)))return fail('Board not found',404);
+      const ik=ikClient(); if(!ik)return fail('Media storage unavailable',503);
+      const members=b.owner_key===a.key?await q`SELECT member_key AS key,member_name AS name FROM board_members WHERE board_id=${id}::uuid ORDER BY member_name`:[];
+      return json({board:boardSummary(b,a),members,...await readBoardItems(ik,v,a,b,skip)});
+    }
+    let list:Board[];
+    if(mode==='community') list=await q<Board>`
+      SELECT b.* FROM boards b WHERE b.visibility='community' AND NOT b.hidden AND b.deleted_at IS NULL
+      AND (b.name ILIKE ${'%'+str(p.get('q'),100)+'%'} OR b.description ILIKE ${'%'+str(p.get('q'),100)+'%'})
+      ORDER BY b.updated_at DESC,b.id LIMIT 48 OFFSET ${skip}`;
+    else if(mode==='shared')list=await q<Board>`SELECT b.* FROM boards b JOIN board_members m ON m.board_id=b.id WHERE m.member_key=${a.key} AND b.visibility='shared' AND NOT b.hidden AND b.deleted_at IS NULL ORDER BY b.updated_at DESC,b.id LIMIT 48 OFFSET ${skip}`;
+    else list=await q<Board>`SELECT * FROM boards WHERE owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT 48 OFFSET ${skip}`;
+    const visible=(await Promise.all(list.map(async b=>await readable(b,a)?b:null))).filter((b):b is Board=>!!b);
+    const covers=new Map<string,string>();
+    const ik=p.get('compact')==='1'?null:ikClient();
+    if(ik&&visible.length){
+      const first=visible.slice(0,12);
+      const preview=await q<Asset & {board_id:string;source:'personal'|'legacy';board_owner:string;visibility:Board['visibility']}>`
+        SELECT DISTINCT ON (i.board_id) i.board_id::text,i.source,i.file_id,b.owner_key AS board_owner,b.visibility,
+          a.owner_key,a.path,a.name,a.media,a.size,a.width,a.height,a.audience,a.hidden,a.created_at
+        FROM board_items i JOIN boards b ON b.id=i.board_id LEFT JOIN board_assets a ON a.file_id=i.file_id AND i.source='personal'
+        WHERE i.board_id=ANY(${first.map(b=>b.id)}::uuid[]) AND NOT b.hidden AND b.deleted_at IS NULL
+        AND ((i.source='legacy' AND b.owner_key=${a.key}) OR (i.source='personal' AND a.media='image' AND NOT a.hidden AND a.owner_key=b.owner_key
+          AND (b.owner_key=${a.key} OR (b.visibility='community' AND a.audience='community') OR (b.visibility='shared' AND a.audience IN ('shared','community') AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${a.key})))))
+        ORDER BY i.board_id,i.added_at DESC,i.file_id`;
+      const legacy=preview.some(r=>r.source==='legacy')?await mediaAccessFor(v,ik):null;
+      await Promise.all(preview.map(async r=>{
+        const f=r.source==='legacy'?await legacy?.resolve(r.file_id):await assetDetails(ik,r);
+        if(f&&mediaOf(f)==='image')covers.set(r.board_id,boardMedia(ik,f,f.name,r.source).thumb);
+      }));
+    }
+    return json({boards:visible.map(b=>({...boardSummary(b,a),cover:covers.get(b.id)||null})),nextSkip:list.length===48?skip+48:null,usage:await usageFor(a)});
+  } catch(e){console.error('[boards read]',e);return fail('Could not load boards',500);}
+}
+export async function POST(req:NextRequest){
+  if(!validBoardMutation(req.headers))return fail('Invalid request origin or format',403);
+  try{
+    const v=await getViewer(req);if(!v)return fail('Sign in required',401);
+    const a=actorFor(v);if(!a.writable)return fail('Saving access required',403);
+    await ensureBoardTables();
+    const rate=await takeRateLimit('boards-write',a.key,100,60);if(!rate.allowed)return limited(rate.retryAfter);
+    const body=await req.json().catch(()=>null) as Record<string,unknown>|null;if(!body)return fail('Invalid request');
+    const op=str(body.op),id=str(body.id),name=str(body.name),description=str(body.description,1000);
+    if(op==='create'){
+      if(!name||!isVisibility(body.visibility))return fail('Name and visibility required');
+      const bid=randomUUID();
+      const [b]=await q<Board>`INSERT INTO boards(id,owner_key,owner_name,name,description,visibility)
+        SELECT ${bid}::uuid,${a.key},${a.username},${name},${description},${body.visibility}
+        WHERE (SELECT count(*) FROM boards WHERE owner_key=${a.key} AND deleted_at IS NULL)<200 RETURNING *`;
+      return b?json({board:boardSummary(b,a)}):fail('Board limit reached',409);
+    }
+    if(op==='import_collections'){
+      // Atomic idempotent private snapshot: never delete or change existing collections.
+      const rows=await q<{id:string}>`WITH made AS (
+        INSERT INTO boards(id,owner_key,owner_name,name,visibility,legacy_list_id)
+        SELECT gen_random_uuid(),${a.key},${a.username},left(name,100),'private',id::text FROM fav_lists WHERE owner=${v.username}
+        ON CONFLICT(owner_key,legacy_list_id) DO NOTHING RETURNING id,legacy_list_id
+      ), saved AS (
+        INSERT INTO board_items(board_id,file_id,source)
+        SELECT m.id,i.file_id,'legacy' FROM made m JOIN fav_items i ON i.list_id::text=m.legacy_list_id
+        ON CONFLICT DO NOTHING RETURNING board_id
+      ) SELECT id::text FROM made`;
+      return json({imported:rows.length});
+    }
+    if(op==='import_folder'){
+      const folder=str(body.folder,1000);
+      if(!folder.startsWith('/')||isTrashPath(folder)||!canSee(v.folders,folder))return fail('Folder not accessible',403);
+      const ik=ikClient();if(!ik)return fail('Media storage unavailable',503);
+      const access=await mediaAccessFor(v,ik);
+      const files=(await allFiles(ik)).filter(f=>folderOf(f.filePath)===folder&&access.allows(f));
+      if(files.length>10000)return fail('Folder is too large for a single import');
+      const bid=randomUUID(),label=folder.split('/').filter(Boolean).pop()||'Library';
+      const [b]=await q<Board>`WITH made AS (
+        INSERT INTO boards(id,owner_key,owner_name,name,visibility)
+        SELECT ${bid}::uuid,${a.key},${a.username},${label.slice(0,100)},'private'
+        WHERE (SELECT count(*) FROM boards WHERE owner_key=${a.key} AND deleted_at IS NULL)<200 RETURNING *
+      ), saved AS (
+        INSERT INTO board_items(board_id,file_id,source)
+        SELECT made.id,x,'legacy' FROM made CROSS JOIN unnest(${files.map(f=>f.fileId)}::text[]) x
+        ON CONFLICT DO NOTHING
+      ) SELECT * FROM made`;
+      return b?json({board:boardSummary(b,a)}):fail('Board limit reached',409);
+    }
+    if(op==='asset_audience'){
+      const fileId=str(body.fileId);if(!FILE_ID.test(fileId)||!isVisibility(body.audience))return fail('Invalid media or visibility');
+      const r=await q`UPDATE board_assets SET audience=${body.audience} WHERE file_id=${fileId} AND owner_key=${a.key} AND NOT hidden RETURNING file_id`;
+      return r.length?json({ok:true}):fail('Media not found',404);
+    }
+    if(!UUID.test(id))return fail('Board not found',404);
+    if(op==='report'){
+      const [b]=await q<Board>`SELECT * FROM boards WHERE id=${id}::uuid AND deleted_at IS NULL`;
+      if(!b||!(await readable(b,a)))return fail('Board not found',404);
+      const reason=str(body.reason,500);if(!reason)return fail('Enter a reason');
+      await q`INSERT INTO board_reports(id,board_id,reporter_key,reason) VALUES(${randomUUID()}::uuid,${id}::uuid,${a.key},${reason})`;return json({ok:true});
+    }
+    if(!await ownedBoard(a,id))return fail('Board not found',404);
+    if(op==='update'){
+      if(!name||!isVisibility(body.visibility))return fail('Name and visibility required');
+      await q`UPDATE boards SET name=${name},description=${description},visibility=${body.visibility},updated_at=now() WHERE id=${id}::uuid AND owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL`;
+    }else if(op==='delete'){
+      await q`UPDATE boards SET deleted_at=now(),updated_at=now() WHERE id=${id}::uuid AND owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL`;
+    }else if(op==='add'||op==='remove'){
+      const fileId=str(body.fileId);if(!FILE_ID.test(fileId))return fail('Invalid media');
+      if(op==='remove')await q`DELETE FROM board_items WHERE board_id=${id}::uuid AND file_id=${fileId}`;
+      else {
+        let source:'personal'|'legacy'='legacy';
+        const [asset]=await q<Asset>`SELECT * FROM board_assets WHERE file_id=${fileId} AND owner_key=${a.key} AND NOT hidden`;
+        if(asset)source='personal';
+        else if(!(await (await mediaAccessFor(v)).resolve(fileId)))return fail('Media not accessible',403);
+        await q`INSERT INTO board_items(board_id,file_id,source)
+          SELECT id,${fileId},${source} FROM boards WHERE id=${id}::uuid AND owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL ON CONFLICT DO NOTHING`;
+      }
+      await q`UPDATE boards SET updated_at=now() WHERE id=${id}::uuid AND owner_key=${a.key}`;
+    }else if(op==='invite'){
+      const user=str(body.username);
+      const [member]=await q<{id:number;username:string}>`SELECT id,username FROM gallery_users WHERE lower(username)=lower(${user}) AND status='active' AND NOT restricted AND (expires_at IS NULL OR expires_at>now())`;
+      if(!member||'u:'+member.id===a.key)return fail('Active member not found',404);
+      await q`INSERT INTO board_members(board_id,member_key,member_name) VALUES(${id}::uuid,${'u:'+member.id},${member.username}) ON CONFLICT DO NOTHING`;
+    }else if(op==='uninvite'){
+      await q`DELETE FROM board_members WHERE board_id=${id}::uuid AND member_key=${str(body.member)}`;
+    }else return fail('Unknown operation');
+    return json({ok:true});
+  }catch(e){console.error('[boards write]',e);return fail('Could not update board',500);}
+}

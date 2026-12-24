@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID } from 'crypto';
+import { isPersonalPath } from './board-policy';
 import IKSdk from '@imagekit/nodejs';
 import type ImageKit from 'imagekit'; // the shape the rest of the gallery expects (types/imagekit.d.ts)
 
@@ -20,6 +21,7 @@ export type IKFile = {
   width?: number;
   height?: number;
   createdAt?: string;
+  isPrivateFile?: boolean;
 };
 
 /* ======================================================================
@@ -205,7 +207,7 @@ const under = (p: string, base: string) => p === base || p.startsWith(base + '/'
  * (The name is kept because many files already call it.)
  */
 export const isTrashPath = (p: string | undefined | null): boolean =>
-  !!p && (under(p, TRASH) || under(p, ARCHIVE) || under(p, POSTERS) || under(p, INBOX));
+  !!p && (under(p, TRASH) || under(p, ARCHIVE) || under(p, POSTERS) || under(p, INBOX) || isPersonalPath(p));
 
 /** Files sent from outside (the Grok script), waiting for the admin to file them. */
 export const isInboxPath = (p: string | undefined | null): boolean => !!p && under(p, INBOX);

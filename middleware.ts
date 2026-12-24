@@ -11,7 +11,8 @@ export async function middleware(req: NextRequest) {
     if (isApi) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     const url = req.nextUrl.clone();
     url.pathname = '/login';
-    url.searchParams.set('next', path);
+    url.search = '';
+    url.searchParams.set('next', path + req.nextUrl.search);
     return NextResponse.redirect(url);
   }
 
@@ -34,5 +35,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/gallery/:path*', '/admin/:path*', '/api/images/:path*', '/api/admin/:path*', '/api/me']
+  matcher: ['/gallery/:path*', '/admin/:path*', '/api/images/:path*', '/api/admin/:path*', '/api/me', '/api/boards/:path*']
 };

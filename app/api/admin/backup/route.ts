@@ -55,6 +55,14 @@ const READ: Record<string, () => Promise<unknown[]>> = {
   autotag_rejects: () => q`SELECT * FROM autotag_rejects LIMIT 25001`,
   inbox_items: () => q`SELECT * FROM inbox_items LIMIT 25001`,
   file_prompts: () => q`SELECT * FROM file_prompts LIMIT 25001`,
+  boards: () => q`SELECT * FROM boards LIMIT 25001`,
+  board_assets: () => q`SELECT * FROM board_assets LIMIT 25001`,
+  board_items: () => q`SELECT * FROM board_items LIMIT 25001`,
+  board_members: () => q`SELECT * FROM board_members LIMIT 25001`,
+  board_upload_usage: () => q`SELECT * FROM board_upload_usage LIMIT 25001`,
+  board_upload_sessions: () => q`SELECT * FROM board_upload_sessions LIMIT 25001`,
+  board_reports: () => q`SELECT * FROM board_reports LIMIT 25001`,
+
   file_views: () => q`SELECT * FROM file_views LIMIT 25001`,
   dwell: () => q`SELECT * FROM dwell LIMIT 25001`,
   activity_log: () => q`SELECT * FROM activity_log LIMIT 25001`,
@@ -99,7 +107,7 @@ export async function GET(req: NextRequest) {
       tables[name] = rows;
     }
     const payload: BackupPayload = {
-      app: 'priv-gallery', format: 2, createdAt: new Date().toISOString(), scope,
+      app: 'priv-gallery', format: 3, createdAt: new Date().toISOString(), scope,
       counts: Object.fromEntries(Object.entries(tables).map(([k, rows]) => [k, rows.length])),
       absent, tables
     };

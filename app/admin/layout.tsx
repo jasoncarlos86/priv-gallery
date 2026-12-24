@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, ScanSearch, ChartNoAxesCombined, Images, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, ScanSearch, ChartNoAxesCombined, Images, FolderHeart, type LucideIcon } from 'lucide-react';
 import '../features.css';
 import './admin.css';
 
@@ -12,6 +12,7 @@ type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean;
 const NAV: NavItem[] = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
   { href: '/admin/users', label: 'Users', icon: Users },
+  { href: '/admin/boards', label: 'Boards', icon: FolderHeart },
   { href: '/admin/duplicates', label: 'Duplicates', icon: ScanSearch },
   { href: '/admin/insights', label: 'Insights', icon: ChartNoAxesCombined },
   { href: '/admin/activity', label: 'Activity', icon: Activity },

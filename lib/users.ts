@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server';
+import { isPersonalPath } from './board-policy';
 import { COOKIE, readSession } from './auth';
 import { q, ensureSchema } from './db';
 import { lockStateFor, type Waiting } from './locks';
@@ -62,7 +63,7 @@ function withDeny(base: string[] | null, deny: string[]): string[] {
 export function canSee(folders: string[] | null | undefined, path: string): boolean {
   const p = path || '/';
   const root = process.env.IMAGEKIT_FOLDER || '/';
-  return isUnder(p, root) && folderAllowed(folders, p);
+  return !isPersonalPath(p) && isUnder(p, root) && folderAllowed(folders, p);
 }
 
 /* ---------- the admin lives in the USERS env var, never in the DB ---------- */

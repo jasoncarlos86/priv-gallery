@@ -16,6 +16,7 @@ import Tile from './Tile';
 import Lightbox from './Lightbox';
 import BellPanel, { type Note } from './BellPanel';
 import FolderBar, { FORYOU } from './FolderBar';
+import BoardRail from './BoardRail';
 import UploadSheet from './UploadSheet';
 import LinkSheet from './LinkSheet';
 import ReportSheet from './ReportSheet';
@@ -835,6 +836,7 @@ export default function GalleryPage() {
       details={details || view === 'list'}
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
+      onBoard={me && !restricted ? () => setSaveFor(it) : undefined}
     />
   );
 
@@ -919,6 +921,7 @@ export default function GalleryPage() {
 
       <div className={`gallery-workspace${foldersHidden ? ' rail-hidden' : ''}`}>
         {!foldersHidden && <aside className="gallery-rail" aria-label="Browse library">
+          {me && !restricted && <BoardRail folder={isPlainFolder ? folder || '/' : null}/>}
           <FolderBar folders={folders} collections={collections} tags={tags} current={folder}
             newCount={bell.newCount} showNew={bell.newCount > 0 || isNewView}
             lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : 0}

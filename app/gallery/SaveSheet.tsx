@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Heart, Bookmark } from 'lucide-react';
 import type { Item } from './types';
+import BoardSave from './boards/BoardSave';
 
 export type SaveResult = { itemId: string; removedFrom: string[] };
 type L = { id: string; name: string; n: number; has: boolean; isDefault?: boolean };
@@ -82,7 +83,9 @@ export default function SaveSheet({ item, onClose }: { item: Item; onClose: (r: 
   return (
     <div className="gm" onClick={() => { if (!busy) finish(); }}>
       <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-        <h3>Add to collections</h3>
+        <h3>Save media</h3>
+        <BoardSave fileId={item.id}/>
+        <h3 style={{marginTop:16}}>Legacy collections</h3>
         <p className="muted" style={{ margin: '-6px 0 12px' }}>Private to you. The heart button adds to Favourites in one tap.</p>
 
         {lists === null ? (

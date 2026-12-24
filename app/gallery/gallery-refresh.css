@@ -211,3 +211,12 @@
   .gallery-rail .srow-btn { display:grid; }
   .gallery-rail .srow.fl::before,.gallery-rail .srow.fr::after { display:block; }
 }
+
+.board-rail-nav{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.board-rail-nav .chip{display:flex;align-items:center;gap:8px;text-decoration:none}
+.board-rail-nav .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board-rail-nav .chip svg{flex:none}
+@media(max-width:850px){.board-rail-nav{flex-direction:row;overflow:auto;align-items:center}.board-rail-nav .row-label{flex:none}.board-rail-nav .chip{white-space:nowrap}}
+
+.legacy-library{border-top:1px solid var(--line);padding-top:7px}
+.legacy-library summary{cursor:pointer;color:#c0c9d9;font-size:12px;font-weight:650;padding:8px 5px;line-height:1.4}

@@ -1,11 +1,11 @@
 'use client';
 
-import { Heart, Play, Music, Layers, Lock, FileText } from 'lucide-react';
+import { Heart, Play, Music, Layers, Lock, FileText, BookmarkPlus } from 'lucide-react';
 import Thumb from './Thumb';
 import { fmtSize, type Item } from './types';
 import './tile.css';
 
-export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, onActivate, onFav, onPrompt }: {
+export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, onActivate, onFav, onPrompt, onBoard }: {
   it: Item;
   ratio?: number;
   selecting: boolean;
@@ -15,6 +15,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
   details?: boolean;
   onActivate: () => void;
   onFav: () => void;
+  onBoard?: () => void;
   /** Admin: open the prompt panel for this file. */
   onPrompt?: () => void;
 }) {
@@ -92,6 +93,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
           <Heart size={16} strokeWidth={2.2} fill={fav ? 'currentColor' : 'none'} />
         </button>
       )}
+      {!selecting && onBoard && <button type="button" className="tile-board" title="Save to board" aria-label="Save to board" onClick={e=>{e.stopPropagation();onBoard();}}><BookmarkPlus size={16}/></button>}
       {details && !selecting && <span className="tile-info"><strong title={it.name}>{it.name}</strong><small>{[it.media, fmtSize(it.size)].filter(Boolean).join(' · ')}</small></span>}
       {selecting && <span className="check">{selected ? '✓' : ''}</span>}
     </div>

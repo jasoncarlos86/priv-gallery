@@ -170,3 +170,7 @@ a.stat:hover { border-color: #3a3a3a; }
   .settings-group :is(button,a) { padding:6px; }
   .duplicate-summary > div { padding:9px; }
 }
+
+.board-admin-row{display:flex;align-items:center;gap:10px;border-bottom:1px solid #303947;padding:12px 0;flex-wrap:wrap}
+.board-admin-row>div{flex:1;min-width:180px;display:grid;gap:5px;overflow-wrap:anywhere}.board-admin-row small{color:#a9b3c2;font-size:12px}
+.adm .tab[aria-pressed=true]{background:#293650;color:#dce6ff;border-color:#52668f}

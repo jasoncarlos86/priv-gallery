@@ -46,3 +46,6 @@
 .cell .tile-activate:focus-visible { outline: 3px solid #b5c7ff; outline-offset: -3px; }
 .cell.with-details .badge-v { bottom: 51px; }
 .cell .tile-fav, .cell .t-prompt { z-index: 3; }
+.cell .tile-board{position:absolute;right:6px;top:44px;z-index:3;display:grid;place-items:center;width:31px;height:31px;border-radius:9px;border:1px solid #ffffff30;background:#111923c9;color:#fff;cursor:pointer;opacity:0;transition:opacity .15s}
+.cell:hover .tile-board,.cell:focus-within .tile-board{opacity:1}
+@media(hover:none){.cell .tile-board{opacity:1}}
