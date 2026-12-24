@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
-import { getViewer, canSee } from '@/lib/users';
-import { ikClient, ikx, mediaOf, isTrashPath, folderOf, type IKFile } from '@/lib/imagekit';
+import { getViewer } from '@/lib/users';
+import { mediaAccessFor } from '@/lib/media-access';
+import { ikClient, mediaOf } from '@/lib/imagekit';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -31,16 +32,8 @@ export async function POST(req: NextRequest) {
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
 
-    // the file must exist and sit in a folder this person can actually see
-    let d: IKFile;
-    try {
-      d = (await ikx(ik).getFileDetails(fileId)) as IKFile;
-    } catch {
-      return fail('File not found', 404);
-    }
-    if (!d?.filePath || isTrashPath(d.filePath) || !canSee(viewer.folders ?? null, folderOf(d.filePath))) {
-      return fail('File not found', 404);
-    }
+    const d = await (await mediaAccessFor(viewer, ik)).resolve(fileId);
+    if (!d) return fail('File not found', 404);
 
     await ensureSchema();
     const recent = await q<{ n: number }>`

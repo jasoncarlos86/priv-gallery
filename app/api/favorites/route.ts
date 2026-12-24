@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
-import { getViewer, canSee } from '@/lib/users';
-import { ikClient, ikx, mediaOf, isTrashPath, folderOf, urlsFor, dim, errMsg, type IKFile, type Media } from '@/lib/imagekit';
+import { getViewer } from '@/lib/users';
+import { mediaAccessFor } from '@/lib/media-access';
+import { pool } from '@/lib/walk';
+import { ikClient, mediaOf, urlsFor, dim, type IKFile } from '@/lib/imagekit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,21 +16,6 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 type ListRow = { id: string; name: string; n: number; has: boolean | null; is_default: boolean; cover: unknown };
-
-async function verifyFile(fileId: string, folders: string[] | null): Promise<IKFile | { error: string }> {
-  const ik = ikClient();
-  if (!ik) return { error: 'ImageKit keys are not configured' };
-  let d: IKFile;
-  try {
-    d = (await ikx(ik).getFileDetails(fileId)) as IKFile;
-  } catch (e) {
-    return { error: `File not found (${errMsg(e)})` };
-  }
-  if (!d?.filePath || isTrashPath(d.filePath) || !canSee(folders, folderOf(d.filePath))) {
-    return { error: 'File not found' };
-  }
-  return d;
-}
 
 async function insertItem(listId: string, fileId: string, d: IKFile) {
   await q`
@@ -83,7 +70,7 @@ export async function GET(req: NextRequest) {
       SELECT l.id::text AS id, l.name, l.is_default,
              count(i.file_id) FILTER (WHERE t.file_id IS NULL)::int AS n,
              bool_or(i.file_id = ${fileId}) AS has,
-             (SELECT json_build_object('p', i2.file_path, 'm', i2.media)
+             (SELECT json_build_object('id', i2.file_id)
                 FROM fav_items i2
                 LEFT JOIN trash t2 ON t2.file_id = i2.file_id
                WHERE i2.list_id = l.id AND t2.file_id IS NULL
@@ -97,10 +84,13 @@ export async function GET(req: NextRequest) {
        ORDER BY l.is_default DESC, l.created_at`;
 
     const ik = ikClient();
-    const lists = rows.map(r => {
-      const c = (typeof r.cover === 'string' ? JSON.parse(r.cover) : r.cover) as { p?: string; m?: string } | null;
-      const thumb = ik && c?.p ? urlsFor(ik, c.p, ((c.m as Media) || 'image')).thumb : '';
-      return { id: r.id, name: r.name, n: r.n, has: !!r.has, isDefault: !!r.is_default, thumb };
+    const access = await mediaAccessFor(v, ik);
+    const lists: Array<{ id: string; name: string; n: number; has: boolean; isDefault: boolean; thumb: string }> = [];
+    await pool(rows.map((row, index) => ({ row, index })), 4, async ({ row: r, index }) => {
+      const c = (typeof r.cover === 'string' ? JSON.parse(r.cover) : r.cover) as { id?: string } | null;
+      const file = ik && c?.id ? await access.resolve(c.id) : null;
+      const thumb = ik && file ? urlsFor(ik, file.filePath, mediaOf(file)).thumb : '';
+      lists[index] = { id: r.id, name: r.name, n: r.n, has: !!r.has, isDefault: !!r.is_default, thumb };
     });
 
     return NextResponse.json({ lists }, noStore);
@@ -117,7 +107,6 @@ export async function POST(req: NextRequest) {
     if (!process.env.DATABASE_URL) return fail('Collections need the database', 500);
     await ensureSchema();
     const owner = v.username;
-    const folders = v.folders ?? null;
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
@@ -145,8 +134,8 @@ export async function POST(req: NextRequest) {
       const c = await q<{ n: number }>`SELECT count(*)::int AS n FROM fav_items WHERE list_id = ${list.id}::bigint`;
       if ((c[0]?.n ?? 0) >= MAX_ITEMS) return fail(`Favourites can hold up to ${MAX_ITEMS} files`);
 
-      const d = await verifyFile(fileId, folders);
-      if ('error' in d) return fail(d.error, 404);
+      const d = await (await mediaAccessFor(v)).resolve(fileId);
+      if (!d) return fail('File not found', 404);
       await insertItem(list.id, fileId, d);
       return NextResponse.json({ saved: true, listId: list.id, created: list.created }, noStore);
     }
@@ -196,8 +185,8 @@ export async function POST(req: NextRequest) {
       const c = await q<{ n: number }>`SELECT count(*)::int AS n FROM fav_items WHERE list_id = ${listId}::bigint`;
       if ((c[0]?.n ?? 0) >= MAX_ITEMS) return fail(`A collection can hold up to ${MAX_ITEMS} files`);
 
-      const d = await verifyFile(fileId, folders);
-      if ('error' in d) return fail(d.error, 404);
+      const d = await (await mediaAccessFor(v)).resolve(fileId);
+      if (!d) return fail('File not found', 404);
       await insertItem(listId, fileId, d);
       return NextResponse.json({ ok: true }, noStore);
     }

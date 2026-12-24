@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
+import { mediaAccessFor } from '@/lib/media-access';
+import { lockedIdsFor } from '@/lib/filelocks';
 import { ikClient, ikx, mediaOf, folderOf, isTrashPath, dim, errMsg, type IKFile } from '@/lib/imagekit';
 import { ensureTagTables, cleanTag } from '@/lib/tags';
 import { ensureArchiveTables } from '@/lib/archive';
@@ -30,6 +32,7 @@ export async function GET(req: NextRequest) {
     const fileId = sp.get('fileId') || '';
     if (fileId) {
       if (!ID_RE.test(fileId)) return fail('Bad file');
+      if (!(await (await mediaAccessFor(v)).resolve(fileId))) return fail('File not found', 404);
       const rows = await q<{ id: string; name: string; source: string }>`
         SELECT t.id::text AS id, t.name, ft.source
           FROM file_tags ft JOIN tags t ON t.id = ft.tag_id
@@ -39,8 +42,8 @@ export async function GET(req: NextRequest) {
     }
 
     /* every tag, counted over the files this viewer may open */
-    const rows = await q<{ id: string; name: string; file_path: string | null }>`
-      SELECT t.id::text AS id, t.name, ft.file_path
+    const rows = await q<{ id: string; name: string; file_path: string | null; file_id: string | null }>`
+      SELECT t.id::text AS id, t.name, ft.file_path, ft.file_id
         FROM tags t
         LEFT JOIN file_tags ft ON ft.tag_id = t.id
         LEFT JOIN trash tr ON tr.file_id = ft.file_id
@@ -48,10 +51,11 @@ export async function GET(req: NextRequest) {
        WHERE tr.file_id IS NULL AND a.file_id IS NULL
        ORDER BY t.name`;
     const folders = v.folders ?? null;
+    const locked = await lockedIdsFor(v);
     const byId = new Map<string, { id: string; name: string; n: number }>();
     for (const r of rows) {
       const t = byId.get(r.id) ?? { id: r.id, name: r.name, n: 0 };
-      if (r.file_path && !isTrashPath(r.file_path) && canSee(folders, folderOf(r.file_path))) t.n++;
+      if (r.file_id && !locked.has(r.file_id) && r.file_path && !isTrashPath(r.file_path) && canSee(folders, folderOf(r.file_path))) t.n++;
       byId.set(r.id, t);
     }
     const tags = [...byId.values()].filter(t => v.role === 'admin' || t.n > 0);

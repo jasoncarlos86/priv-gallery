@@ -2,12 +2,15 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer, canSee, type Viewer } from '@/lib/users';
 import {
-  ikClient, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, folderOf, dim, type IKFile
+  ikClient, mediaOf, urlsFor, signedUrl, posterPath, cleanPath, isTrashPath, folderOf, dim, type IKFile
 } from '@/lib/imagekit';
 import { getCachedCount, setCachedCount } from '@/lib/counts';
 import { versionInfo } from '@/lib/versions';
 import { allLocks, upcoming, under, type Waiting } from '@/lib/locks';
-import { coversFor } from '@/lib/covers';
+import { coversFor, type Cover } from '@/lib/covers';
+import { mediaAccessFor } from '@/lib/media-access';
+import { isUnder } from '@/lib/access-policy';
+import { pool } from '@/lib/walk';
 import { recentFolders, forgetFolders, recentMissing } from '@/lib/recent';
 import { lockShaper } from '@/lib/filelocks';
 import { CORNER } from '@/lib/corner';
@@ -121,19 +124,38 @@ export async function GET(req: NextRequest) {
 
       // closed folders get no cover — a picture from inside would give it away
       const openPaths = list.filter(f => f.open).map(f => f.path);
-      const covers = await coversFor(ik, openPaths).catch(() => new Map<string, string | null>());
+      const covers = await coversFor(ik, openPaths).catch(() => new Map<string, Cover | null>());
       const counts = await Promise.all(
         list.map(f => (f.open ? getCachedCount(`${f.path}|all`).catch(() => null) : Promise.resolve(null)))
       );
 
-      const out = list.map((f, i) => {
-        const c = covers.get(f.path);
-        return {
-          ...f,
-          cover: c ? signedUrl(ik, c, [{ width: '120', height: '120', focus: 'auto' }]) : '',
-          count: counts[i] ?? null
-        };
+      // Old cover rows stored only the delivery path. Recover their asset identity
+      // once from the library index, and then verify the live file before signing.
+      const legacy = new Map<string, string>();
+      if ([...covers.values()].some(c => c && !c.fileId)) {
+        for (const file of await allFiles(ik).catch(() => [])) {
+          legacy.set(mediaOf(file) === 'video' ? posterPath(file.filePath) : file.filePath, file.fileId);
+        }
+      }
+      const access = await mediaAccessFor(viewer, ik);
+      const safeCovers = new Map<string, string>();
+      await pool(openPaths, 4, async path => {
+        const cover = covers.get(path);
+        const id = cover && (cover.fileId || legacy.get(cover.path));
+        if (!id) return;
+        const file = await access.resolve(id);
+        if (!file || !isUnder(folderOf(file.filePath), path)) return;
+        const media = mediaOf(file);
+        if (media !== 'image' && media !== 'video') return;
+        const currentPath = media === 'video' ? posterPath(file.filePath) : file.filePath;
+        safeCovers.set(path, signedUrl(ik, currentPath, [{ width: '120', height: '120', focus: 'auto' }]));
       });
+
+      const out = list.map((f, i) => ({
+        ...f,
+        cover: safeCovers.get(f.path) ?? '',
+        count: counts[i] ?? null
+      }));
       return NextResponse.json({ folders: out }, noStore);
     } catch (e) {
       console.error('[imagekit folders]', e instanceof Error ? e.message : e);
@@ -142,7 +164,7 @@ export async function GET(req: NextRequest) {
   }
 
   const asked = cleanPath(searchParams.get('folder') || '');
-  const folder = asked && asked.startsWith(root) && !isTrashPath(asked) ? asked : root;
+  const folder = asked && isUnder(asked, root) && !isTrashPath(asked) ? asked : root;
 
   if (!canSee(folders, folder || '/')) {
     const isLocked = lockedOut.some(l => under(folder || '/', l));

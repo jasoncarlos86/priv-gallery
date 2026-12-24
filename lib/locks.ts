@@ -1,5 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { q, ensureSchema } from './db';
+import { isUnder } from './access-policy';
 
 export const MAX_FAILS = 5;
 export const FAIL_WINDOW_MIN = 15;
@@ -63,7 +64,7 @@ export function codeMatches(code: string, salt: string, hash: string): boolean {
   return want.length === got.length && timingSafeEqual(got, want);
 }
 
-export const under = (p: string, base: string) => p === base || p.startsWith(base + '/');
+export const under = isUnder;
 
 /** Scheduled folders that haven't opened yet. */
 export async function upcoming(): Promise<Waiting[]> {

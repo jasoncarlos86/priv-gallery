@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
-import { getViewer, canSee } from '@/lib/users';
-import { ikClient, ikx, mediaOf, folderOf, isTrashPath, type IKFile } from '@/lib/imagekit';
+import { getViewer } from '@/lib/users';
+import { mediaAccessFor } from '@/lib/media-access';
+import { ikClient, mediaOf } from '@/lib/imagekit';
 import { ensureShareTable, newToken, SHARE_MINUTES } from '@/lib/shares';
-import { lockedIdsFor } from '@/lib/filelocks';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -29,12 +29,8 @@ export async function POST(req: NextRequest) {
 
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
-    const d = (await ikx(ik).getFileDetails(fileId).catch(() => null)) as IKFile | null;
-    if (!d?.filePath || isTrashPath(d.filePath) || !canSee(v.folders ?? null, folderOf(d.filePath))) {
-      return fail('File not found', 404);
-    }
-
-    if ((await lockedIdsFor(v)).has(fileId)) return fail('This file is locked', 403);
+    const d = await (await mediaAccessFor(v, ik)).resolve(fileId);
+    if (!d) return fail('File not found', 404);
 
     await ensureShareTable();
     const token = newToken();

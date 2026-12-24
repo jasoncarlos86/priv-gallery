@@ -6,6 +6,7 @@ import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
 import { ensureEmbedTable, currentModel } from '@/lib/embeds';
 import { lockShaper } from '@/lib/filelocks';
+import { mediaAccessFor } from '@/lib/media-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
     const sp = new URL(req.url).searchParams;
     const fileId = sp.get('fileId') || '';
     if (!ID_RE.test(fileId)) return fail('Bad file');
+    if (!(await (await mediaAccessFor(v, ik)).resolve(fileId))) return fail('File not found', 404);
     const model = await currentModel();
 
     const rows = await q<{ file_id: string; sim: number | string }>`

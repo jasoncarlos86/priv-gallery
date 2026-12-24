@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
-import { getViewer, canSee } from '@/lib/users';
-import { ikClient, urlsFor, folderOf, isTrashPath, type Media } from '@/lib/imagekit';
+import { getViewer } from '@/lib/users';
+import { mediaAccessFor } from '@/lib/media-access';
+import { pool } from '@/lib/walk';
+import { ikClient, urlsFor, folderOf, mediaOf, type IKFile } from '@/lib/imagekit';
 import { ensureEngageTables } from '@/lib/engage';
-import { lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,29 +33,31 @@ export async function GET(req: NextRequest) {
 
     if (Math.random() < 0.02) await q`DELETE FROM notifications WHERE created_at < now() - interval '60 days'`;
 
-    const folders = v.folders ?? null;
     const ik = ikClient();
-    const lockIt = ik ? await lockShaper(ik, v) : null;
-    const visible = rows.filter(r =>
-      r.file_path && !isTrashPath(r.file_path) && canSee(folders, folderOf(r.file_path))
-    );
+    if (!ik) return NextResponse.json({ unread: 0, items: [] }, noStore);
+    const access = await mediaAccessFor(v, ik);
+    const byId = new Map<string, IKFile>();
+    const ids = [...new Set(rows.map(r => r.file_id).filter((id): id is string => !!id))];
+    await pool(ids, 4, async id => {
+      const file = await access.resolve(id);
+      if (file) byId.set(id, file);
+    });
 
-    const items = visible.map(r => {
-      const media = (['image', 'video', 'audio', 'other'].includes(r.media || '') ? r.media : 'other') as Media;
-      return {
+    const items = rows.flatMap(r => {
+      const file = r.file_id ? byId.get(r.file_id) : undefined;
+      if (!file) return [];
+      return [{
         id: r.id,
         kind: r.kind === 'reply' ? 'reply' : 'mention',
         actor: r.actor || 'someone',
-        fileId: r.file_id,
-        folder: folderOf(r.file_path as string),
-        name: (r.file_path as string).split('/').pop() || '',
-        thumb: ik && lockIt
-          ? lockIt({ id: r.file_id as string, name: '', media, thumb: urlsFor(ik, r.file_path as string, media).thumb, view: '', original: '' }, r.file_path as string).thumb
-          : '',
+        fileId: file.fileId,
+        folder: folderOf(file.filePath),
+        name: file.name,
+        thumb: urlsFor(ik, file.filePath, mediaOf(file)).thumb,
         snippet: r.snippet || '',
         at: new Date(r.created_at).toISOString(),
         read: !!r.read_at
-      };
+      }];
     });
 
     return NextResponse.json({ unread: items.filter(i => !i.read).length, items }, noStore);

@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
-import { getViewer, canSee } from '@/lib/users';
-import { ikClient, ikx, mediaOf, isTrashPath, folderOf, errMsg, type IKFile } from '@/lib/imagekit';
+import { getViewer } from '@/lib/users';
+import { mediaAccessFor } from '@/lib/media-access';
+import { mediaOf, errMsg } from '@/lib/imagekit';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
 import { notifyComment, adminNames } from '@/lib/notify';
 import { logEvent } from '@/lib/log';
@@ -16,19 +17,6 @@ const RATE_WINDOW_MIN = 10;
 const RATE_MAX = 30;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
-
-/** The file, if it exists, isn't in the trash, and this viewer may see it. */
-async function visibleFile(fileId: string, folders: string[] | null): Promise<IKFile | null> {
-  const ik = ikClient();
-  if (!ik) return null;
-  try {
-    const d = (await ikx(ik).getFileDetails(fileId)) as IKFile;
-    if (!d?.filePath || isTrashPath(d.filePath) || !canSee(folders, folderOf(d.filePath))) return null;
-    return d;
-  } catch {
-    return null;
-  }
-}
 
 type CRow = { id: string; username: string; body: string; created_at: string | Date; parent_id: string | null };
 const toComment = (c: CRow, me: string) => ({
@@ -64,7 +52,7 @@ export async function GET(req: NextRequest) {
     if (!ID_RE.test(fileId)) return fail('Bad file');
 
     // people limited to some folders only see comments on files they're allowed to see
-    if (v.folders && !(await visibleFile(fileId, v.folders))) return fail('File not found', 404);
+    if (!(await (await mediaAccessFor(v)).resolve(fileId))) return fail('File not found', 404);
 
     const comments = await q<CRow>`
       SELECT id::text AS id, username, body, created_at, parent_id::text AS parent_id
@@ -103,7 +91,7 @@ export async function POST(req: NextRequest) {
       const fileId = String(body?.fileId ?? '');
       if (!ID_RE.test(fileId)) return fail('Bad file');
       if (body?.on === true) {
-        const d = await visibleFile(fileId, v.folders ?? null);
+        const d = await (await mediaAccessFor(v)).resolve(fileId);
         if (!d) return fail('File not found', 404);
         await q`
           INSERT INTO dislikes (username, file_id, folder, media)
@@ -131,7 +119,7 @@ export async function POST(req: NextRequest) {
          WHERE username = ${v.username} AND created_at > now() - make_interval(mins => ${RATE_WINDOW_MIN}::int)`;
       if ((recent?.n ?? 0) >= RATE_MAX) return fail('Too many comments — try again in a few minutes', 429);
 
-      const d = await visibleFile(fileId, v.folders ?? null);
+      const d = await (await mediaAccessFor(v)).resolve(fileId);
       if (!d) return fail('File not found', 404);
 
       // replies hang off the first comment of the thread; the person answered still gets told

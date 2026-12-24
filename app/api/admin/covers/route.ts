@@ -72,8 +72,8 @@ export async function POST(req: NextRequest) {
 
     if (body?.op === 'pin') {
       await q`
-        INSERT INTO folder_covers (path, file_path, pinned, at) VALUES (${f.top}, ${f.coverPath}, true, now())
-        ON CONFLICT (path) DO UPDATE SET file_path = EXCLUDED.file_path, pinned = true, at = now()`;
+        INSERT INTO folder_covers (path, file_path, file_id, pinned, at) VALUES (${f.top}, ${f.coverPath}, ${fileId}, true, now())
+        ON CONFLICT (path) DO UPDATE SET file_path = EXCLUDED.file_path, file_id = EXCLUDED.file_id, pinned = true, at = now()`;
       await logEvent({ actor: v.username, action: 'folder_cover', target: name, ip: clientIp(req), detail: 'chosen' });
       return NextResponse.json({ ok: true, pinned: true }, noStore);
     }

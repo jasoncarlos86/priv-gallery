@@ -17,6 +17,7 @@ export async function ensureCoverTable() {
     )`;
   // pinned: the admin chose this cover — never replaced automatically
   await q`ALTER TABLE folder_covers ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT false`;
+  await q`ALTER TABLE folder_covers ADD COLUMN IF NOT EXISTS file_id TEXT`;
   ready = true;
 }
 
@@ -25,13 +26,15 @@ export async function ensureCoverTable() {
  * Otherwise a random one of its newest 100 images, kept for FRESH_HOURS;
  * a folder with only videos uses the newest video's thumbnail.
  */
-export async function coversFor(ik: ImageKit, paths: string[]): Promise<Map<string, string | null>> {
-  const out = new Map<string, string | null>();
+export type Cover = { path: string; fileId: string | null };
+
+export async function coversFor(ik: ImageKit, paths: string[]): Promise<Map<string, Cover | null>> {
+  const out = new Map<string, Cover | null>();
   if (!paths.length || !process.env.DATABASE_URL) return out;
   await ensureCoverTable();
 
-  const rows = await q<{ path: string; file_path: string | null; pinned: boolean; fresh: boolean }>`
-    SELECT path, file_path, pinned, (at > now() - make_interval(hours => ${FRESH_HOURS}::int)) AS fresh
+  const rows = await q<{ path: string; file_path: string | null; file_id: string | null; pinned: boolean; fresh: boolean }>`
+    SELECT path, file_path, file_id, pinned, (at > now() - make_interval(hours => ${FRESH_HOURS}::int)) AS fresh
       FROM folder_covers WHERE path = ANY(${paths}::text[])`;
   const have = new Map(rows.map(r => [r.path, r]));
 
@@ -48,19 +51,22 @@ export async function coversFor(ik: ImageKit, paths: string[]): Promise<Map<stri
       const files = batch.filter(f => f.type !== 'folder');
       const images = files.filter(f => mediaOf(f) === 'image');
       const firstVideo = files.find(f => mediaOf(f) === 'video');
-      const pick = images.length
-        ? images[Math.floor(Math.random() * images.length)].filePath
-        : firstVideo ? posterPath(firstVideo.filePath) : null;
+      const source = images.length ? images[Math.floor(Math.random() * images.length)] : firstVideo;
+      const pick = source ? (mediaOf(source) === 'video' ? posterPath(source.filePath) : source.filePath) : null;
+      const fileId = source?.fileId ?? null;
       await q`
-        INSERT INTO folder_covers (path, file_path, at) VALUES (${p}, ${pick}, now())
-        ON CONFLICT (path) DO UPDATE SET file_path = EXCLUDED.file_path, at = now()
+        INSERT INTO folder_covers (path, file_path, file_id, at) VALUES (${p}, ${pick}, ${fileId}, now())
+        ON CONFLICT (path) DO UPDATE SET file_path = EXCLUDED.file_path, file_id = EXCLUDED.file_id, at = now()
          WHERE NOT folder_covers.pinned`;
-      have.set(p, { path: p, file_path: pick, pinned: false, fresh: true });
+      have.set(p, { path: p, file_path: pick, file_id: fileId, pinned: false, fresh: true });
     } catch {
       // keep whatever we had
     }
   });
 
-  for (const p of paths) out.set(p, have.get(p)?.file_path ?? null);
+  for (const p of paths) {
+    const row = have.get(p);
+    out.set(p, row?.file_path ? { path: row.file_path, fileId: row.file_id } : null);
+  }
   return out;
 }

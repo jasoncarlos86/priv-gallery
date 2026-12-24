@@ -5,6 +5,7 @@ import { ikClient, ikx, mediaOf, urlsFor, isTrashPath, folderOf, dim, errMsg, ty
 import { detachVersion, setPrimary } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
 import { lockShaper } from '@/lib/filelocks';
+import { mediaAccessFor } from '@/lib/media-access';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -24,6 +25,7 @@ export async function GET(req: NextRequest) {
 
     const fileId = new URL(req.url).searchParams.get('fileId') || '';
     if (!ID_RE.test(fileId)) return fail('Bad file');
+    if (!(await (await mediaAccessFor(v)).resolve(fileId))) return fail('File not found', 404);
     await ensureSchema();
 
     const g = await q<{ group_id: string }>`SELECT group_id FROM versions WHERE file_id = ${fileId}`;

@@ -3,6 +3,7 @@ import { COOKIE, readSession } from './auth';
 import { q, ensureSchema } from './db';
 import { lockStateFor, type Waiting } from './locks';
 import { signupSettings } from './settings';
+import { parseFolderAccess, folderAllowed, isUnder } from './access-policy';
 
 export type UserRow = {
   id: number;
@@ -43,23 +44,13 @@ const toIso = (v: unknown): string | null =>
   v == null ? null : new Date(v as string).toISOString();
 
 /* ---------- folder access ---------- */
-export function parseFolders(v: unknown): string[] | null {
-  if (v == null || v === '') return null;
-  try {
-    const a = JSON.parse(String(v));
-    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : null;
-  } catch {
-    return null;
-  }
-}
+export const parseFolders = parseFolderAccess;
 
 /**
  * An access list that can also say "everything" and "except these".
  * Plain arrays and null keep working exactly as before.
  */
 type Access = string[] & { all?: boolean; deny?: string[] };
-
-const under = (p: string, f: string) => p === f || p.startsWith(f + '/');
 
 function withDeny(base: string[] | null, deny: string[]): string[] {
   const a = (base ? [...base] : []) as Access;
@@ -70,10 +61,8 @@ function withDeny(base: string[] | null, deny: string[]): string[] {
 
 export function canSee(folders: string[] | null | undefined, path: string): boolean {
   const p = path || '/';
-  const a = folders as Access | null | undefined;
-  if (a?.deny?.some(d => under(p, d))) return false;
-  if (!a || a.all) return true;
-  return a.some(f => under(p, f));
+  const root = process.env.IMAGEKIT_FOLDER || '/';
+  return isUnder(p, root) && folderAllowed(folders, p);
 }
 
 /* ---------- the admin lives in the USERS env var, never in the DB ---------- */
