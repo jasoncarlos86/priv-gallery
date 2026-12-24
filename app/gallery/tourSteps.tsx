@@ -46,6 +46,7 @@ export function galleryTour(me: Me, items: Item[]): TourStep[] {
     { id: 'theme', target: '[data-tour="theme"]', live: true, title: 'Light table or darkroom', body: <p>Go ahead, press it. The gallery remembers your choice, and Auto (in your menu) follows your device.</p> },
     { id: 'you', target: '[data-tour="you"]', title: 'Your menu', body: <p>Your password, your devices, light and dark, and signing out.</p> },
     ...(admin ? [
+      { id: 'inbox', target: '[data-tour="inbox"]', title: 'Your inbox', body: <p>What you send from Grok or X waits here, and only you see it. Select the files, then <b>File them</b> into a folder.</p> },
       { id: 'manage', target: '[data-tour="manage"]', title: 'Look after the pictures', body: <p><b>Select</b> moves, tags, locks or trashes many files at once. Inside a folder you also get <b><Upload size={16} /> Upload</b>.</p> },
       { id: 'admin', target: '[data-tour="admin"]', title: 'Run the gallery', body: <p>Members, reports, duplicates, backups and a health check. It has a short tour of its own.</p> }
     ] satisfies TourStep[] : []),

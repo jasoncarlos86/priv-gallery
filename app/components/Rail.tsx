@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import {
-  Bell, CircleHelp, Compass, FolderHeart, FolderPlus, Home, Keyboard, LogOut, Plus, Route, ShieldCheck, ImageUp, UserRound, UploadCloud
+  Bell, CircleHelp, Inbox, Compass, FolderHeart, FolderPlus, Home, Keyboard, LogOut, Plus, Route, ShieldCheck, ImageUp, UserRound, UploadCloud
 } from 'lucide-react';
 import Mark from './Mark';
 import ThemeSwitch, { ThemePicker } from './ThemeSwitch';
@@ -12,7 +12,7 @@ import Shortcuts from './Shortcuts';
 import './rail.css';
 
 export type RailMe = { username: string; role: 'admin' | 'user'; restricted?: boolean };
-type Spot = 'home' | 'explore' | 'boards' | 'activity' | 'profile';
+type Spot = 'home' | 'inbox' | 'explore' | 'boards' | 'activity' | 'profile';
 
 export async function signOut() {
   try { sessionStorage.removeItem('g.scroll'); } catch {}
@@ -30,6 +30,8 @@ export default function Rail(p: {
   me?: RailMe | null;
   bell?: { open: boolean; count: number; title: string; onClick: () => void };
   adminDot?: number;
+  /** Admin: what was sent in and waits to be filed. Pages without this ask for the number themselves. */
+  inbox?: { count: number; onOpen: () => void };
   adminHref?: string;
   /** Admin, inside a folder: upload straight into it. */
   onUpload?: () => void;
@@ -41,6 +43,7 @@ export default function Rail(p: {
   const [keys, setKeys] = useState(false);
   const me = p.me !== undefined ? p.me : mine;
   const own = p.me === undefined;
+  const [waiting, setWaiting] = useState(0);
 
   useEffect(() => {
     if (!own) return;
@@ -58,6 +61,14 @@ export default function Rail(p: {
   }, []);
 
   const admin = me?.role === 'admin';
+  const askInbox = admin && !p.inbox;
+  useEffect(() => {
+    if (!askInbox) return;
+    fetch('/api/admin/inbox?count=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then((d: { total?: number } | null) => setWaiting(d?.total ?? 0)).catch(() => {});
+  }, [askInbox]);
+  const sentIn = p.inbox ? p.inbox.count : waiting;
+  const badge = sentIn > 0 && <span className="dot">{sentIn > 99 ? '99+' : sentIn}</span>;
+  const inboxLabel = `Inbox, ${sentIn ? `${sentIn} waiting` : 'empty'}`;
   const saver = !!me && !me.restricted; // view-only accounts can't make boards
   const leave = p.onSignOut ?? (() => void signOut());
 
@@ -102,6 +113,7 @@ export default function Rail(p: {
         <Menu.Content className="menu" side={side} align="end" sideOffset={10} collisionPadding={12}>
           <Menu.Label className="menu-label">{me?.username}</Menu.Label>
           <Menu.Item className="menu-item" asChild><Link href="/gallery/profile"><UserRound size={20} /> Account and security</Link></Menu.Item>
+          {admin && <Menu.Item className="menu-item" asChild><a href="/gallery?f=inbox"><Inbox size={20} /> Inbox {badge}</a></Menu.Item>}
           {admin && <Menu.Item className="menu-item" asChild><Link href={p.adminHref || '/admin'}><ShieldCheck size={20} /> Admin {!!p.adminDot && <span className="dot">{p.adminDot}</span>}</Link></Menu.Item>}
           {withHelp && helpItems}
           <div className="menu-sep" />
@@ -128,6 +140,13 @@ export default function Rail(p: {
         {places}
         {saver && <Tip tip="Create">{create('right')}</Tip>}
         <Tip tip="Notifications">{bell}</Tip>
+        {admin && (
+          <Tip tip="Inbox">
+            {p.inbox
+              ? <button type="button" className="icon-btn" data-tour="inbox" onClick={p.inbox.onOpen} aria-label={inboxLabel} aria-current={p.spot === 'inbox' ? 'page' : undefined}><Inbox size={23} />{badge}</button>
+              : <a className="icon-btn" href="/gallery?f=inbox" aria-label={inboxLabel}><Inbox size={23} />{badge}</a>}
+          </Tip>
+        )}
         <span className="rail-gap" />
         <Tip tip="Light or dark"><ThemeSwitch /></Tip>
         <Menu.Root>

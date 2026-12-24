@@ -67,7 +67,7 @@ export default function ViewBars(p: {
       {p.isInbox && (
         <div className="newbar">
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          <span className="muted">sent in from outside · only you see these</span>
+          <span className="muted">only you see these · select files, then File them into a folder</span>
           <span className="push" />
           {!p.selecting && <button className="btn" onClick={p.onStartSelect} disabled={!p.itemsCount}>Select</button>}
           {p.selecting && (

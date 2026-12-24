@@ -28,7 +28,7 @@ const GROUPS: Group[] = [
   { key: 'folders', label: 'Library', sections: [
     { key: 'folders', label: 'Folders', render: () => <FoldersPanel /> },
     { key: 'thumbnails', label: 'Video thumbnails', render: () => <PostersPanel /> },
-    { key: 'inbox', label: 'Grok inbox', render: () => <InboxPanel /> }
+    { key: 'inbox', label: 'Inbox key (Grok and X)', render: () => <InboxPanel /> }
   ] },
   { key: 'tags', label: 'Discovery', sections: [
     { key: 'tags', label: 'Tags', render: () => <TagsPanel /> },

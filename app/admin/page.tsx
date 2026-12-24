@@ -121,7 +121,7 @@ export default function DashboardPage() {
       )}
 
       <nav className="admin-shortcuts" aria-label="Common tasks" data-tour="shortcuts">
-        <Link href="/admin/settings?tab=folders&sub=inbox"><strong>Inbox</strong><span>File what was sent in</span></Link>
+        <Link href="/gallery?f=inbox"><strong>Inbox</strong><span>File what was sent in</span></Link>
         <Link href="/admin/duplicates"><strong>Duplicates</strong><span>Clear out copies</span></Link>
         <Link href="/admin/settings?tab=access&sub=signups"><strong>Access requests</strong><span>Let new people in</span></Link>
         <Link href="/admin/settings?tab=cleanup&sub=backup"><strong>Backup</strong><span>Download your data</span></Link>

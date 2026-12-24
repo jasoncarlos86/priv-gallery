@@ -31,10 +31,6 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
 
   useEffect(() => {
     if (!isAdmin) return;
-    fetch('/api/admin/inbox?count=1')
-      .then(r => (r.ok ? r.json() : null))
-      .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setInboxCount(d.total); })
-      .catch(() => {});
     fetch('/api/admin/filelocks?count=1')
       .then(r => (r.ok ? r.json() : null))
       .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setLockedTotal(d.total); })
@@ -43,6 +39,23 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
       .then(r => (r.ok ? r.json() : null))
       .then((d: { groups?: LockGroup[] } | null) => { if (d?.groups) setLockGroups(d.groups); })
       .catch(() => {});
+  }, [isAdmin, reloadTick]);
+
+  // files arrive from outside while this page is open: look again now and then, and on coming back to the tab
+  useEffect(() => {
+    if (!isAdmin) return;
+    const load = () => {
+      if (document.hidden) return;
+      fetch('/api/admin/inbox?count=1', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setInboxCount(d.total); })
+        .catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 45000);
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', load);
+    return () => { clearInterval(t); window.removeEventListener('focus', load); document.removeEventListener('visibilitychange', load); };
   }, [isAdmin, reloadTick]);
 
   return { openReports, pendingSignups, inboxCount, setInboxCount, lockedTotal, lockGroups };

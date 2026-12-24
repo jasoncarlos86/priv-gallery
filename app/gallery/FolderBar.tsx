@@ -151,8 +151,8 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         {showNew && (
           <button className="chip new" aria-pressed={current === NEW} onClick={onNew}><Sparkles size={17} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}</button>
         )}
-        {!!inboxCount && (
-          <button className="chip" aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent in from outside, waiting to be filed"><Inbox size={17} /> Inbox <span className="cnt">{inboxCount}</span></button>
+        {inboxCount !== undefined && (
+          <button className={`chip${inboxCount > 0 ? ' new' : ''}`} aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent in from outside, waiting to be filed"><Inbox size={17} /> Inbox {inboxCount > 0 && <span className="cnt">{inboxCount}</span>}</button>
         )}
         {!!lockedCount && (
           <button className="chip" aria-pressed={!!current?.startsWith('locked:')} onClick={() => onPick('locked:all')} title="Everything you’ve locked"><Lock size={16} /> Locked <span className="cnt">{lockedCount}</span></button>

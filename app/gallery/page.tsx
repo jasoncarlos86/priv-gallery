@@ -853,13 +853,22 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
+  // something new arrived while the inbox is open: show it
+  const inboxSeen = useRef(0);
+  useEffect(() => {
+    const more = counts.inboxCount > inboxSeen.current;
+    inboxSeen.current = counts.inboxCount;
+    if (isInbox && more && !selecting && !busy && counts.inboxCount > items.length) reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts.inboxCount, isInbox]);
+
   /** Go into a folder, collection, tag or For you — or explain why a folder won't open yet. */
   function pickFolder(key: string) {
     const f = folders.find(x => x.path === key);
     if (f?.approval) { setToast(`“${f.name}” opens once the admin approves your account`); return; }
     if (f && isWaiting(f)) { setToast(`“${f.name}” opens ${fmtOpens(f.opensAt as string)}`); return; }
     if (f && !canOpen(f)) { setUnlockFor(f); return; }
-    if (key === folder && key === FORYOU) { reload(); return; }
+    if (key === folder && (key === FORYOU || key === INBOX)) { reload(); return; }
     setFolder(key);
   }
 
@@ -942,7 +951,7 @@ export default function GalleryPage() {
     : isSimView ? 'No pictures close enough to this one.'
     : isTagView ? 'Nothing with this tag that you can see.'
     : isLockedView ? 'Nothing is locked here.'
-    : isInbox ? 'The inbox is empty. Files sent in from outside wait here until you file them.'
+    : isInbox ? 'The inbox is empty. Photos and videos you send from Grok or X land here, usually within seconds.'
     : favId ? 'Press the heart on any picture and it lands here.'
     : `No ${noun} in this folder.`;
 
@@ -956,7 +965,8 @@ export default function GalleryPage() {
   return (
     <div className="with-rail">
     <Rail
-      spot="home" me={me} adminDot={adminDot} adminHref={adminHref}
+      spot={isInbox ? 'inbox' : 'home'} me={me} adminDot={adminDot} adminHref={adminHref}
+      inbox={{ count: counts.inboxCount, onOpen: () => pickFolder(INBOX) }}
       bell={{ open: bell.bellOpen, count: bellCount, title: bell.notes.unread ? `${bell.notes.unread} replies and mentions` : bell.newCount ? `${bell.newCount} new` : 'Nothing new', onClick: () => void bell.openBell() }}
       onUpload={uploadTo} uploadLabel={`Upload to ${contextTitle}`}
       onSignOut={() => void signOut()}
@@ -989,7 +999,7 @@ export default function GalleryPage() {
 
       <FolderBar folders={folders} collections={collections} tags={tags} current={folder}
         newCount={bell.newCount} showNew={bell.newCount > 0 || isNewView}
-        lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : 0}
+        lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : undefined}
         reel={reel} reelSeen={reelSeen} hideShelf={foldersHidden || isSearch || isSmart} onReel={openReel}
         onPick={pickFolder} onNew={() => viewNew()} />
 
