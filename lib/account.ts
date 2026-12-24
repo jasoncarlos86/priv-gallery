@@ -38,7 +38,7 @@ export async function ensureAccountTables(): Promise<void> {
 }
 
 export function passwordProblem(p: string, username: string): string | null {
-  if (p.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters`;
+  if (p.length < PASSWORD_MIN || !p.trim()) return `Use at least ${PASSWORD_MIN} characters`;
   if (p.length > 200) return 'That password is too long';
   if (p.trim().toLowerCase() === username.trim().toLowerCase()) return "Don't use your username as your password";
   return null;

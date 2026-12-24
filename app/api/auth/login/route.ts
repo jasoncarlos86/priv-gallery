@@ -13,10 +13,11 @@ const MAX_PER_USER_DEVICE = 5;  // wrong tries for one username from one IP
 const MAX_PER_IP = 20;          // wrong tries from one IP across all usernames
 const LOCK_MINUTES = 15;
 
-const bad = () => NextResponse.json({ error: 'Wrong username or password' }, { status: 401 });
+const noStore = { 'Cache-Control': 'private, no-store' };
+const bad = () => NextResponse.json({ error: 'Wrong username or password' }, { status: 401, headers: noStore });
 
 async function withSession(s: Session) {
-  const res = NextResponse.json({ ok: true });
+  const res = NextResponse.json({ ok: true }, { headers: noStore });
   res.cookies.set(COOKIE, await createSession(s), cookieOptions);
   return res;
 }
@@ -70,10 +71,13 @@ export async function POST(req: Request) {
     username = typeof b?.username === 'string' ? b.username.trim() : '';
     password = typeof b?.password === 'string' ? b.password : '';
   } catch {
-    return NextResponse.json({ error: 'bad request' }, { status: 400 });
+    return NextResponse.json({ error: 'bad request' }, { status: 400, headers: noStore });
+  }
+  if (username.length > 256 || password.length > 1024) {
+    return bad();
   }
   if (!username || !password) {
-    return NextResponse.json({ error: 'Enter username and password' }, { status: 400 });
+    return NextResponse.json({ error: 'Enter username and password' }, { status: 400, headers: noStore });
   }
 
   const key = username.toLowerCase();
@@ -84,7 +88,7 @@ export async function POST(req: Request) {
   if (lock.locked) {
     return NextResponse.json(
       { error: `Too many wrong attempts. Try again in ${lock.minutes} minute${lock.minutes === 1 ? '' : 's'}.` },
-      { status: 429 }
+      { status: 429, headers: noStore }
     );
   }
 
@@ -118,11 +122,11 @@ export async function POST(req: Request) {
       // signed up, not approved yet: in only if there are guest folders to see
       const sg = await signupSettings();
       if (!sg.enabled || !sg.guestFolders.length) {
-        return NextResponse.json({ error: 'Your account is waiting for the admin’s approval' }, { status: 403 });
+        return NextResponse.json({ error: 'Your account is waiting for the admin’s approval' }, { status: 403, headers: noStore });
       }
     } else if (live.status !== 'active') {
       await logEvent({ actor: key, action: 'login_failed', ip, detail: 'suspended' });
-      return NextResponse.json({ error: 'This account is suspended' }, { status: 403 });
+      return NextResponse.json({ error: 'This account is suspended' }, { status: 403, headers: noStore });
     }
 
     await record(key, ip, true);
@@ -131,6 +135,6 @@ export async function POST(req: Request) {
     return withSession({ u: live.username, r: 'user', id: live.id, v: live.session_version });
   } catch (e) {
     console.error('[login]', e);
-    return NextResponse.json({ error: 'Server error, try again' }, { status: 500 });
+    return NextResponse.json({ error: 'Server error, try again' }, { status: 500, headers: noStore });
   }
 }

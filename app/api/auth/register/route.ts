@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     if (body?.adult !== true) return fail('Please confirm you are 18 or older');
 
     const username = String(body?.username ?? '').trim().toLowerCase();
-    const password = String(body?.password ?? '');
+    const password = typeof body?.password === 'string' ? body.password : '';
     const note = String(body?.note ?? '').trim().slice(0, 300);
     const ip = clientIp(req);
 

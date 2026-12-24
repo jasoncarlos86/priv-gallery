@@ -13,7 +13,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const noStore = { headers: { 'Cache-Control': 'no-store' } };
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { ...noStore, status });
 const NO_QUESTIONS = { none: true };
 
 /** Forgotten password: answer your three security questions, choose a new password. */
@@ -24,8 +24,8 @@ export async function POST(req: Request) {
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
-    const key = String(body?.username ?? '').trim().toLowerCase().slice(0, 80);
-    if (!key) return fail('Enter your username');
+    const key = typeof body?.username === 'string' ? body.username.trim().toLowerCase() : '';
+    if (!key || key.length > 80) return fail('Enter a valid username');
     // security questions are part of sign-ups; with sign-ups off, the admin resets passwords
     if (!(await signupsEnabled())) {
       if (op === 'questions') return NextResponse.json(NO_QUESTIONS, noStore);
@@ -60,8 +60,16 @@ export async function POST(req: Request) {
         return fail('Too many wrong answers. Try again in an hour, or ask the admin.', 429);
       }
 
-      const given = (Array.isArray(body?.answers) ? body!.answers : []).map(a => normAnswer(String(a ?? '')));
-      const next = String(body?.password ?? '');
+      const rawAnswers = body?.answers;
+      if (!Array.isArray(rawAnswers) || rawAnswers.length !== 3 ||
+          !rawAnswers.every(a => typeof a === 'string' && a.length <= 100)) {
+        return fail('Enter all three answers (up to 100 characters each)');
+      }
+      if (typeof body?.password !== 'string' || body.password.length > 200) {
+        return fail('Enter a valid new password');
+      }
+      const given = rawAnswers.map(a => normAnswer(a));
+      const next = body.password;
 
       // always check all three, so the time taken gives nothing away
       const checks = await Promise.all(

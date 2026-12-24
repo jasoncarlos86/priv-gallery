@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, publicUser, type UserRow } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
+import { passwordProblem } from '@/lib/account';
 import { expiryFrom, DURATIONS } from '@/lib/durations';
 import { cleanPath } from '@/lib/imagekit';
 import { logEvent } from '@/lib/log';
@@ -47,8 +48,11 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     let logDetail: string | null = null;
 
     if (op === 'password') {
-      const password = String(body?.password ?? '');
-      if (password.length < 6 || password.length > 128) return fail('Password must be at least 6 characters');
+      const password = typeof body?.password === 'string' ? body.password : '';
+      const [target] = await q<{ username: string }>`SELECT username FROM gallery_users WHERE id = ${id}`;
+      if (!target) return fail('User not found', 404);
+      const problem = passwordProblem(password, target.username);
+      if (problem) return fail(problem);
       const { salt, hash } = await hashPassword(password);
       rows = await q<UserRow>`
         UPDATE gallery_users

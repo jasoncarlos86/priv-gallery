@@ -25,9 +25,19 @@ export async function createSession(s: Session): Promise<string> {
 export async function readSession(token?: string): Promise<Session | null> {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, secret());
+    // Match the format used by createSession, not every HMAC JWT algorithm.
+    const { payload } = await jwtVerify(token, secret(), {
+      algorithms: ['HS256'],
+      requiredClaims: ['iat', 'exp'],
+      maxTokenAge: MAX_AGE,
+      clockTolerance: 5
+    });
     const { u, r, id, v } = payload as Record<string, unknown>;
-    if (typeof u !== 'string' || (r !== 'admin' && r !== 'user')) return null;
+    if (typeof u !== 'string' || !u.trim() || (r !== 'admin' && r !== 'user')) return null;
+    if (r === 'user' && (
+      typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 ||
+      typeof v !== 'number' || !Number.isSafeInteger(v) || v <= 0
+    )) return null;
     return {
       u,
       r,

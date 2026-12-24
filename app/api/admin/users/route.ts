@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, sweep, publicUser, isEnvAdmin, type UserRow } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
+import { passwordProblem } from '@/lib/account';
 import { expiryFrom, DURATIONS } from '@/lib/durations';
 import { cleanPath } from '@/lib/imagekit';
 import { logEvent } from '@/lib/log';
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const username = String(body?.username ?? '').trim().toLowerCase();
-    const password = String(body?.password ?? '');
+    const password = typeof body?.password === 'string' ? body.password : '';
     const action = body?.action === 'delete' ? 'delete' : 'suspend';
     const restricted = body?.restricted === true;
     const folders = normFolders(body?.folders);
@@ -55,7 +56,8 @@ export async function POST(req: NextRequest) {
     const exp = expiryFrom(durationKey);
 
     if (!NAME_RE.test(username)) return fail('Username: 3–32 characters, only a–z 0–9 . _ -');
-    if (password.length < 6 || password.length > 128) return fail('Password must be at least 6 characters');
+    const problem = passwordProblem(password, username);
+    if (problem) return fail(problem);
     if (!exp.ok) return fail('Invalid duration');
     if (isEnvAdmin(username)) return fail('That username is reserved', 409);
 
