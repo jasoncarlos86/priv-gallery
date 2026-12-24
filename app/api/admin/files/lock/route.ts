@@ -1,3 +1,4 @@
+import { isPoolId } from '@/lib/pool-config';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -97,7 +98,7 @@ export async function POST(req: NextRequest) {
         await x.moveFile({ sourceFilePath: d.filePath, destinationPath: corner });
         const newPath = `${corner}/${d.name}`;
         await followMove(d.fileId, newPath);
-        if (mediaOf(d) === 'video') {
+        if (!isPoolId(d.fileId) && mediaOf(d) === 'video') {
           const newName = posterPath(newPath).split('/').pop() as string;
           await x.renameFile({ filePath: posterPath(d.filePath), newFileName: newName, purgeCache: false }).catch(() => {});
         }

@@ -146,3 +146,5 @@ A full hand-off — architecture, database tables, every feature, decisions and 
 ## License
 
 Private project. All rights reserved unless a license file says otherwise.
+### Managed ImageKit storage pool (staging proof of concept)
+See [the technical report and deployment checklist](docs/imagekit-pool-report.md). This opt-in feature requires authorized dedicated accounts, the database and live staging validation.

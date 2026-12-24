@@ -1,3 +1,4 @@
+import { isPoolId, isPoolPhysicalName, poolEnabled } from './pool-config';
 import { q } from './db';
 import { gallery, isTrashPath, errMsg, type IKFile } from './imagekit';
 import type { Gallery } from './gallery-client';
@@ -44,10 +45,10 @@ async function realFolders(g: Gallery, root: string): Promise<string[]> {
 async function look(g: Gallery, root: string) {
   await g.places.sync(0);
   const folders = await realFolders(g, root), files: IKFile[] = [], empty: string[] = [], full = new Set<string>();
-  await pool(folders, 5, async path => {
+  await pool(poolEnabled() && root ? [root, ...folders] : folders, 5, async path => {
     const here = (await each<IKFile>(g, { path, type: 'file' })).filter(f => f.type !== 'folder');
     // ImageKit's list can show a file that has just left for another minute
-    const left = here.filter(f => !g.places.get(f.fileId)?.settled);
+    const left = here.filter(f => !isPoolPhysicalName(f.name) && (!g.places.get(f.fileId)?.settled || (poolEnabled() && dirOf(f.filePath) !== '')));
     files.push(...left);
     if (here.length) full.add(path); else empty.push(path);
   });
@@ -56,11 +57,11 @@ async function look(g: Gallery, root: string) {
 
 export async function flatStatus() {
   const { g, root } = need(), l = await look(g, root), s = await state();
-  const own = g.places.all().filter(p => !/^c\d+_/.test(p.id));
+  const own = g.places.all().filter(p => !isPoolId(p.id) && !/^c\d+_/.test(p.id));
   return {
     on: s.on, left: l.files.length, done: own.filter(p => p.settled).length,
-    folders: l.folders.map(path => ({ path, files: l.files.filter(f => dirOf(f.filePath) === path).length })).sort((a, b) => a.path.localeCompare(b.path)),
-    root: root || '/'
+    folders: (poolEnabled() && root ? [root,...l.folders] : l.folders).map(path => ({ path, files: l.files.filter(f => dirOf(f.filePath) === path).length })).sort((a, b) => a.path.localeCompare(b.path)),
+    root: poolEnabled() ? '/' : root || '/', pool: poolEnabled()
   };
 }
 function need() {
@@ -114,6 +115,10 @@ async function bring(g: Gallery, root: string, id: string): Promise<void> {
   let real = d.filePath;
   if (dirOf(real) !== root) {
     const name = storedName(d.name, id);
+    if (poolEnabled()) {
+      const matches = await each<IKFile>(g,{path:root || '/',type:'file',searchQuery:`name = "${name}"`});
+      if (matches.some(f=>f.name===name && f.fileId!==id)) throw new Stop('Root filename collision; migration paused');
+    }
     if (name !== d.name) {
       await g.raw.renameFile({ filePath: real, newFileName: name, purgeCache: false });
       real = `${dirOf(real)}/${name}`;
@@ -138,7 +143,7 @@ export async function flatStep(ms: number, minAge = 0) {
 
   const l = await look(g, root);
   const ids = [...new Set([
-    ...g.places.all().filter(p => !p.settled).map(p => p.id),
+    ...g.places.all().filter(p => !p.settled && !isPoolId(p.id) && !/^c\d+_/.test(p.id)).map(p => p.id),
     ...l.files.filter(f => Date.now() - (Date.parse(f.createdAt || '') || 0) >= minAge).map(f => f.fileId)
   ])];
   for (const path of l.folders) if (!g.places.folders.has(path)) await g.places.addFolder(path); // an empty board stays a board
@@ -146,7 +151,7 @@ export async function flatStep(ms: number, minAge = 0) {
   const failed: { id: string; error: string }[] = [];
   await pool(ids, 5, async id => {
     if (stop || Date.now() > until) return;
-    try { await bring(g, root, id); moved++; }
+    try { await bring(g, poolEnabled() ? '' : root, id); moved++; }
     catch (e) {
       failed.push({ id, error: errMsg(e) });
       if (e instanceof Stop || failed.length >= 8) stop = errMsg(e);
@@ -154,7 +159,7 @@ export async function flatStep(ms: number, minAge = 0) {
   });
   g.forget();
   const left = Math.max(0, ids.length - moved);
-  return { moved, left, failed: failed.slice(0, 5), stop, folders: left ? l.folders.length : await clearEmpty(g, l.empty) };
+  return { moved, left, failed: failed.slice(0, 5), stop, folders: left || poolEnabled() ? l.folders.length : await clearEmpty(g, l.empty) };
 }
 
 const WAIT_MIN = 10;
@@ -180,15 +185,15 @@ async function clearEmpty(g: Gallery, empty: string[]): Promise<number> {
 
 /** Every night: bring in new uploads, and forget files that were deleted in ImageKit itself. */
 export async function flatNightly(): Promise<string | undefined> {
-  if (!(await state()).on) return;
+  if (!(await state()).on || (poolEnabled() && process.env.IMAGEKIT_POOL_MIGRATE_LEGACY !== 'true')) return;
   const r = await flatStep(15_000, 3600_000);
   if (r.stop) throw new Error(r.stop);
   const { g, root } = need();
-  const there = new Set((await each<IKFile>(g, { path: root || '/', type: 'file' })).map(f => f.fileId));
+  const there = new Set((await each<IKFile>(g, { path: (poolEnabled() ? '' : root) || '/', type: 'file' })).map(f => f.fileId));
   let gone = 0;
-  for (const p of g.places.all().filter(p => p.settled && !/^c\d+_/.test(p.id) && !there.has(p.id)).slice(0, 40)) {
+  for (const p of g.places.all().filter(p => p.settled && !isPoolId(p.id) && !/^c\d+_/.test(p.id) && !there.has(p.id)).slice(0, 40)) {
     const d = await g.raw.getFileDetails(p.id).catch(e => { if (missing(e)) return null; throw e; }) as IKFile | null;
-    if (d && !isTrashPath(d.filePath)) { if (d.filePath !== p.real) await g.places.stored(p.id, d.filePath, dirOf(d.filePath) === root); continue; }
+    if (d && !isTrashPath(d.filePath)) { if (d.filePath !== p.real) await g.places.stored(p.id, d.filePath, dirOf(d.filePath) === (poolEnabled() ? '' : root)); continue; }
     await g.places.drop(p.id);
     gone++;
   }

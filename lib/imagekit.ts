@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { isPersonalPath } from './board-policy';
+import { poolEnabled, isPoolId } from './pool-config';
 import { Connected, LOOK_ONLY } from './connected';
 import { isConnectedPath } from './folder-names';
 import { Gallery } from './gallery-client';
@@ -160,7 +161,7 @@ class GalleryClient extends ImageKitClient {
   constructor(privateKey: string, urlEndpoint: string) {
     super(privateKey, urlEndpoint);
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
-    this.view = new Gallery(new ImageKitClient(privateKey, urlEndpoint), new Connected(root, (key, endpoint) => new ImageKitClient(key, endpoint)), root, isTrashPath);
+    this.view = new Gallery(new ImageKitClient(privateKey, urlEndpoint), new Connected(root, (key, endpoint) => new ImageKitClient(key, endpoint), poolEnabled() ? [] : undefined), root, isTrashPath);
   }
   async listFiles(o: Query) { return this.view.listFiles(o); }
   async getFileDetails(fileId: string) { return this.view.getFileDetails(fileId); }
@@ -268,7 +269,9 @@ export const dim = (n: unknown): number | null =>
  * The browser computes the same name when it makes one (lib/poster-client.ts).
  */
 export function posterPath(videoPath: string): string {
-  return `${POSTERS}/${createHash('sha1').update(videoPath).digest('hex').slice(0, 16)}.jpg`;
+  const id = client?.view.places.at(videoPath)?.id;
+  const stable = id && isPoolId(id) ? id : videoPath;
+  return `${POSTERS}/${createHash('sha1').update(stable).digest('hex').slice(0, 16)}.jpg`;
 }
 
 /* ---------------- signed links ---------------- */

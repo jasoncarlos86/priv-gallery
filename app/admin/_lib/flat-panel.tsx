@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpFromLine, CircleCheck } from 'lucide-react';
 import { api } from './ui';
 
-type Status = { on: boolean; left: number; done: number; folders: { path: string; files: number }[]; root: string };
+type Status = { on: boolean; left: number; done: number; folders: { path: string; files: number }[]; root: string; pool?: boolean };
 type Step = { moved: number; left: number; failed: { error: string }[]; stop: string; folders: number };
 
 /** Admin: empty the ImageKit folders into the top folder. Boards are kept in the database. */
@@ -64,11 +64,11 @@ export default function FlatPanel() {
       ) : (
         <>
           <p style={{ display: 'flex', gap: 8, alignItems: 'center' }}><CircleCheck size={20} /> <b>No files are left in folders.</b> <span className="muted">{s.done} files at the top level.</span></p>
-          {real > 0 && <><p className="muted">{real} empty folder{real === 1 ? '' : 's'} left in ImageKit. An empty folder is removed once it has stayed empty for 10 minutes. This also happens by itself every night.</p>
+          {real > 0 && !s.pool && <><p className="muted">{real} empty folder{real === 1 ? '' : 's'} left in ImageKit. An empty folder is removed once it has stayed empty for 10 minutes. This also happens by itself every night.</p>
             <button className="btn" onClick={() => void start()}>Remove empty folders</button></>}
         </>
       )}
-      <p className="muted">New uploads wait in a folder named after their board, and are moved to the top level every night. ImageKit also keeps five hidden folders the gallery needs: trash, archive, thumbnails, inbox and members’ uploads.</p>
+      <p className="muted">{s.pool ? 'Managed uploads and new generated posters are written at the account root. Existing hidden folders and external/member upload flows are retained; physical folders are not deleted during pool migration.' : 'New uploads wait in a folder named after their board, and are moved to the top level every night. ImageKit also keeps five hidden folders the gallery needs: trash, archive, thumbnails, inbox and members’ uploads.'}</p>
       {err && <p role="alert" className="gm-err">{err}</p>}
       {problems.map(p => <p key={p} className="gm-err">{p}</p>)}
     </div>

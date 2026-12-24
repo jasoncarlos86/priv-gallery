@@ -1,3 +1,5 @@
+import { isPoolId, isPoolPhysicalName, parsePoolReal } from './pool-config';
+import { poolClient, poolDetails, deletePoolFile } from './pool-storage';
 import type { ImageKitClient, IKFile } from './imagekit';
 import { isConnectedPath } from './folder-names';
 import { Connected, LOOK_ONLY } from './connected';
@@ -69,7 +71,7 @@ export class Gallery {
     for (let n = 0; n < MAX_PAGES; n++) {
       const batch = await this.raw.listFiles({ path: path || '/', type: 'file', sort: 'DESC_CREATED', skip: n * PAGE, limit: PAGE })
         .catch(e => { if ((e as { status?: number }).status === 404) return []; throw e; }) as IKFile[];
-      files.push(...batch.filter(f => f.type !== 'folder'));
+      files.push(...batch.filter(f => f.type !== 'folder' && !isPoolPhysicalName(f.name)));
       // the top folder holds the whole library: once a page has nothing new, the older pages don't either
       if (batch.length < PAGE || (path === this.root && batch.every(f => this.places.get(f.fileId)))) break;
     }
@@ -80,13 +82,35 @@ export class Gallery {
 
   async listFiles(o: Query): Promise<unknown[]> {
     const path = clean(o.path);
-    if (this.hidden(path)) return this.raw.listFiles(o);
     await this.places.sync();
+    if (this.hidden(path)) {
+      const own = this.places.all().filter(p => isPoolId(p.id));
+      const skip = Number(o.skip) || 0, limit = Number(o.limit) || PAGE;
+      if (o.type === 'folder') {
+        const raw = await this.raw.listFiles(o).catch(e => { if ((e as {status?:number}).status === 404) return []; throw e; }) as IKFile[];
+        if (skip) return raw;
+        const have = new Set(raw.map(f => clean(f.folderPath || path + '/' + f.name)));
+        for (const p of own) if (p.folder.startsWith(path + '/')) {
+          const at = path + '/' + p.folder.slice(path.length + 1).split('/')[0];
+          if (!have.has(at)) { have.add(at); raw.push({type:'folder', name:baseOf(at), folderPath:at, fileId:'',filePath:'',fileType:''}); }
+        }
+        return raw;
+      }
+      const pooled = own.filter(p => p.folder === path).map(p => this.shown(p));
+      if (!pooled.length) return this.raw.listFiles(o);
+      const legacy: IKFile[] = [];
+      for (let n=0; n<MAX_PAGES; n++) {
+        const batch = await this.raw.listFiles({...o, skip:n*PAGE,limit:PAGE}).catch(e => { if ((e as {status?:number}).status === 404) return []; throw e; }) as IKFile[];
+        legacy.push(...batch.filter(f=>f.type!=='folder'));
+        if (batch.length<PAGE) break;
+      }
+      return sorted([...legacy,...pooled],o.sort).slice(skip,skip+limit);
+    }
     if (o.type === 'folder') return this.listFolders(path, o);
 
     const theirs = this.connected.owns(path);
     // nothing has been organised here yet: ask ImageKit, page by page, as before
-    if (!this.places.size) return theirs ? (await this.connected.list(o)) ?? [] : ((await this.raw.listFiles(o)) as IKFile[]).map(f => (f.type === 'folder' ? f : this.look(f)));
+    if (!this.places.size) return theirs ? (await this.connected.list(o)) ?? [] : ((await this.raw.listFiles(o)) as IKFile[]).filter(f => !isPoolPhysicalName(f.name)).map(f => (f.type === 'folder' ? f : this.look(f)));
 
     let rest: IKFile[];
     if (theirs) rest = ((await this.connected.list({ ...o, skip: 0, limit: 1e6 })) ?? []).filter(f => !this.places.get(f.fileId)) as IKFile[];
@@ -126,7 +150,14 @@ export class Gallery {
 
   async getFileDetails(id: string): Promise<IKFile> {
     const began = Date.now();
+    if (isPoolId(id)) {
+      await this.places.sync(0);
+      const place = this.places.get(id);
+      if (!place) throw Object.assign(new Error('File not found'), { status: 404 });
+      return this.shown(place, await poolDetails(place));
+    }
     const d = ((await this.connected.details(id)) ?? await this.raw.getFileDetails(id)) as IKFile;
+    if (isPoolPhysicalName(d?.name || '')) throw Object.assign(new Error('Unregistered storage file'), {status:404});
     if (!d?.filePath || this.hidden(d.filePath)) return d;
     await this.places.sync();
     if (FRIEND.test(id)) {
@@ -142,6 +173,8 @@ export class Gallery {
   url(o: UrlOptions): string {
     const asked = o.path ?? '', tail = asked.endsWith(THUMB) ? THUMB : '', path = tail ? asked.slice(0, -tail.length) : asked;
     const real = this.places.at(path)?.real ?? this.loose.get(path)?.real;
+    const location = real && parsePoolReal(real) ? poolClient(real) : null;
+    if (location) return location.client.url({...o,path:location.path + tail});
     const u = real ? { ...o, path: real + tail } : o;
     return this.connected.url(u) ?? this.raw.url(u);
   }
@@ -160,6 +193,13 @@ export class Gallery {
   async moveFile(o: { sourceFilePath: string; destinationPath: string }): Promise<unknown> {
     const from = clean(o.sourceFilePath), to = clean(o.destinationPath);
     if (isConnectedPath(to)) throw new Error(LOOK_ONLY);
+    await this.places.sync(0);
+    const pooled = this.places.at(from);
+    if (pooled && isPoolId(pooled.id)) {
+      await this.places.put({...pooled,folder:to});
+      this.forget();
+      return {};
+    }
     if (this.hidden(from)) return this.arrive(from, to);
     const f = await this.find(from);
     const id = f ? ('id' in f ? f.id : f.fileId) : '';
@@ -209,6 +249,9 @@ export class Gallery {
 
   async renameFile(o: { filePath: string; newFileName: string; purgeCache?: boolean }): Promise<unknown> {
     const path = clean(o.filePath);
+    await this.places.sync(0);
+    const pooled = this.places.at(path);
+    if (pooled && isPoolId(pooled.id)) { await this.places.put({...pooled,name:o.newFileName}); return {}; }
     if (this.hidden(path)) return this.raw.renameFile(o);
     const f = await this.find(path), next = `${dirOf(path)}/${o.newFileName}`;
     if (f && 'id' in f) { await this.places.put({ ...f, name: o.newFileName }); return {}; }
@@ -231,7 +274,16 @@ export class Gallery {
   /** Boards are only removed when empty; a real folder of that name too, and never with something in it. */
   async deleteFolder(folderPath: string): Promise<unknown> {
     const path = clean(folderPath);
-    if (this.hidden(path)) return this.raw.deleteFolder(folderPath);
+    if (this.hidden(path)) {
+      await this.places.sync(0);
+      const pooled = this.places.all().filter(p => isPoolId(p.id) && (p.folder === path || p.folder.startsWith(path+'/')));
+      if (pooled.length) {
+        // Only the existing trash purge calls this for a per-file directory. Never recursively delete pooled boards.
+        if (!/^\/_trash\/p\d+_[\w-]+$/.test(path) || pooled.length !== 1 || pooled[0].folder !== path || path !== '/_trash/'+pooled[0].id) throw new Error('Delete pooled files individually');
+        return this.deleteFile(pooled[0].id);
+      }
+      return this.raw.deleteFolder(folderPath);
+    }
     if (isConnectedPath(path)) throw new Error(LOOK_ONLY);
     await this.places.sync(0);
     if (!path || this.places.all().some(p => p.folder === path || p.folder.startsWith(`${path}/`))) throw new Error('This board still has files');
@@ -244,6 +296,15 @@ export class Gallery {
   }
   async deleteFile(id: string): Promise<unknown> {
     if (FRIEND.test(id)) throw new Error(LOOK_ONLY);
+    if (isPoolId(id)) {
+      await this.places.sync(0);
+      const p = this.places.get(id);
+      if (!p) throw Object.assign(new Error('File not found'),{status:404});
+      await deletePoolFile(p);
+      await this.places.drop(id);
+      this.forget();
+      return {};
+    }
     const r = await this.raw.deleteFile(id);
     this.forget();
     await this.places.drop(id);

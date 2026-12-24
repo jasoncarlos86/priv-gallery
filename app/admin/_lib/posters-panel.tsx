@@ -49,7 +49,7 @@ export default function PostersPanel() {
       while (i < queue.length && !stopRef.current) {
         const m = queue[i++];
         try {
-          await makePoster(m.src, m.path, careful ? 120_000 : 60_000);
+          await makePoster(m.src, m.path, careful ? 120_000 : 60_000, m.id);
           setMade(n => n + 1);
         } catch (e) {
           setFails(f => [...f, { ...m, error: (e as Error).message }]);

@@ -83,7 +83,7 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
         const m = moved[i];
         setMsg(`Preparing ${i + 1} of ${moved.length}…`);
         try {
-          if (m.media === 'video') toIndex.push({ fileId: m.id, blob: await makePoster(m.src, m.path) });
+          if (m.media === 'video') toIndex.push({ fileId: m.id, blob: await makePoster(m.src, m.path, undefined, m.id) });
           else if (m.media === 'image') toIndex.push({ fileId: m.id, blob: await imageBlob(m.src) });
         } catch { /* can be done later from Settings */ }
       }

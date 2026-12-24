@@ -1,3 +1,4 @@
+import { isPoolId } from '@/lib/pool-config';
 import { isUnder } from '@/lib/access-policy';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
         if (process.env.DATABASE_URL) await followMove(id, newPath);
 
         // the video's thumbnail is named after its path, so give it the new name
-        if (mediaOf(d) === 'video') {
+        if (!isPoolId(d.fileId) && mediaOf(d) === 'video') {
           const newName = posterPath(newPath).split('/').pop() as string;
           await x.renameFile({ filePath: posterPath(d.filePath), newFileName: newName, purgeCache: false }).catch(() => {});
         }

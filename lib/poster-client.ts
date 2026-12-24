@@ -1,3 +1,4 @@
+import { poolMode, uploadToPool } from './pool-upload-client';
 /*
  * Browser-side helpers that make a video's thumbnail: grab one frame, save it as a
  * small JPG, and upload it to /_posters under the name the server expects.
@@ -81,6 +82,7 @@ export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 60_000)
 }
 
 export async function uploadPoster(blob: Blob, fileName: string): Promise<void> {
+  if (await poolMode()) { await uploadToPool(blob,fileName,'/_posters','poster'); return; }
   const a = await fetch('/api/admin/upload?n=1');
   const d = await a.json().catch(() => ({}));
   if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
@@ -106,8 +108,8 @@ export async function uploadPoster(blob: Blob, fileName: string): Promise<void> 
 }
 
 /** Make and upload the thumbnail for a video that lives at `videoPath` in ImageKit. Returns the picture. */
-export async function makePoster(src: string | Blob, videoPath: string, timeoutMs?: number): Promise<Blob> {
+export async function makePoster(src: string | Blob, videoPath: string, timeoutMs?: number, fileId?: string): Promise<Blob> {
   const blob = await grabFrame(src, 640, timeoutMs);
-  await uploadPoster(blob, await posterName(videoPath));
+  await uploadPoster(blob, await posterName(fileId && /^p\d+_/.test(fileId) ? fileId : videoPath));
   return blob;
 }

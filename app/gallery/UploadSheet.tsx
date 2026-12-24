@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isConnectedPath, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { poolMode, uploadToPool } from '@/lib/pool-upload-client';
 import { makePoster } from '@/lib/poster-client';
 import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import { GroupPicker, assignGroup } from './GroupSheets';
@@ -175,6 +176,12 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         try {
           let name = nameFor(u.file);
           let res: Uploaded | null = null;
+          if ((u.file.type.startsWith('image/') || u.file.type.startsWith('video/')) && await poolMode()) {
+            for (let attempt=0; !res; attempt++) {
+              try { res=await uploadToPool(u.file,name,folderPath || '/', 'media', p=>patch(u.key,{progress:p})); }
+              catch(e) { if ((e as {status?:number}).status!==409 || attempt>=8) throw e; name=withSuffix(name,attempt+2); }
+            }
+          }
           for (let attempt = 0; !res; attempt++) {
             const a = await fetch(`/api/admin/upload?${new URLSearchParams({ n: '1', ...(rename ? { name, folder: folderPath || '/' } : {}) })}`);
             const d = await a.json().catch(() => ({}));
@@ -202,7 +209,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           // a video gets its thumbnail straight away, made from the file on this device
           if (u.file.type.startsWith('video/') && res.filePath) {
             try {
-              const poster = await makePoster(u.file, res.filePath);
+              const poster = await makePoster(u.file, res.filePath, undefined, res.fileId);
               patch(u.key, { thumb: true });
               if (res.fileId) toIndex.push({ fileId: res.fileId, blob: poster });
             } catch (e) {
