@@ -3,69 +3,81 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, X, Sparkles } from 'lucide-react';
 
-/**
- * Waits until typing pauses, then searches. Empty (or ✕ / Esc) goes back.
- * ✨ switches between names & folders and "smart" (describe the picture).
- */
-export default function SearchBox({ value, smart, onSearch, onToggleSmart }: {
+/** Debounced search with immediate submit, cancellation on navigation, and keyboard access. */
+export default function SearchBox({ value, scope, smart, onSearch, onToggleSmart }: {
   value: string;
+  scope: string;
   smart: boolean;
   onSearch: (q: string) => void;
-  onToggleSmart: () => void;
+  onToggleSmart: (text: string) => void;
 }) {
   const [text, setText] = useState(value);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef(onSearch);
+  latest.current = onSearch;
 
-  // follow changes made elsewhere (a folder was picked, or the page reloaded on a search)
+  function cancel() {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }
+
   useEffect(() => {
-    if (!value) setText('');
-    else if (document.activeElement !== inputRef.current) setText(value);
-  }, [value]);
+    cancel();
+    setText(value);
+  }, [scope, value, smart]);
 
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useEffect(() => () => cancel(), []);
 
-  const change = (t: string, now = false) => {
+  useEffect(() => {
+    const keyboard = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.defaultPrevented || e.repeat || target?.closest('input,textarea,select,[contenteditable="true"]')) return;
+      if (document.querySelector('.lb, .gm, [aria-modal="true"]')) return;
+      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') ||
+          (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/')) {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', keyboard);
+    return () => window.removeEventListener('keydown', keyboard);
+  }, []);
+
+  function change(t: string, immediate = false) {
     setText(t);
-    if (timer.current) clearTimeout(timer.current);
-    // smart search reads whole phrases — give people a little longer to finish
-    if (now) onSearch(t.trim());
-    else timer.current = setTimeout(() => onSearch(t.trim()), smart ? 700 : 350);
-  };
+    cancel();
+    if (immediate) latest.current(t.trim());
+    else timer.current = setTimeout(() => {
+      timer.current = null;
+      latest.current(t.trim());
+    }, smart ? 700 : 350);
+  }
 
   return (
-    <label className="sbox">
-      <Search size={14} className="ic" />
+    <div className="sbox">
+      <Search size={17} className="ic" aria-hidden />
       <input
         ref={inputRef}
         type="search"
         value={text}
-        placeholder={smart ? 'Describe a picture…' : 'Search names & folders'}
-        aria-label={smart ? 'Smart search — describe a picture' : 'Search'}
+        placeholder={smart ? 'Describe a picture…' : 'Search your gallery…'}
+        aria-label={smart ? 'Smart search — describe a picture' : 'Search your gallery'}
+        aria-keyshortcuts="Control+K Meta+K /"
         onChange={e => change(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Escape') { change('', true); inputRef.current?.blur(); }
+          if (e.key === 'Escape') { e.stopPropagation(); change('', true); inputRef.current?.blur(); }
           if (e.key === 'Enter') change(text, true);
         }}
-        style={{ paddingRight: text ? 54 : 30 }}
       />
-      {text && (
-        <button type="button" className="clear" style={{ right: 28 }} onClick={() => change('', true)} aria-label="Clear search">
-          <X size={14} />
+      <div className="search-actions">
+        {!text && <kbd title="Keyboard shortcut">/</kbd>}
+        {text && <button type="button" className="search-action" onClick={() => change('', true)} aria-label="Clear search"><X size={16} /></button>}
+        <button type="button" className="search-action" onClick={() => { cancel(); onToggleSmart(text.trim()); }}
+          aria-pressed={smart} title={smart ? 'Switch to name search' : 'Switch to smart picture search'} aria-label="Smart search">
+          <Sparkles size={17} />
         </button>
-      )}
-      <button
-        type="button"
-        className="clear"
-        onClick={onToggleSmart}
-        aria-pressed={smart}
-        title={smart
-          ? 'Smart search is on — describe what is in the picture. Click to search names & folders instead.'
-          : 'Smart search: describe what is in the picture'}
-        style={smart ? { color: '#d2a8ff', background: '#6e40c933' } : undefined}
-      >
-        <Sparkles size={14} />
-      </button>
-    </label>
+      </div>
+    </div>
   );
 }

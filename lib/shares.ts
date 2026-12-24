@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from 'crypto';
+import { randomInt, createHash } from 'crypto';
 import { q, ensureSchema } from './db';
 
 export const SHARE_MINUTES = 10;
@@ -30,8 +30,8 @@ export async function ensureShareTable(): Promise<void> {
 
 // no look-alike characters (0/O, 1/l/I)
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export function newToken(len = 10): string {
-  return Array.from(randomBytes(len), b => ALPHABET[b % ALPHABET.length]).join('');
+export function newToken(len = 20): string {
+  return Array.from({ length: len }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 }
 
 export const hashDevice = (d: string) => createHash('sha256').update(d).digest('hex');

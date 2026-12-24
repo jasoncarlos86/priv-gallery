@@ -47,6 +47,7 @@ export type Collection = { id: string; name: string; n: number; thumb: string; i
 export type Kind = 'all' | 'image' | 'video' | 'audio';
 export type Sort = 'newest' | 'oldest' | 'name_az' | 'name_za' | 'largest' | 'smallest';
 export type View = 'masonry' | 'grid';
+export type Density = 'compact' | 'balanced' | 'large';
 export type Me = { username: string; role: 'admin' | 'user'; expiresAt?: string | null; restricted?: boolean };
 export type Restore = { initial: boolean; key: string; y: number; n: number; openId: string | null };
 export type Auth = { token: string; expire: number; signature: string };

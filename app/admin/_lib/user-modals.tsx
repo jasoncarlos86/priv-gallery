@@ -44,7 +44,7 @@ function PasswordField({ value, setValue }: { value: string; setValue: (v: strin
     <div className="field">
       <label>Password</label>
       <div className="field-row">
-        <input value={value} onChange={e => setValue(e.target.value)} autoComplete="new-password" required minLength={6} />
+        <input value={value} onChange={e => setValue(e.target.value)} autoComplete="new-password" required minLength={8} maxLength={200} />
         <button type="button" className="btn" onClick={() => setValue(genPassword())}>Generate</button>
       </div>
     </div>

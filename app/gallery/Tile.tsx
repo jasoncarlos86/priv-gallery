@@ -2,16 +2,17 @@
 
 import { Heart, Play, Music, Layers, Lock, FileText } from 'lucide-react';
 import Thumb from './Thumb';
-import type { Item } from './types';
+import { fmtSize, type Item } from './types';
 import './tile.css';
 
-export default function Tile({ it, ratio, selecting, selected, fav, isNew, onActivate, onFav, onPrompt }: {
+export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, onActivate, onFav, onPrompt }: {
   it: Item;
   ratio?: number;
   selecting: boolean;
   selected: boolean;
   fav: boolean;
   isNew: boolean;
+  details?: boolean;
   onActivate: () => void;
   onFav: () => void;
   /** Admin: open the prompt panel for this file. */
@@ -51,17 +52,13 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      className={`cell${selected ? ' sel' : ''}`}
+      className={`cell${details ? ' with-details' : ''}${selected ? ' sel' : ''}`}
       style={style}
-      onClick={onActivate}
-      onKeyDown={keys}
       title={it.reason ? `${it.name} — ${it.reason}` : it.name}
-      aria-label={it.name}
-      aria-pressed={selecting ? selected : undefined}
     >
       <Thumb it={it} />
+      <button type="button" className="tile-activate" aria-label={it.name}
+        aria-pressed={selecting ? selected : undefined} onClick={onActivate} />
       {it.media === 'video' && <span className="badge"><Play size={10} fill="currentColor" /></span>}
       {it.media === 'audio' && <span className="badge"><Music size={10} /></span>}
       {it.versions && it.versions > 1 ? <span className="badge-v"><Layers size={10} /> {it.versions}</span> : null}
@@ -93,6 +90,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, onAct
           <Heart size={16} strokeWidth={2.2} fill={fav ? 'currentColor' : 'none'} />
         </button>
       )}
+      {details && !selecting && <span className="tile-info"><strong title={it.name}>{it.name}</strong><small>{[it.media, fmtSize(it.size)].filter(Boolean).join(' · ')}</small></span>}
       {selecting && <span className="check">{selected ? '✓' : ''}</span>}
     </div>
   );

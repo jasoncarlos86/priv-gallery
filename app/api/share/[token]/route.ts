@@ -1,7 +1,8 @@
 import { randomBytes } from 'crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
-import { ikClient } from '@/lib/imagekit';
+import { redeemableFile, remainingShareSeconds } from '@/lib/share-policy';
+import { ikClient, mediaOf } from '@/lib/imagekit';
 import {
   ensureShareTable, stateFor, hashDevice, TOKEN_RE, DEVICE_COOKIE, type ShareRow
 } from '@/lib/shares';
@@ -12,7 +13,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 type Ctx = { params: Promise<{ token: string }> };
-const noStore = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' };
+const noStore = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' };
 
 async function load(token: string): Promise<ShareRow | null> {
   if (!TOKEN_RE.test(token) || !process.env.DATABASE_URL) return null;
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (fresh) device = randomBytes(16).toString('hex');
 
   const body = r
-    ? { state: stateFor(r, hashDevice(device)), media: r.media, expiresAt: new Date(r.expires_at).toISOString() }
+    ? { state: stateFor(r, hashDevice(device)), media: r.media, mode: r.mode, expiresAt: new Date(r.expires_at).toISOString() }
     : { state: 'missing' };
   const res = NextResponse.json(body, { headers: noStore });
   if (fresh) {
@@ -59,6 +60,11 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ state }, { status: 410, headers: noStore });
     }
 
+    const ik = ikClient();
+    if (!ik) return NextResponse.json({ error: 'Not available' }, { status: 500, headers: noStore });
+    const file = await redeemableFile(ik, r);
+    if (!file) return NextResponse.json({ state: 'revoked' }, { status: 410, headers: noStore });
+
     if (r.mode === 'once' && state === 'ready') {
       // claim it — only one device wins, even if two tap at the same moment
       const won = await q`
@@ -68,30 +74,32 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       if (!won.length) return NextResponse.json({ state: 'used' }, { status: 410, headers: noStore });
       await logEvent({ actor: 'visitor', action: 'share_open', target: r.name, ip: clientIp(req), detail: `shared by ${r.created_by}` });
     } else {
-      await q`UPDATE shares SET views = views + 1, opened_at = COALESCE(opened_at, now()) WHERE token = ${token}`;
+      const updated = await q`
+        UPDATE shares SET views = views + 1, opened_at = COALESCE(opened_at, now())
+        WHERE token = ${token} AND revoked_at IS NULL AND expires_at > now()
+        AND (mode = 'open' OR opened_device = ${device}) RETURNING 1`;
+      if (!updated.length) return NextResponse.json({ state: 'revoked' }, { status: 410, headers: noStore });
       if (r.views === 0) {
         await logEvent({ actor: 'visitor', action: 'share_open', target: r.name, ip: clientIp(req), detail: `shared by ${r.created_by}` });
       }
     }
 
-    const ik = ikClient();
-    if (!ik) return NextResponse.json({ error: 'Not available' }, { status: 500, headers: noStore });
-
-    // pictures stop working when the link does; a video or audio may finish playing
-    const left = Math.max(30, Math.floor((new Date(r.expires_at).getTime() - Date.now()) / 1000));
-    const isImage = r.media === 'image';
+    const left = remainingShareSeconds(r.expires_at);
+    if (!left) return NextResponse.json({ state: 'expired' }, { status: 410, headers: noStore });
+    const media = mediaOf(file);
+    const isImage = media === 'image';
     const url = ik.url({
-      path: r.file_path,
+      path: file.filePath,
       ...(isImage ? { transformation: [{ width: '1600', quality: '80' }] } : {}),
       signed: true,
-      expireSeconds: isImage ? left + 30 : left + 3600
+      expireSeconds: left
     } as never);
 
     return NextResponse.json({
       state: 'open',
       url,
-      media: r.media,
-      name: r.name,
+      media,
+      name: file.name,
       expiresAt: new Date(r.expires_at).toISOString()
     }, { headers: noStore });
   } catch (e) {

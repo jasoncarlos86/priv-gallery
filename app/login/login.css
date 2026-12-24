@@ -104,3 +104,15 @@
   .lg-mobile-only { display: block; margin-top: 6px; }
   .lg-side { padding: 24px 20px; }
 }
+/* Cohesive gallery palette, with readable form surfaces over photos. */
+.lg-page { background: radial-gradient(ellipse at 20% 10%, #26344d 0, #101216 55%); }
+.lg-box { border-color: #46526a; border-radius: 24px; box-shadow: 0 28px 100px #000b; }
+.lg-side { gap: 14px; padding: clamp(24px, 4vw, 42px); }
+.lg-side h1 { font-size: 28px; letter-spacing: -.9px; }
+.lg-side.glass { background: #171c27e8; }
+.lg-side.color { background: linear-gradient(150deg, #253858, #394c85 100%); }
+.lg-input { min-height: 46px; }
+.lg-btn { min-height: 44px; }
+.lg-btn.blue { background: #a8baff; color: #15203e; }
+.lg-page :is(button,input,a):focus-visible { outline: 2px solid #c1cfff; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .lg-page .wl-col { animation: none !important; } }

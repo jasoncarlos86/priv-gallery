@@ -1,37 +1,39 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { tileRatio, type Item } from './types';
+import { tileRatio, type Density, type Item } from './types';
 
-function columnsFor(width: number): number {
-  if (width < 420) return 2;
-  if (width < 700) return 3;
-  return Math.max(3, Math.min(7, Math.round(width / 240)));
+export function columnsFor(width: number, density: Density): number {
+  const target = density === 'compact' ? 155 : density === 'large' ? 330 : 240;
+  return Math.max(density === 'large' ? 1 : 2, Math.min(10, Math.round(width / target)));
 }
 
 /** Shortest column wins; placements never move as more items arrive. */
-export default function Masonry({ items, render }: {
+export default function Masonry({ items, render, density }: {
   items: Item[];
+  density: Density;
   render: (it: Item, i: number, ratio: number) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [cols, setCols] = useState(() =>
-    typeof window === 'undefined' ? 3 : columnsFor(window.innerWidth - 32)
+    3
   );
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    setCols(columnsFor(el.clientWidth, density));
+    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(entries => {
       const w = entries[0]?.contentRect.width || 0;
       if (w) setCols(c => {
-        const n = columnsFor(w);
+        const n = columnsFor(w, density);
         return n === c ? c : n;
       });
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [density]);
 
   const columns = useMemo(() => {
     const heights = new Array<number>(cols).fill(0);

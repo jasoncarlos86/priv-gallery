@@ -57,7 +57,7 @@ export type Shaper = <T extends LockableItem>(item: T, filePath: string) => T & 
 const pass: Shaper = <T extends LockableItem>(item: T) => item as T & LockFields;
 
 /** Every locked file with its lock: its own lock first, otherwise its folder group's. */
-async function allLocked(): Promise<{ file_id: string; group_id: string }[]> {
+export async function allLocked(): Promise<{ file_id: string; group_id: string }[]> {
   return q<{ file_id: string; group_id: string }>`
     SELECT file_id, group_id::text AS group_id FROM file_locks
     UNION ALL

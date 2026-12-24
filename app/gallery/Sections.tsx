@@ -4,7 +4,7 @@ import { useState, type JSX } from 'react';
 import Masonry from './Masonry';
 import LockedStrip from './LockedStrip';
 import { GroupTools } from './GroupSheets';
-import type { Item, View } from './types';
+import type { Density, Item, View } from './types';
 import './groups.css';
 
 export type Section = {
@@ -58,6 +58,7 @@ function GroupNote({ text }: { text: string }) {
 export default function Sections(p: {
   sections: Section[];
   view: View;
+  density: Density;
   isAdmin: boolean;
   isInbox: boolean;
   renderCell: (it: Item, index: number, ratio?: number) => JSX.Element;
@@ -101,7 +102,7 @@ export default function Sections(p: {
             )}
             {g.note && <GroupNote text={g.note} />}
             {openItems.length > 0 && (p.view === 'masonry' ? (
-              <Masonry items={openItems} render={(it, i, r) => p.renderCell(it, openIdx[i], r)} />
+              <Masonry density={p.density} items={openItems} render={(it, i, r) => p.renderCell(it, openIdx[i], r)} />
             ) : (
               <div className="grid">{openItems.map((it, i) => p.renderCell(it, openIdx[i]))}</div>
             ))}

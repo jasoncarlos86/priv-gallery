@@ -5,8 +5,10 @@ import '../features.css';
 import './gallery-head.css';
 import './groups.css';
 import './viewbars.css';
+import './gallery-refresh.css';
+import { ArrowUp, Images, SearchX, RefreshCw } from 'lucide-react';
 import {
-  type Item, type VItem, type Folder, type Collection, type Tag, type Kind, type Sort, type View,
+  type Item, type VItem, type Folder, type Collection, type Tag, type Kind, type Sort, type View, type Density,
   NEW, STALE_MS, KIND_KEYS, SORT_KEYS, NOUN,
   isKind, isSort, favIdOf, canOpen, isWaiting, fmtOpens, bareUrl, remember, writeUrl, pauseAll
 } from './types';
@@ -60,6 +62,10 @@ export default function GalleryPage() {
   const [kind, setKind] = useState<Kind>('all');
   const [sort, setSort] = useState<Sort>('newest');
   const [view, setView] = useState<View>('masonry');
+  const [density, setDensity] = useState<Density>('balanced');
+  const [details, setDetails] = useState(false);
+  const [foldersHidden, setFoldersHidden] = useState(false);
+  const [showTop, setShowTop] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState('');
@@ -195,6 +201,9 @@ export default function GalleryPage() {
     setKind(isKind(k) ? k : remember<Kind>('g.kind', 'all', KIND_KEYS));
     setSort(isSort(s) ? s : remember<Sort>('g.sort', 'newest', SORT_KEYS));
     setView(remember<View>('g.view', 'masonry', ['masonry', 'grid']));
+    setDensity(remember<Density>('g.density', 'balanced', ['compact', 'balanced', 'large']));
+    setDetails(remember('g.details', '0', ['0', '1']) === '1');
+    setFoldersHidden(remember('g.foldersHidden', '0', ['0', '1']) === '1');
     setSmart(remember<'1' | '0'>('g.smart', '0', ['1', '0']) === '1');
     wantVersionRef.current = p.get('vv');
   }, []);
@@ -202,6 +211,22 @@ export default function GalleryPage() {
   useEffect(() => { try { localStorage.setItem('g.kind', kind); } catch {} }, [kind]);
   useEffect(() => { try { localStorage.setItem('g.sort', sort); } catch {} }, [sort]);
   useEffect(() => { try { localStorage.setItem('g.view', view); } catch {} }, [view]);
+
+  useEffect(() => {
+    const onScroll = () => setShowTop(window.scrollY > 650);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  function updateDensity(next: Density) {
+    setDensity(next);
+    try { localStorage.setItem('g.density', next); } catch {}
+  }
+  function togglePreference(key: string, next: boolean, set: (v: boolean) => void) {
+    set(next);
+    try { localStorage.setItem(key, next ? '1' : '0'); } catch {}
+  }
 
   /* ---------------- hearts and tags ---------------- */
   const loadFavIds = useCallback(() => {
@@ -382,11 +407,14 @@ export default function GalleryPage() {
     }
   }
 
-  function toggleSmart() {
+  function toggleSmart(text = searchText) {
     const next = !smart;
     setSmart(next);
     try { localStorage.setItem('g.smart', next ? '1' : '0'); } catch {}
-    if (searchText) setFolder((next ? SMART : SEARCH) + searchText);
+    if (text.replace(/\s/g, '').length >= 2) {
+      if (!inSearch(folder)) beforeSearchRef.current = folder;
+      setFolder((next ? SMART : SEARCH) + text);
+    } else onSearch('');
   }
 
   /* ---------------- versions of the open item ---------------- */
@@ -773,7 +801,8 @@ export default function GalleryPage() {
   const current = open !== null ? items[open] : null;
   const shown = alt ?? current;
   const noun = NOUN[kind];
-  const countLabel = total !== null ? `${items.length} / ${total} ${noun}` : `${items.length} loaded`;
+  const countLabel = total !== null ? `${items.length.toLocaleString()} of ${total.toLocaleString()} ${noun}` : `${items.length.toLocaleString()} ${noun} loaded`;
+  const contextTitle = isSearch || isSmart ? 'Search results' : isForYou ? 'For you' : isNewView ? 'Recently added' : isInbox ? 'Inbox' : isLockedView ? 'Locked files' : isSimView ? 'Similar media' : currentTag?.name || currentCol?.name || folders.find(f => f.path === folder)?.name || 'Your library';
   const position = `${(open ?? 0) + 1} / ${total ?? items.length}`;
   const confirmItems = confirm
     ? (confirm.ids.map(id => items.find(i => i.id === id) || vItems.find(v => v.id === id)).filter(Boolean) as Item[])
@@ -792,6 +821,7 @@ export default function GalleryPage() {
       selected={selected.has(it.id)}
       fav={favIds.has(it.id)}
       isNew={bell.isNewItem(it)}
+      details={details}
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
     />
@@ -816,12 +846,20 @@ export default function GalleryPage() {
     : 'Loading…';
 
   return (
-    <main className={`wrap${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
+    <main className={`wrap gallery-refresh density-${density}${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
       {me && !ended && <Account me={me} />}
       {restricted && <div className="wm wm-page" style={{ backgroundImage: wmUrl }} />}
 
       <GalleryHeader
         countLabel={countLabel}
+        contextTitle={contextTitle}
+        searchScope={isSearch || isSmart ? 'search' : folder || ''}
+        density={density}
+        onDensity={updateDensity}
+        details={details}
+        onDetails={() => togglePreference('g.details', !details, setDetails)}
+        foldersHidden={foldersHidden}
+        onFoldersHidden={() => togglePreference('g.foldersHidden', !foldersHidden, setFoldersHidden)}
         me={me}
         isAdmin={isAdmin}
         bellOpen={bell.bellOpen}
@@ -909,11 +947,12 @@ export default function GalleryPage() {
       />
 
       {noFolders ? (
-        <p className="muted page-note left">No folders have been shared with you yet.</p>
+        <div className="gallery-empty"><Images size={32} /><h2>No shared folders yet</h2><p>Folders will appear here when the administrator gives you access.</p></div>
       ) : (
         <Sections
           sections={sections}
           view={view}
+          density={density}
           isAdmin={isAdmin}
           isInbox={isInbox}
           renderCell={renderCell}
@@ -924,13 +963,23 @@ export default function GalleryPage() {
         />
       )}
 
-      {err && <p className="page-err">{err}</p>}
-      {!busy && done && !items.length && !err && !noFolders && <p className="muted page-note left">{emptyText}</p>}
-      {(busy || restoring) && <p className="muted page-note">{loadingText}</p>}
+      {err && <div className="gallery-empty" role="alert"><h2>Could not load media</h2><p>{err}</p><button className="btn" onClick={() => reload()}><RefreshCw size={15} /> Try again</button></div>}
+      {!busy && done && !items.length && !err && !noFolders && (
+        <div className="gallery-empty">
+          {isSearch || isSmart ? <SearchX size={32} /> : <Images size={32} />}
+          <h2>{isSearch || isSmart ? 'No results' : 'Nothing to display'}</h2>
+          <p>{emptyText}</p>
+          {(isSearch || isSmart) && <button className="btn" onClick={() => onSearch('')}>Clear search</button>}
+          {kind !== 'all' && <button className="btn" onClick={() => setKind('all')}>Show all media</button>}
+          {isAdmin && isPlainFolder && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>Upload files</button>}
+        </div>
+      )}
+      {(busy || restoring) && <p className="muted page-note" role="status">{loadingText}</p>}
       {done && items.length > 0 && !busy && !restoring && (
         <p className="muted page-note">All {items.length} {noun} loaded</p>
       )}
 
+      {showTop && !selecting && !shown && <button className="gallery-top" aria-label="Back to top" title="Back to top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={20} /></button>}
       <div ref={sentinel} className="sentinel" />
 
       {selecting && !isInbox && (

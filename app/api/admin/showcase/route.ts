@@ -4,6 +4,7 @@ import { getViewer } from '@/lib/users';
 import { ikClient, ikx, mediaOf, signedUrl, isTrashPath, type IKFile } from '@/lib/imagekit';
 import { allFiles } from '@/lib/library';
 import { ensureShowcaseTable, signinSettings, setSetting } from '@/lib/settings';
+import { canShareFile } from '@/lib/share-policy';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -75,6 +76,7 @@ export async function POST(req: NextRequest) {
         if (!ik) return fail('ImageKit keys are not configured', 500);
         const d = (await ikx(ik).getFileDetails(fileId)) as IKFile;
         if (!d?.filePath || isTrashPath(d.filePath) || mediaOf(d) !== 'image') return fail('Only pictures can go on the sign-in page');
+        if (d.fileId !== fileId || !(await canShareFile(d))) return fail('Locked or unavailable pictures cannot be used on the sign-in page', 403);
         await q`
           INSERT INTO signin_showcase (file_id, file_path) VALUES (${fileId}, ${d.filePath})
           ON CONFLICT (file_id) DO NOTHING`;

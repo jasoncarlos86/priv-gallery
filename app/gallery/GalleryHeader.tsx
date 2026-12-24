@@ -2,15 +2,23 @@
 
 import Link from 'next/link';
 import type { ComponentProps } from 'react';
-import { Bell, CircleHelp, LayoutDashboard, LayoutGrid, LogOut, ShieldCheck, Upload, UserRound } from 'lucide-react';
+import { Bell, ChevronDown, ChevronUp, CircleHelp, Image, Info, LayoutDashboard, LayoutGrid, LogOut, ShieldCheck, Upload, UserRound } from 'lucide-react';
 import FolderBar from './FolderBar';
 import SearchBox from './SearchBox';
-import { KINDS, SORT_KEYS, SORT_LABELS, type Kind, type Me, type Sort, type View } from './types';
+import { KINDS, SORT_KEYS, SORT_LABELS, type Density, type Kind, type Me, type Sort, type View } from './types';
 import './viewbars.css';
 
 /** Everything pinned at the top: title and account buttons, folder & chip rows, search and tools. */
 export default function GalleryHeader(p: {
   countLabel: string;
+  contextTitle: string;
+  searchScope: string;
+  density: Density;
+  onDensity: (d: Density) => void;
+  details: boolean;
+  onDetails: () => void;
+  foldersHidden: boolean;
+  onFoldersHidden: () => void;
   me: Me | null;
   isAdmin: boolean;
   bellOpen: boolean;
@@ -24,7 +32,7 @@ export default function GalleryHeader(p: {
   searchText: string;
   smart: boolean;
   onSearch: (text: string) => void;
-  onToggleSmart: () => void;
+  onToggleSmart: (text: string) => void;
   kind: Kind;
   onKind: (k: Kind) => void;
   showSort: boolean;
@@ -45,8 +53,7 @@ export default function GalleryHeader(p: {
   return (
     <div className="ghead">
       <div className="top">
-        <h1>Gallery</h1>
-        <span className="muted">{p.countLabel}</span>
+        <h1 className="gallery-brand"><span className="gallery-symbol"><Image size={20} /></span> Gallery</h1>
         <span className="push" />
         {p.me && (
           <Link href="/gallery/profile" className="btn btn-ic" title="Your account" aria-label={`Your account (${p.me.username})`}>
@@ -87,10 +94,16 @@ export default function GalleryHeader(p: {
         </button>
       </div>
 
-      <FolderBar {...p.folderBar} />
+      <div className="library-heading">
+        <div className="library-context"><h2 title={p.contextTitle}>{p.contextTitle}</h2><span>{p.countLabel}</span></div>
+        <button className="btn btn-ic" aria-expanded={!p.foldersHidden} onClick={p.onFoldersHidden}>
+          {p.foldersHidden ? <ChevronDown size={16} /> : <ChevronUp size={16} />} Folders &amp; collections
+        </button>
+      </div>
+      {!p.foldersHidden && <FolderBar {...p.folderBar} />}
 
       <div className="tools">
-        <SearchBox value={p.searchText} smart={p.smart} onSearch={p.onSearch} onToggleSmart={p.onToggleSmart} />
+        <SearchBox scope={p.searchScope} value={p.searchText} smart={p.smart} onSearch={p.onSearch} onToggleSmart={p.onToggleSmart} />
         <div className="seg" role="group" aria-label="Show">
           {KINDS.map(k => (
             <button key={k.key} aria-pressed={p.kind === k.key} onClick={() => p.onKind(k.key)}>{k.label}</button>
@@ -113,6 +126,10 @@ export default function GalleryHeader(p: {
             <LayoutGrid size={16} />
           </button>
         </div>
+        <select className="sort density-select" aria-label="Tile size" value={p.density} onChange={e => p.onDensity(e.target.value as Density)}>
+          <option value="compact">Compact</option><option value="balanced">Balanced</option><option value="large">Large</option>
+        </select>
+        <button className="btn btn-ic details-toggle" title="Show file details" aria-label="Show file details" aria-pressed={p.details} onClick={p.onDetails}><Info size={16} /></button>
         {p.showAdminTools && (
           <>
             {p.canUpload && (

@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import { q } from '@/lib/db';
-import { ikClient, signedUrl, isTrashPath } from '@/lib/imagekit';
-import { allFiles } from '@/lib/library';
+import { ikClient, ikx, mediaOf, type IKFile } from '@/lib/imagekit';
+import { pool } from '@/lib/walk';
+import { allLocked, ensureFileLockTables } from '@/lib/filelocks';
+import { allLocks, upcoming } from '@/lib/locks';
+import { sharePathAllowed } from '@/lib/share-policy';
 import { signupSettings, signinSettings, ensureShowcaseTable } from '@/lib/settings';
 
 export const runtime = 'nodejs';
@@ -16,20 +19,33 @@ export async function GET() {
     const ik = ikClient();
     if (ik && process.env.DATABASE_URL) {
       await ensureShowcaseTable();
-      const rows = await q<{ file_id: string }>`SELECT file_id FROM signin_showcase ORDER BY at DESC LIMIT 60`;
+      const rows = await q<{ file_id: string }>`SELECT file_id FROM signin_showcase ORDER BY at DESC LIMIT 24`;
       if (rows.length) {
-        const { blur } = await signinSettings();
-        const byId = new Map((await allFiles(ik)).map(f => [f.fileId, f]));
-        photos = rows
-          .map(r => byId.get(r.file_id))
-          .filter((f): f is NonNullable<typeof f> => !!f && !isTrashPath(f.filePath))
-          .map(f => signedUrl(ik, f.filePath, [{ width: '240', quality: '55', ...(blur ? { blur: '25' } : {}) }]));
+        // Resolve current file paths and all lock rules before returning public images.
+        // A former showcase picture may have been moved into a protected folder.
+        await ensureFileLockTables();
+        const [{ blur }, locked, folders, schedules] = await Promise.all([
+          signinSettings(), allLocked(), allLocks(), upcoming()
+        ]);
+        const ids = new Set(locked.map(r => r.file_id));
+        const paths = [...folders, ...schedules.map(s => s.path)];
+        const results: Record<string, string> = {};
+        await pool(rows, 5, async row => {
+          if (ids.has(row.file_id)) return;
+          const file = await ikx(ik).getFileDetails(row.file_id).catch(() => null) as IKFile | null;
+          if (!file || file.fileId !== row.file_id || mediaOf(file) !== 'image' || !sharePathAllowed(file, paths, false)) return;
+          results[row.file_id] = ik.url({
+            path: file.filePath, signed: true, expireSeconds: 300,
+            transformation: [{ width: '240', quality: '55', ...(blur ? { blur: '25' } : {}) }]
+          });
+        });
+        photos = rows.map(row => results[row.file_id]).filter(Boolean);
       }
     }
 
     return NextResponse.json({ signups: sg.enabled, photos }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     console.error('[auth config]', e);
-    return NextResponse.json({ signups: false, photos: [] });
+    return NextResponse.json({ signups: false, photos: [] }, { headers: { 'Cache-Control': 'no-store' } });
   }
 }

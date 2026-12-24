@@ -88,3 +88,20 @@ a.stat:hover { border-color: #3a3a3a; }
   flex: 1 1 200px; min-width: 0; padding: 7px 11px; border-radius: 8px;
   border: 1px solid #3a3a3a; background: #121212; color: #eee; font: 13px system-ui;
 }
+/* Match the gallery shell without changing management workflows. */
+.adm { background: #101216; }
+.adm-nav { background: #15191f; border-color: #303640; }
+.adm-brand { font-size: 18px; letter-spacing: -.4px; padding-bottom: 20px; }
+.adm-link { min-height: 42px; color: #bcc5d3; border-radius: 9px; }
+.adm-link.on { background: #2b3959; color: #dbe4ff; }
+.adm .stat, .adm .panel { background: #191e26; border-color: #303640; border-radius: 13px; }
+.adm .stat { padding: 15px; gap: 5px; }
+.adm .stat .v { font-size: 28px; letter-spacing: -.6px; }
+.adm .panel { padding: 17px; }
+.adm .rank a, .adm .rank .r { background: #12151b; }
+.adm :is(button,a,input,select):focus-visible { outline: 2px solid #b5c7ff; outline-offset: 3px; }
+@media (max-width: 760px) {
+  .adm-nav { overflow-x: auto; justify-content: flex-start; }
+  .adm-link { flex: 1 0 auto; min-width: 60px; }
+  .adm .dash-grid { grid-template-columns: minmax(0, 1fr); }
+}

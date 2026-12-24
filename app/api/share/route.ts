@@ -4,6 +4,7 @@ import { getViewer } from '@/lib/users';
 import { mediaAccessFor } from '@/lib/media-access';
 import { ikClient, mediaOf } from '@/lib/imagekit';
 import { ensureShareTable, newToken, SHARE_MINUTES } from '@/lib/shares';
+import { canShareFile } from '@/lib/share-policy';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status, ...noStore });
 
 /** Make a 10-minute public link to one file. */
 export async function POST(req: NextRequest) {
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
     if (!ik) return fail('ImageKit keys are not configured', 500);
     const d = await (await mediaAccessFor(v, ik)).resolve(fileId);
     if (!d) return fail('File not found', 404);
+    if (!(await canShareFile(d))) return fail('Locked or unavailable files cannot be shared', 403);
 
     await ensureShareTable();
     const token = newToken();

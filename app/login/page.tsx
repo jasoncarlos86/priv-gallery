@@ -74,7 +74,7 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: String(fd.get('username') || ''), password: String(fd.get('password') || '') })
       });
-      if (res.ok) { router.replace(next.startsWith('/') ? next : '/gallery'); return; }
+      if (res.ok) { router.replace(next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/gallery'); return; }
       const d = await res.json().catch(() => ({} as { error?: string }));
       setErr(d.error || 'Sign in failed');
     } catch {
