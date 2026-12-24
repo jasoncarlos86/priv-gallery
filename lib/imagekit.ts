@@ -255,7 +255,14 @@ export function signedUrl(ik: ImageKit, path: string, transformation?: Tr): stri
   } as never);
 }
 
+/**
+ * The stored file itself. Without this ImageKit re-compresses everything it delivers (videos to quality 50),
+ * so an HD video looked soft in the gallery although the stored file was fine.
+ */
+export const originalUrl = (ik: ImageKit, filePath: string) => signedUrl(ik, filePath, [{ original: 'true' }]);
+
 export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
+  const original = originalUrl(ik, filePath);
   return {
     // videos use our own JPG thumbnail; if it isn't made yet the gallery falls back to the video itself
     thumb:
@@ -264,10 +271,8 @@ export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
         : media === 'video'
           ? signedUrl(ik, posterPath(filePath), [{ width: '480', quality: '65' }])
           : '',
-    view:
-      media === 'image'
-        ? signedUrl(ik, filePath, [{ width: '1600', quality: '80' }])
-        : signedUrl(ik, filePath),
-    original: signedUrl(ik, filePath)
+    // sharp on a large or high-density screen, never enlarged; zooming in loads the original
+    view: media === 'image' ? signedUrl(ik, filePath, [{ width: '2048', quality: '90', crop: 'at_max' }]) : original,
+    original
   };
 }

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer } from '@/lib/users';
-import { ikClient, mediaOf, signedUrl, posterPath, cleanPath, errMsg, POSTERS, type IKFile } from '@/lib/imagekit';
+import { ikClient, mediaOf, posterPath, cleanPath, errMsg, POSTERS, type IKFile, originalUrl } from '@/lib/imagekit';
 import { allFolders, filesIn } from '@/lib/walk';
 
 export const runtime = 'nodejs';
@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
     const missing = videos
       .filter(f => !have.has(posterPath(f.filePath).split('/').pop() as string))
       .slice(0, 1000)
-      .map(f => ({ id: f.fileId, name: f.name, path: f.filePath, src: signedUrl(ik, f.filePath) }));
+      .map(f => ({ id: f.fileId, name: f.name, path: f.filePath, src: originalUrl(ik, f.filePath) }));
 
     return NextResponse.json({ total: videos.length, missingCount: videos.length - (videos.length - missing.length), missing }, noStore);
   } catch (e) {

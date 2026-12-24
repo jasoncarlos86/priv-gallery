@@ -92,11 +92,13 @@ export default function Lightbox(p: {
   const [statsOpen, setStatsOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [zoom, setZoom] = useState(false);
+  /** Some originals (HEIC, say) don't open in every browser: zoom the converted copy then. */
+  const [badOriginal, setBadOriginal] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { setZoom(false); setFailed(false); setAttempt(0); }, [shown.id, shown.view]);
+  useEffect(() => { setZoom(false); setBadOriginal(false); setFailed(false); setAttempt(0); }, [shown.id, shown.view]);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     closeRef.current?.focus({ preventScroll: true });
@@ -355,7 +357,7 @@ export default function Lightbox(p: {
                   {!restricted && shown.original && <a className="btn" href={shown.original} target="_blank" rel="noopener noreferrer">Open file</a>}
                 </div>
               ) : (
-                <img key={`${shown.id}:${attempt}`} src={shown.view} alt={title} draggable={false} onError={() => setFailed(true)}
+                <img key={`${shown.id}:${attempt}`} src={zoom && shown.original && !badOriginal ? shown.original : shown.view} alt={title} draggable={false} onError={() => (zoom && !badOriginal ? setBadOriginal(true) : setFailed(true))}
                   style={!zoom && shown.width && shown.height ? { aspectRatio: `${shown.width} / ${shown.height}`, backgroundImage: shown.thumb ? `url("${shown.thumb}")` : undefined } : undefined}
                   onClick={() => setZoom(x => !x)} />
               )}

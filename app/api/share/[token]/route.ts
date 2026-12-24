@@ -95,7 +95,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const isImage = media === 'image';
     const url = ik.url({
       path: file.filePath,
-      ...(isImage ? { transformation: [{ width: '1600', quality: '80' }] } : {}),
+      // the stored file as it is for video and audio: ImageKit would re-compress it otherwise
+      transformation: isImage ? [{ width: '2048', quality: '90', crop: 'at_max' }] : [{ original: 'true' }],
       signed: true,
       expireSeconds: left
     } as never);

@@ -2,9 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { isUnder } from '@/lib/access-policy';
 import { getViewer } from '@/lib/users';
-import {
-  ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isInboxPath, dim, errMsg, INBOX, type IKFile
-} from '@/lib/imagekit';
+import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isInboxPath, dim, errMsg, INBOX, type IKFile, originalUrl } from '@/lib/imagekit';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
 import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
@@ -229,7 +227,7 @@ export async function POST(req: NextRequest) {
           const media = mediaOf(d);
           moved.push({
             id: now, was: id, path, media,
-            src: media === 'image' ? signedUrl(ik, path, [{ width: '512', quality: '80' }]) : signedUrl(ik, path)
+            src: media === 'image' ? signedUrl(ik, path, [{ width: '512', quality: '80' }]) : originalUrl(ik, path)
           });
         } catch (e) {
           failed.push({ id, error: errMsg(e) });

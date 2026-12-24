@@ -127,7 +127,7 @@ export function boardMedia(ik:ImageKit,f:IKFile,name:string,source:'legacy'|'per
   const media = mediaOf(f);
   const url = (path:string, transformation?: Record<string,string>[]) => ik.url({path, signed:true, expireSeconds:300, ...(transformation ? {transformation}: {})} as never);
   return { id:f.fileId, name, source, audience, media, size:size ?? f.size ?? null, width:dim(f.width), height:dim(f.height),
-    thumb: media === 'image' ? url(f.filePath,[{width:'480',quality:'65'}]) : media==='video'?url(f.filePath+'/ik-thumbnail.jpg',[{width:'480',quality:'65'}]):'', view:media === 'image' ? url(f.filePath,[{width:'1600',quality:'80'}]) : url(f.filePath) };
+    thumb: media === 'image' ? url(f.filePath,[{width:'480',quality:'65'}]) : media==='video'?url(f.filePath+'/ik-thumbnail.jpg',[{width:'480',quality:'65'}]):'', view:media === 'image' ? url(f.filePath,[{width:'2048',quality:'90',crop:'at_max'}]) : url(f.filePath,[{original:'true'}]) };
 }
 export type BoardItem = ReturnType<typeof boardMedia> & { originBoard?:string; creator?:string; ownAsset?:boolean; canRemove?:boolean; pinned?:boolean;tags?:string[];caption?:string };
 /** Resolve only a direct publication by the asset owner. Reposts cannot form permission chains. */
