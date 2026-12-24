@@ -59,10 +59,10 @@ test('reject browser cross-origin or non-JSON mutations',()=>{
  assert.equal(validBoardMutation(new Headers({'content-type':'application/json','sec-fetch-site':'same-origin'})),true);
 });
 test('new backup format includes board tables and legacy version 2 backups remain valid',()=>{
- const old=BACKUP_GROUPS.core.filter(t=>!['boards','board_assets','board_items','board_members','board_upload_usage','board_upload_sessions','board_reports'].includes(t));
+ const old=BACKUP_GROUPS.core.filter(t=>!['boards','board_assets','board_items','board_members','board_upload_usage','board_upload_sessions','board_reports','board_follows'].includes(t));
  const payload:BackupPayload={app:'priv-gallery',format:2,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:[...old]};
  const sha256='a'.repeat(64);
  assert.equal(validateBackupShape({...payload,sha256}),true);
  assert.equal(validateBackupShape({...payload,format:3,sha256}),false);
- assert.equal(validateBackupShape({...payload,format:3,absent:[...BACKUP_GROUPS.core],sha256}),true);
+ assert.equal(validateBackupShape({...payload,format:3,absent:BACKUP_GROUPS.core.filter(t=>t!=='board_follows'),sha256}),true);
 });

@@ -1,14 +1,15 @@
 'use client';
 import { useEffect,useState } from 'react';
 import { Folder,Images,Users,Flag,Search } from 'lucide-react';
+import Maintenance from './Maintenance';
 import {request,fmtBytes} from '../../gallery/boards/client';
 type Data={boards:{id:string;name:string;owner_name:string;visibility:string;hidden:boolean}[];assets:{file_id:string;name:string;owner_name:string;media:string;size:number;audience:string;hidden:boolean}[];users:{id:number;username:string;enabled:boolean;quota:number;used:number;unconfirmed:number}[];reports:{id:string;board_id:string;name:string;owner_name:string;reason:string}[];more:boolean};
 export default function Page(){
- const [tab,setTab]=useState<'boards'|'assets'|'users'|'reports'>('boards'),[data,setData]=useState<Data|null>(null),[query,setQuery]=useState(''),[term,setTerm]=useState(''),[skip,setSkip]=useState(0),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[tick,setTick]=useState(0);
+ const [maintenance,setMaintenance]=useState(false),[tab,setTab]=useState<'boards'|'assets'|'users'|'reports'>('boards'),[data,setData]=useState<Data|null>(null),[query,setQuery]=useState(''),[term,setTerm]=useState(''),[skip,setSkip]=useState(0),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[tick,setTick]=useState(0);
  useEffect(()=>{const c=new AbortController();setData(null);setErr('');request<Data>('/api/admin/boards?'+new URLSearchParams({q:term,skip:String(skip)}),undefined,c.signal).then(setData).catch(e=>{if(!c.signal.aborted)setErr(e.message);});return()=>c.abort();},[term,skip,tick]);
  async function act(body:Record<string,unknown>){setBusy(true);try{await request('/api/admin/boards',body);setTick(x=>x+1);}catch(e){setErr((e as Error).message);}finally{setBusy(false);}}
- return <main className="wrap"><div className="top"><h1>Boards & uploads</h1></div>
- <div className="tools"><form className="row" onSubmit={e=>{e.preventDefault();setTerm(query);setSkip(0);}}><input className="search" placeholder="Search boards, media or members" aria-label="Search" value={query} onChange={e=>setQuery(e.target.value)}/><button className="btn"><Search size={15}/> Search</button></form></div>
+ return <main className="wrap"><div className="top"><h1>Boards & uploads</h1><button className="btn" onClick={()=>setMaintenance(x=>!x)}>{maintenance?'Back to moderation':'Storage maintenance'}</button></div>
+ {maintenance?<Maintenance/>:<><div className="tools"><form className="row" onSubmit={e=>{e.preventDefault();setTerm(query);setSkip(0);}}><input className="search" placeholder="Search boards, media or members" aria-label="Search" value={query} onChange={e=>setQuery(e.target.value)}/><button className="btn"><Search size={15}/> Search</button></form></div>
  <div className="tabs" role="group" aria-label="Moderation sections">{([{k:'boards',n:'Boards',i:Folder},{k:'assets',n:'Media',i:Images},{k:'users',n:'Upload quotas',i:Users},{k:'reports',n:'Reports',i:Flag}] as const).map(t=><button key={t.k} className="tab" aria-pressed={tab===t.k} onClick={()=>{setTab(t.k);setSkip(0);}}><t.i size={15}/> {t.n}</button>)}</div>
  {err&&<p role="alert" className="gm-err">{err}</p>}{!data&&!err&&<p role="status">Loading…</p>}
  {data&&<section className="panel">
@@ -18,5 +19,5 @@ export default function Page(){
  {tab==='reports'&&data.reports.map(r=><div className="board-admin-row" key={r.id}><div><strong>{r.name} · {r.owner_name}</strong><small>{r.reason}</small></div><button className="btn btn-danger" disabled={busy} onClick={()=>void act({op:'board',id:r.board_id,hidden:true})}>Hide board</button><button className="btn" disabled={busy} onClick={()=>void act({op:'report',id:r.id})}>Resolve</button></div>)}
  {!data[tab].length&&<p className="muted">No results.</p>}</section>}
  <div className="tools"><button className="btn" disabled={!skip} onClick={()=>setSkip(s=>Math.max(0,s-50))}>Previous</button><button className="btn" disabled={!data?.more} onClick={()=>setSkip(s=>s+50)}>Next</button></div>
- </main>;
+ </>}</main>;
 }

@@ -9,6 +9,7 @@ export default function BoardRail({folder}:{folder:string|null}){
   const importFolder=async()=>{setBusy(true);setErr('');try{const d=await boardPost<{board:BoardInfo}>({op:'import_folder',folder});location.href='/gallery/boards?id='+d.board.id;}catch(e){setErr((e as Error).message);}finally{setBusy(false);}};
   return <nav className="board-rail-nav" aria-label="Personal boards">
     <span className="row-label">Boards</span>
+    <Link href="/gallery/boards?mode=foryou" className="chip"><Globe size={15}/> For you + community</Link>
     <Link href="/gallery/boards?mode=community" className="chip"><Globe size={15}/> Community</Link>
     <span className="row-label">My library</span>
     <Link href="/gallery/boards" className="chip"><FolderPlus size={15}/> My boards</Link>

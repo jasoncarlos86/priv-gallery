@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { Bell, FolderPlus, ChevronDown, ChevronUp, CircleHelp, Image, Info, SlidersHorizontal, LayoutDashboard, LayoutGrid, List, CalendarDays, LogOut, ShieldCheck, Upload, UserRound } from 'lucide-react';
+import { Bell, Compass, ChevronDown, ChevronUp, CircleHelp, Image, Info, SlidersHorizontal, LayoutDashboard, LayoutGrid, List, CalendarDays, LogOut, ShieldCheck, Upload, UserRound } from 'lucide-react';
 import SearchBox from './SearchBox';
 import { KINDS, SORT_KEYS, SORT_LABELS, type Density, type Kind, type Me, type Sort, type View } from './types';
 import './viewbars.css';
@@ -59,7 +59,7 @@ export default function GalleryHeader(p: {
           <span className="gallery-context-count">{p.countLabel}</span>
         </div>
         <span className="push" />
-        {p.me && !p.me.restricted && <Link href="/gallery/boards" className="btn btn-ic" title="My boards" aria-label="My boards"><FolderPlus size={16}/><span className="who">Boards</span></Link>}
+        {p.me && !p.me.restricted && <Link href="/gallery/boards?mode=foryou" className="btn btn-ic" title="Discover and boards" aria-label="Discover and boards"><Compass size={16}/><span className="who">Discover</span></Link>}
         {p.me && (
           <Link href="/gallery/profile" className="btn btn-ic" title="Your account" aria-label={`Your account (${p.me.username})`}>
             <UserRound size={15} /> <span className="who">{p.me.username}</span>

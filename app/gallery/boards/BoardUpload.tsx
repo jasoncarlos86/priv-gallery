@@ -25,9 +25,19 @@ export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardI
     for(const e of entries.filter(x=>x.status==='queued'||(x.status==='error'&&x.fileId&&x.reservation))){
       try{
         let reservation=e.reservation,fileId=e.fileId;
+        if(e.file.size>100*1024**2)throw new Error('File exceeds the upload limit');
         if(!reservation||!fileId){
           patch(e.id,{status:'uploading',error:undefined});
-          const auth=await request<{id:string;url:string;fields:Record<string,string>}>('/api/boards/upload',{op:'prepare',name:e.file.name,mime:e.file.type,size:e.file.size,boardId:board});
+          const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await e.file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+          const payload={op:'prepare',name:e.file.name,mime:e.file.type,size:e.file.size,boardId:board,sha256};
+          type Auth={id:string;url:string;fields:Record<string,string>;duplicate?:boolean;name?:string;fileId?:string};
+          let auth=await request<Auth>('/api/boards/upload',payload);
+          if(auth.duplicate){
+            if(!window.confirm('Possible duplicate: '+auth.name+'. Upload another copy anyway?')){
+              patch(e.id,{status:'done',progress:100,error:'Skipped possible duplicate'});continue;
+            }
+            auth=await request<Auth>('/api/boards/upload',{...payload,allowDuplicate:true});
+          }
           reservation=auth.id;patch(e.id,{reservation});
           fileId=await send(e.file,auth,n=>patch(e.id,{progress:n}));patch(e.id,{fileId,status:'registering'});
         }
@@ -47,7 +57,7 @@ export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardI
       </button>
       <div className="board-upload-queue">{entries.map(e=><div key={e.id} className="board-upload-row"><span><strong>{e.file.name}</strong><small>{e.error||e.status} · {fmtBytes(e.file.size)}</small>{e.status==='uploading'&&<progress max={100} value={e.progress}/>}</span>{e.status==='done'?<CheckCircle2 size={18}/>:<button disabled={running} onClick={()=>setEntries(p=>p.filter(x=>x.id!==e.id))}>Remove</button>}</div>)}</div>
       <button className="board-primary" disabled={running||!entries.some(e=>e.status==='queued'||(e.status==='error'&&e.fileId&&e.reservation))} onClick={()=>void start()}>{running?'Uploading…':'Upload selected / retry registration'}</button>
-      <small>Failed or unconfirmed upload reservations count towards your quota until reviewed. Failed registrations can be retried here without uploading again.</small>
+      <small>Possible duplicates are flagged using a client checksum or matching name and size. No media is automatically deleted. Failed or unconfirmed upload reservations count towards your quota until reviewed. Failed registrations can be retried here without uploading again.</small>
     </>}
   </section>;
 }

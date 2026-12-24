@@ -37,8 +37,9 @@ export async function GET(req:NextRequest) {
       const [b]=await q<Board>`SELECT * FROM boards WHERE id=${id}::uuid AND deleted_at IS NULL`;
       if(!b||!(await readable(b,a)))return fail('Board not found',404);
       const ik=ikClient(); if(!ik)return fail('Media storage unavailable',503);
-      const members=b.owner_key===a.key?await q`SELECT member_key AS key,member_name AS name FROM board_members WHERE board_id=${id}::uuid ORDER BY member_name`:[];
-      return json({board:boardSummary(b,a),members,...await readBoardItems(ik,v,a,b,skip)});
+      const members=b.owner_key===a.key?await q`SELECT member_key AS key,member_name AS name,editor FROM board_members WHERE board_id=${id}::uuid ORDER BY member_name`:[];
+      const following=b.visibility==='community'&&!!(await q`SELECT 1 FROM board_follows WHERE follower_key=${a.key} AND target_key=${'b:'+id}`)[0];
+      return json({board:{...boardSummary(b,a),following},members,...await readBoardItems(ik,v,a,b,skip)});
     }
     let list:Board[];
     if(mode==='community') list=await q<Board>`
@@ -56,7 +57,7 @@ export async function GET(req:NextRequest) {
         SELECT DISTINCT ON (i.board_id) i.board_id::text,i.source,i.file_id,b.owner_key AS board_owner,b.visibility,
           a.owner_key,a.path,a.name,a.media,a.size,a.width,a.height,a.audience,a.hidden,a.created_at
         FROM board_items i JOIN boards b ON b.id=i.board_id LEFT JOIN board_assets a ON a.file_id=i.file_id AND i.source='personal'
-        WHERE i.board_id=ANY(${first.map(b=>b.id)}::uuid[]) AND NOT b.hidden AND b.deleted_at IS NULL
+        WHERE i.origin_board_id IS NULL AND i.board_id=ANY(${first.map(b=>b.id)}::uuid[]) AND NOT b.hidden AND b.deleted_at IS NULL
         AND ((i.source='legacy' AND b.owner_key=${a.key}) OR (i.source='personal' AND a.media='image' AND NOT a.hidden AND a.owner_key=b.owner_key
           AND (b.owner_key=${a.key} OR (b.visibility='community' AND a.audience='community') OR (b.visibility='shared' AND a.audience IN ('shared','community') AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${a.key})))))
         ORDER BY i.board_id,i.added_at DESC,i.file_id`;

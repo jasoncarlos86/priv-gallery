@@ -24,3 +24,11 @@
 @media(max-width:800px){.boards-shell{display:block}.boards-nav{position:static;height:auto;max-height:none;flex-direction:row;overflow-x:auto;align-items:center;padding:8px;gap:6px;border-right:0;border-bottom:1px solid var(--b-line)}.boards-nav a,.boards-nav button{flex:none;font-size:12px}.boards-brand,.boards-label{display:none!important}.boards-content{padding:18px 12px}.board-media-grid{columns:2 135px;column-gap:8px}.board-media{padding:5px;margin-bottom:8px}.board-card{padding:7px}.board-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.board-cover{height:100px}.board-viewer-content{grid-template-columns:30px minmax(0,1fr) 30px;gap:3px}.board-viewer-content button{padding:2px}}
 
 .board-cover{overflow:hidden}.board-cover img{width:100%;height:100%;object-fit:cover}.board-cover .board-cover-badge{position:absolute;right:8px;top:8px;background:#10141bcb;color:white;border-radius:7px;padding:6px;margin:0;display:grid;place-items:center}
+
+/* Batch 07: compact media-first discovery with clear creator attribution. */
+.board-creator{display:inline-block;color:var(--b-accent);font-size:12px;text-decoration:none;margin:0 2px 6px}.board-creator:hover{text-decoration:underline}
+.board-reason{display:block;color:var(--b-muted);font-size:11px;line-height:1.4;margin:0 2px 7px}
+.boards-shell .board-pin{width:100%;min-height:32px;font-size:12px;margin:3px 0;background:#212c3d;border-color:#43516a}
+.board-media{transition:border-color .15s}.board-media:hover{border-color:#788aba}
+.board-form[role=dialog]{max-height:90dvh;overflow:auto}
+@media(prefers-reduced-motion:reduce){.board-media{transition:none}}

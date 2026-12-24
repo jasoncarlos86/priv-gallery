@@ -25,10 +25,15 @@ export async function POST(req:NextRequest){
     const body=await req.json().catch(()=>null) as Record<string,unknown>|null;if(!body)return fail('Invalid request');
     if(body.op==='prepare'){
       const limit=await takeRateLimit('personal-upload',actor.key,30,3600);if(!limit.allowed)return limited(limit.retryAfter);
+      const digest=typeof body.sha256==='string'&&/^[a-f0-9]{64}$/.test(body.sha256)?body.sha256:null;
       const id=randomUUID(),mime=typeof body.mime==='string'?body.mime:'',bytes=Number(body.size);
       const upload=prepareUpload(id,mime,bytes);
       const name=typeof body.name==='string'?body.name.replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,200):'';
       if(!upload||!name)return fail('Unsupported media format or size');
+      if(body.allowDuplicate!==true){
+        const [duplicate]=await q<{file_id:string;name:string}>`SELECT file_id,name FROM board_assets WHERE owner_key=${actor.key} AND NOT hidden AND size=${bytes} AND media=${upload.media} AND ((${digest}::text IS NOT NULL AND client_sha256=${digest}) OR lower(name)=lower(${name})) LIMIT 1`;
+        if(duplicate)return json({duplicate:true,name:duplicate.name,fileId:duplicate.file_id},200);
+      }
       const board=typeof body.boardId==='string'&&body.boardId?body.boardId:null;
       if(board&&(!UUID.test(board)||!(await ownedBoard(actor,board))))return fail('Board not found',404);
       // Atomic per-user storage reservation. No client may use an unbounded V1 signature.
@@ -39,8 +44,8 @@ export async function POST(req:NextRequest){
         WHERE board_upload_usage.enabled AND board_upload_usage.reserved_bytes+EXCLUDED.reserved_bytes<=board_upload_usage.quota
         RETURNING owner_key
       )
-      INSERT INTO board_upload_sessions(id,owner_key,path,name,mime,media,bytes,expires_at,board_id)
-      SELECT ${id}::uuid,owner_key,${upload.path},${name},${mime},${upload.media},${bytes},now()+interval '24 hours',${board}::uuid FROM budget
+      INSERT INTO board_upload_sessions(id,owner_key,path,name,mime,media,bytes,expires_at,board_id,client_sha256)
+      SELECT ${id}::uuid,owner_key,${upload.path},${name},${mime},${upload.media},${bytes},now()+interval '24 hours',${board}::uuid,${digest} FROM budget
       RETURNING id::text`;
       if(!reserved)return fail('Uploads disabled or storage quota reached',403);
       // ImageKit Upload V2 signs all non-file multipart fields. The browser cannot
@@ -63,8 +68,8 @@ export async function POST(req:NextRequest){
       UPDATE board_upload_sessions SET file_id=${fileId} WHERE id=${id}::uuid AND owner_key=${actor.key} AND file_id IS NULL AND expires_at>now()
       RETURNING *
     ), created AS (
-      INSERT INTO board_assets(file_id,owner_key,owner_name,path,name,media,size,width,height)
-      SELECT file_id,owner_key,${actor.username},path,name,media,bytes,${dim(f.width)},${dim(f.height)} FROM claim RETURNING file_id
+      INSERT INTO board_assets(file_id,owner_key,owner_name,path,name,media,size,width,height,client_sha256)
+      SELECT file_id,owner_key,${actor.username},path,name,media,bytes,${dim(f.width)},${dim(f.height)},client_sha256 FROM claim RETURNING file_id
     ), attach AS (
       INSERT INTO board_items(board_id,file_id,source)
       SELECT b.id,c.file_id,'personal' FROM claim c JOIN boards b ON b.id=c.board_id AND b.owner_key=c.owner_key AND NOT b.hidden AND b.deleted_at IS NULL

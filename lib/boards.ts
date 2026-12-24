@@ -5,6 +5,7 @@ import { ikx, mediaOf, dim, type IKFile } from './imagekit';
 import type ImageKit from 'imagekit';
 import { mediaAccessFor } from './media-access';
 import { pool } from './walk';
+import {mayRepin} from './social-policy';
 
 let schema: Promise<void> | null = null;
 /** Additive tables; no destructive alteration to previous gallery tables. */
@@ -25,15 +26,25 @@ export function ensureBoardTables() {
       size BIGINT NOT NULL, width INT, height INT, audience TEXT NOT NULL DEFAULT 'private'
       CHECK (audience IN ('private','shared','community')), hidden BOOLEAN NOT NULL DEFAULT false,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
+    await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS client_sha256 TEXT`;
+    await q`CREATE INDEX IF NOT EXISTS board_assets_digest_idx ON board_assets(owner_key,client_sha256) WHERE client_sha256 IS NOT NULL`;
     await q`CREATE INDEX IF NOT EXISTS board_assets_owner_idx ON board_assets(owner_key,created_at DESC)`;
     await q`CREATE TABLE IF NOT EXISTS board_items (
       board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE, file_id TEXT NOT NULL,
       source TEXT NOT NULL CHECK(source IN ('legacy','personal')), added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY(board_id,file_id))`;
+    await q`ALTER TABLE board_items ADD COLUMN IF NOT EXISTS origin_board_id UUID REFERENCES boards(id) ON DELETE SET NULL`;
+    await q`ALTER TABLE board_items ADD COLUMN IF NOT EXISTS added_by TEXT`;
+    await q`CREATE INDEX IF NOT EXISTS board_items_file_idx ON board_items(file_id,board_id)`;
     await q`CREATE INDEX IF NOT EXISTS board_items_order_idx ON board_items(board_id,added_at DESC,file_id)`;
     await q`CREATE TABLE IF NOT EXISTS board_members (
       board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE, member_key TEXT NOT NULL, member_name TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(board_id,member_key))`;
+    await q`ALTER TABLE board_members ADD COLUMN IF NOT EXISTS editor BOOLEAN NOT NULL DEFAULT false`;
+    await q`CREATE TABLE IF NOT EXISTS board_follows (
+      follower_key TEXT NOT NULL, target_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(follower_key,target_key), CHECK(follower_key<>target_key))`;
+    await q`CREATE INDEX IF NOT EXISTS board_follows_target_idx ON board_follows(target_key)`;
     await q`CREATE INDEX IF NOT EXISTS board_members_member_idx ON board_members(member_key)`;
     await q`CREATE TABLE IF NOT EXISTS board_upload_usage (
       owner_key TEXT PRIMARY KEY, owner_name TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT true,
@@ -42,6 +53,7 @@ export function ensureBoardTables() {
       id UUID PRIMARY KEY, owner_key TEXT NOT NULL, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
       mime TEXT NOT NULL, media TEXT NOT NULL, bytes BIGINT NOT NULL, file_id TEXT UNIQUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL, board_id UUID REFERENCES boards(id) ON DELETE SET NULL)`;
+    await q`ALTER TABLE board_upload_sessions ADD COLUMN IF NOT EXISTS client_sha256 TEXT`;
     await q`CREATE INDEX IF NOT EXISTS board_upload_sessions_owner ON board_upload_sessions(owner_key,created_at DESC)`;
     await q`CREATE TABLE IF NOT EXISTS board_reports (
       id UUID PRIMARY KEY, board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
@@ -85,25 +97,43 @@ export function boardMedia(ik:ImageKit,f:IKFile,name:string,source:'legacy'|'per
   return { id:f.fileId, name, source, audience, media, size:size ?? f.size ?? null, width:dim(f.width), height:dim(f.height),
     thumb: media === 'image' ? url(f.filePath,[{width:'480',quality:'65'}]) : '', view:media === 'image' ? url(f.filePath,[{width:'1600',quality:'80'}]) : url(f.filePath) };
 }
-export type BoardItem = ReturnType<typeof boardMedia>;
+export type BoardItem = ReturnType<typeof boardMedia> & { originBoard?:string; creator?:string; ownAsset?:boolean; canRemove?:boolean };
+/** Resolve only a direct publication by the asset owner. Reposts cannot form permission chains. */
+export async function publishedAsset(fileId:string,origin:string) {
+  const [r]=await q<Asset & {owner_name:string; origin_name:string}>`
+    SELECT a.*,b.owner_name,b.name AS origin_name FROM board_assets a
+    JOIN board_items i ON i.file_id=a.file_id AND i.source='personal' AND i.origin_board_id IS NULL
+    JOIN boards b ON b.id=i.board_id AND b.owner_key=a.owner_key
+    WHERE a.file_id=${fileId} AND b.id=${origin}::uuid AND a.audience='community'
+      AND NOT a.hidden AND b.visibility='community' AND NOT b.hidden AND b.deleted_at IS NULL`;
+  if(!r || !mayRepin(r,{owner_key:r.owner_key,visibility:'community',hidden:false},await ownerActive({owner_key:r.owner_key,owner_name:r.owner_name} as Board)))return null;
+  return r;
+}
 export async function readBoardItems(ik:ImageKit,v:Viewer,actor:BoardActor,board:Board,skip:number) {
-  const rows = await q<Asset & {source:'legacy'|'personal'}>`
-    SELECT i.file_id,i.source,a.owner_key,a.path,a.name,a.media,a.size,a.width,a.height,a.audience,a.hidden,a.created_at
+  const rows = await q<Asset & {source:'legacy'|'personal';origin_board_id:string|null;added_by:string|null;owner_name:string}>`
+    SELECT i.file_id,i.source,i.origin_board_id::text,i.added_by,a.owner_key,a.owner_name,a.path,a.name,a.media,a.size,a.width,a.height,a.audience,a.hidden,a.created_at
     FROM board_items i JOIN boards b ON b.id=i.board_id LEFT JOIN board_assets a ON a.file_id=i.file_id AND i.source='personal'
     WHERE NOT b.hidden AND b.deleted_at IS NULL AND i.board_id=${board.id}::uuid
-    AND (${actor.key===board.owner_key} OR (i.source='personal' AND a.owner_key=${board.owner_key} AND NOT a.hidden
+    AND (${actor.key===board.owner_key} OR (i.source='personal' AND i.origin_board_id IS NOT NULL AND NOT a.hidden AND a.audience='community' AND (b.visibility='community' OR (b.visibility='shared' AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${actor.key})))) OR (i.source='personal' AND a.owner_key=${board.owner_key} AND NOT a.hidden
       AND ((b.visibility='community' AND a.audience='community') OR (b.visibility='shared' AND a.audience IN ('shared','community') AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${actor.key})))))
     ORDER BY i.added_at DESC,i.file_id LIMIT 24 OFFSET ${skip}`;
   const access = actor.key === board.owner_key && rows.some(r=>r.source==='legacy') ? await mediaAccessFor(v,ik) : null;
   const out: (BoardItem|null)[] = rows.map(()=>null);
   await pool(rows.map((r,index)=>({r,index})),4,async ({r,index})=>{
+    if(r.origin_board_id) {
+      const original=await publishedAsset(r.file_id,r.origin_board_id);
+      if(!original)return;
+      const f=await assetDetails(ik,original);
+      if(f)out[index]={...boardMedia(ik,f,original.name,'personal',original.audience,Number(original.size)),originBoard:r.origin_board_id,creator:original.owner_name,ownAsset:actor.key===original.owner_key,canRemove:actor.key===board.owner_key||r.added_by===actor.key};
+      return;
+    }
     if (!mayReadBoardItem(actor,board,r)) return;
     if (r.source === 'legacy') {
       const f = await access?.resolve(r.file_id);
       if (f) out[index]=boardMedia(ik,f,f.name,'legacy');
     } else {
       const f = await assetDetails(ik,r);
-      if(f) out[index]=boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size));
+      if(f) out[index]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),ownAsset:actor.key===r.owner_key,creator:r.owner_name,...(r.audience==='community'&&board.visibility==='community'?{originBoard:board.id}:{})};
     }
   });
   return {items:out.filter((x):x is BoardItem=>!!x),nextSkip:rows.length===24?skip+24:null};
