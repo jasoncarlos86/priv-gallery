@@ -7,7 +7,7 @@ import { api, genPassword, copyText, folderName, Sheet, type Folder } from './ui
 export type U = {
   id: number;
   username: string;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'pending';
   expiresAt: string | null;
   expireAction: ExpireAction;
   createdAt: string | null;
@@ -272,7 +272,7 @@ export function DeleteUser({ user, onClose, onDone }: { user: U; onClose: () => 
   return (
     <Sheet title={`Delete ${user.username}?`} onClose={onClose}>
       <p className="muted" style={{ margin: 0 }}>
-        This removes the account and their collections permanently. It cannot be undone.
+        This removes the account and their collections permanently. The username stays reserved for security. It cannot be undone.
       </p>
       {err && <p className="gm-err">{err}</p>}
       <div className="gm-acts">

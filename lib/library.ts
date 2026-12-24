@@ -8,11 +8,18 @@ const CACHE_MS = 2 * 60_000;
 /** Every file in the library, newest first — shared by everyone, kept for 2 minutes. */
 let library: { at: number; files: IKFile[] } | null = null;
 let loading: Promise<IKFile[]> | null = null;
+let generation = 0;
+export function invalidateLibraryCache() {
+  generation++;
+  library = null;
+  loading = null;
+}
 
 export async function allFiles(ik: ImageKit): Promise<IKFile[]> {
   if (library && Date.now() - library.at < CACHE_MS) return library.files;
   if (loading) return loading;
-  loading = (async () => {
+  const version = generation;
+  const work = (async () => {
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const folders = await allFolders(ik, root);
     const out: IKFile[] = [];
@@ -24,10 +31,12 @@ export async function allFiles(ik: ImageKit): Promise<IKFile[]> {
       }
     });
     out.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
-    library = { at: Date.now(), files: out };
+    if (version === generation) library = { at: Date.now(), files: out };
     return out;
-  })().finally(() => { loading = null; });
-  return loading;
+  })();
+  loading = work;
+  try { return await work; }
+  finally { if (loading === work) loading = null; }
 }
 
 /** The shape the gallery grid expects. */

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ikClient, ikx, INBOX } from '@/lib/imagekit';
+import { takeRateLimit, limited } from '@/lib/rate-limit';
+import { clientIp } from '@/lib/ip';
 import { keyOk } from '@/lib/inbox';
 
 export const runtime = 'nodejs';
@@ -7,12 +9,21 @@ export const dynamic = 'force-dynamic';
 
 /** The Grok script asks for permission to upload one file into the inbox. */
 export async function POST(req: Request) {
-  if (!(await keyOk(req))) return NextResponse.json({ error: 'Wrong or missing inbox key' }, { status: 401 });
-  const ik = ikClient();
-  if (!ik) return NextResponse.json({ error: 'ImageKit is not configured' }, { status: 500 });
-  const a = ikx(ik).getAuthenticationParameters();
-  return NextResponse.json(
-    { ...a, publicKey: process.env.IMAGEKIT_PUBLIC_KEY, folder: INBOX },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
+  try {
+    const ipLimit = await takeRateLimit('inbox-auth-ip', clientIp(req), 180, 60);
+    if (!ipLimit.allowed) return limited(ipLimit.retryAfter);
+    if (!(await keyOk(req))) return NextResponse.json({ error: 'Wrong or missing inbox key' }, { status: 401 });
+    const quota = await takeRateLimit('inbox-auth', 'active-key', 120, 60);
+    if (!quota.allowed) return limited(quota.retryAfter);
+    const ik = ikClient();
+    if (!ik) return NextResponse.json({ error: 'ImageKit is not configured' }, { status: 500 });
+    const a = ikx(ik).getAuthenticationParameters(undefined, Math.floor(Date.now() / 1000) + 300);
+    return NextResponse.json(
+      { ...a, publicKey: process.env.IMAGEKIT_PUBLIC_KEY, folder: INBOX },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (e) {
+    console.error('[inbox auth]', e);
+    return NextResponse.json({ error: 'Could not authorize upload' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
 }

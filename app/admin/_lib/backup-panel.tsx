@@ -1,105 +1,85 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Download, ShieldAlert } from 'lucide-react';
+import { Download, ShieldAlert, FileCheck2 } from 'lucide-react';
+import { BACKUP_GROUPS, backupDigestInput, validateBackupShape } from '@/lib/backup-format';
 
 const KEY = 'g.lastBackup';
-const EVERY_DAYS = 7;
 
 export default function BackupPanel() {
   const [last, setLast] = useState(0);
-  const [busy, setBusy] = useState<'core' | 'full' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState('core');
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
+  const [verify, setVerify] = useState('');
+  const [checking, setChecking] = useState(false);
 
-  useEffect(() => {
-    try { setLast(Number(localStorage.getItem(KEY) || 0)); } catch {}
-  }, []);
+  useEffect(() => { try { setLast(Number(localStorage.getItem(KEY) || 0)); } catch {} }, []);
 
-  async function download(full: boolean) {
-    setBusy(full ? 'full' : 'core'); setErr(''); setMsg('');
+  async function download() {
+    setBusy(true); setErr(''); setMsg('');
     try {
-      const r = await fetch(`/api/admin/backup${full ? '?history=1' : ''}`);
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        throw new Error((d as { error?: string }).error || `Backup failed (${r.status})`);
-      }
+      const groups = ['core', 'all', 'history', 'derived'];
+      const param = groups.includes(choice) ? 'scope' : 'table';
+      const r = await fetch(`/api/admin/backup?${param}=${encodeURIComponent(choice)}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Backup failed');
       const blob = await r.blob();
+      const data: unknown = JSON.parse(await blob.text());
+      if (!validateBackupShape(data)) throw new Error('Unexpected backup format');
       const name = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '')?.[1] || 'gallery-backup.json';
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const a = document.createElement('a'); a.href = url; a.download = name; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-
-      const t = Date.now();
-      try { localStorage.setItem(KEY, String(t)); } catch {}
-      setLast(t);
-      setMsg(`Saved ${name} (${(blob.size / 1024).toFixed(0)} KB).`);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
+      if (choice === 'core' || choice === 'all') {
+        const t = Date.now();
+        try { localStorage.setItem(KEY, String(t)); } catch {}
+        setLast(t);
+      }
+      setMsg(`Prepared ${name} · ${Object.keys(data.tables).length} tables · ${(blob.size / 1024).toFixed(0)} KB. ${data.absent.length} not initialized.`);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
-  const daysAgo = last ? Math.floor((Date.now() - last) / 86_400_000) : null;
-  const overdue = daysAgo === null || daysAgo >= EVERY_DAYS;
+  async function check(file: File) {
+    setChecking(true); setVerify('');
+    try {
+      if (file.size > 4_100_000) throw new Error('File is larger than the supported web export.');
+      const data: unknown = JSON.parse(await file.text());
+      if (!validateBackupShape(data)) throw new Error('Invalid, incomplete, or unsupported backup format.');
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(backupDigestInput(data)));
+      const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+      if (hex !== data.sha256) throw new Error('Checksum mismatch: file contents may have changed.');
+      setVerify(`Verified checksum and manifest: ${Object.keys(data.tables).length} tables, ${Object.values(data.counts).reduce((a,b) => a+b, 0)} rows, ${data.absent.length} uninitialized tables. Created ${new Date(data.createdAt).toLocaleString()}. No data was uploaded or restored.`);
+    } catch (e) { setVerify(`Cannot verify: ${(e as Error).message}`); }
+    finally { setChecking(false); }
+  }
 
+  const days = last ? Math.floor((Date.now() - last) / 86400000) : null;
   return (
     <>
-      <div className="tools">
-        <span className="muted">
-          {daysAgo === null ? 'No backup downloaded from this browser yet'
-            : `Last backup ${daysAgo === 0 ? 'today' : `${daysAgo} day${daysAgo === 1 ? '' : 's'} ago`}`}
-        </span>
-      </div>
-
-      {overdue && (
-        <p className="hint">It's been a while — download a backup. Once a week is plenty.</p>
-      )}
-
       <div className="ucards">
         <div className="ucard">
-          <div className="uc-title">Backup</div>
-          <span className="muted">
-            Users and their settings, collections and likes, comments, dislikes, reports, folder locks,
-            versions, the archive list, taste and devices. Small and quick.
-          </span>
-          <div className="uc-links">
-            <button className="btn btn-primary btn-ic" disabled={!!busy} onClick={() => void download(false)}>
-              <Download size={14} /> {busy === 'core' ? 'Preparing…' : 'Download backup'}
-            </button>
-          </div>
+          <div className="uc-title">Database export</div>
+          <p className="muted">{days === null ? 'No core backup requested on this browser.' : `Last core export requested ${days} day(s) ago.`} Download regularly.</p>
+          <label className="field">Export scope
+            <select value={choice} onChange={e => setChoice(e.target.value)} disabled={busy}>
+              <option value="core">Core data and access settings</option><option value="all">Core + activity history</option>
+              <option value="history">History only</option><option value="derived">Indexes and rebuildable data</option>
+              {Object.entries(BACKUP_GROUPS).map(([group, tables]) => <optgroup key={group} label={`Individual tables: ${group}`}>{tables.map(t => <option key={t} value={t}>{t}</option>)}</optgroup>)}
+            </select>
+          </label>
+          <button className="btn btn-primary btn-ic" disabled={busy} onClick={() => void download()}><Download size={15} />{busy ? 'Preparing…' : 'Download JSON'}</button>
+          {msg && <p role="status" className="okmsg">{msg}</p>}{err && <p role="alert" className="gm-err">{err}</p>}
         </div>
-
         <div className="ucard">
-          <div className="uc-title">Backup with history</div>
-          <span className="muted">
-            Everything above plus every view, time spent and the activity log. Larger — if it's too big,
-            use the normal backup.
-          </span>
-          <div className="uc-links">
-            <button className="btn btn-ic" disabled={!!busy} onClick={() => void download(true)}>
-              <Download size={14} /> {busy === 'full' ? 'Preparing…' : 'Download with history'}
-            </button>
-          </div>
+          <div className="uc-title"><FileCheck2 size={16} /> Verify a backup</div>
+          <p className="muted">Check the manifest and SHA-256 checksum locally. This never sends the file to the server or modifies the database.</p>
+          <input aria-label="Choose a backup JSON file to verify" type="file" accept=".json,application/json" disabled={checking} onChange={e => { const file = e.target.files?.[0]; if (file) void check(file); e.target.value = ''; }} />
+          {checking && <p role="status" className="muted">Checking…</p>}
+          {verify && <p role="status">{verify}</p>}
         </div>
       </div>
-
-      {msg && <p className="okmsg" style={{ marginTop: 10 }}>{msg}</p>}
-      {err && <p className="gm-err" style={{ marginTop: 10 }}>{err}</p>}
-
-      <p className="hint" style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-        <ShieldAlert size={16} style={{ flex: '0 0 auto', marginTop: 2 }} />
-        <span>
-          The file includes users' password hashes. Keep it somewhere private and don't share it.
-          Your pictures and videos stay in ImageKit — this saves everything around them.
-        </span>
-      </p>
+      <p className="hint"><ShieldAlert size={16} /> Exports contain credentials hashes, account settings and private metadata. Store encrypted and never commit them. Not a media backup or a point-in-time database snapshot. For recovery, use a separate Neon database and an independent ImageKit media backup. Never restore directly over production without a tested recovery plan.</p>
     </>
   );
 }

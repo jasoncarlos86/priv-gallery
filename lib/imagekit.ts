@@ -169,7 +169,7 @@ export type IKExtra = {
   deleteFolder(folderPath: string): Promise<unknown>;
   deleteFile(fileId: string): Promise<unknown>;
   purgeCache(url: string): Promise<unknown>;
-  getAuthenticationParameters(): { token: string; expire: number; signature: string };
+  getAuthenticationParameters(token?: string, expire?: number): { token: string; expire: number; signature: string };
 };
 export const ikx = (ik: ImageKit) => ik as unknown as IKExtra;
 

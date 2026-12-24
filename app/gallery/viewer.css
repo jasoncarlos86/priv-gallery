@@ -1,0 +1,5 @@
+/* A zoomed picture stays inside a scrollable media area. No export/download is added. */
+.lb.lb2 .lb-media.lb-zoomed { overflow: auto; align-items: flex-start; justify-content: flex-start; display: block; }
+.lb.lb2 .lb-media.lb-zoomed img { max-width: none; max-height: none; width: max(100%, 1200px); height: auto; object-fit: contain; display: block; }
+.lb.lb2 .viewer-failed { padding: 24px; text-align: center; display: flex; align-items: center; flex-direction: column; gap: 10px; }
+.lb.lb2 :is(button,a,input,textarea,select):focus-visible { outline: 2px solid #b5c7ff; outline-offset: 2px; }

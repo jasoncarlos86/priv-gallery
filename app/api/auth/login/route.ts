@@ -1,3 +1,4 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse } from 'next/server';
 import { createSession, COOKIE, cookieOptions, type Session } from '@/lib/auth';
 import { checkPassword } from '@/lib/hash';
@@ -83,6 +84,14 @@ export async function POST(req: Request) {
   const key = username.toLowerCase();
   const ip = clientIp(req);
 
+  // Atomic burst limit supplements the existing failed-password policy.
+  try {
+    const quota = await takeRateLimit('login', ip, 60, 15 * 60);
+    if (!quota.allowed) return limited(quota.retryAfter);
+  } catch (e) {
+    console.warn('[login quota unavailable]', e);
+    if (!findEnvAdmin(username)) return NextResponse.json({ error: 'Sign-in temporarily unavailable' }, { status: 503, headers: noStore });
+  }
   // check the lock before doing any expensive hashing
   const lock = await lockState(key, ip);
   if (lock.locked) {

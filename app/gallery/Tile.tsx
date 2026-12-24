@@ -55,9 +55,11 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
       className={`cell${details ? ' with-details' : ''}${selected ? ' sel' : ''}`}
       style={style}
       title={it.reason ? `${it.name} — ${it.reason}` : it.name}
+      onClick={e => { if (!(e.target as HTMLElement).closest('button')) onActivate(); }}
     >
       <Thumb it={it} />
       <button type="button" className="tile-activate" aria-label={it.name}
+        style={{ position: 'absolute', inset: 0, zIndex: 1, width: '100%', height: '100%', border: 0, padding: 0, background: 'transparent', cursor: 'pointer', borderRadius: 'inherit' }}
         aria-pressed={selecting ? selected : undefined} onClick={onActivate} />
       {it.media === 'video' && <span className="badge"><Play size={10} fill="currentColor" /></span>}
       {it.media === 'audio' && <span className="badge"><Music size={10} /></span>}

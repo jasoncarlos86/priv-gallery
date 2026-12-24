@@ -4,7 +4,7 @@ import { getViewer, publicUser, type UserRow } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
 import { passwordProblem } from '@/lib/account';
 import { expiryFrom, DURATIONS } from '@/lib/durations';
-import { cleanPath } from '@/lib/imagekit';
+import { parsePermissionInput } from '@/lib/permission-input';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -25,12 +25,7 @@ async function idFrom(ctx: Ctx): Promise<number | null> {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-function normFolders(v: unknown): string[] | null {
-  if (!Array.isArray(v)) return null;
-  return [...new Set(
-    v.filter((x): x is string => typeof x === 'string').map(cleanPath).filter(Boolean)
-  )].slice(0, 200);
-}
+
 
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
@@ -60,6 +55,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
          WHERE id = ${id}
         RETURNING *`;
       logAction = 'user_password';
+    } else if (op === 'revoke_sessions') {
+      rows = await q<UserRow>`UPDATE gallery_users SET session_version = session_version + 1 WHERE id = ${id} RETURNING *`;
+      logAction = 'user_revoke_sessions';
     } else if (op === 'suspend') {
       rows = await q<UserRow>`
         UPDATE gallery_users
@@ -74,14 +72,15 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       const action = body?.action === 'delete' ? 'delete' : 'suspend';
       rows = await q<UserRow>`
         UPDATE gallery_users
-           SET status = 'active', expires_at = ${exp.at}, expire_action = ${action}
-         WHERE id = ${id}
+           SET status = CASE WHEN ${op} = 'unsuspend' AND status = 'suspended' THEN 'active' ELSE status END, expires_at = ${exp.at}, expire_action = ${action}
+         WHERE id = ${id} AND status <> 'pending'
         RETURNING *`;
       const label = DURATIONS.find(d => d.key === durationKey)?.label ?? durationKey;
       logAction = op === 'unsuspend' ? 'user_unsuspend' : 'user_expiry';
       logDetail = label === 'Unlimited' ? 'no expiry' : `${label}, then ${action}`;
     } else if (op === 'restrict') {
-      const restricted = body?.restricted === true;
+      if (typeof body?.restricted !== 'boolean') return fail('Invalid view-only setting');
+      const restricted = body.restricted;
       rows = await q<UserRow>`
         UPDATE gallery_users SET restricted = ${restricted}
          WHERE id = ${id}
@@ -89,7 +88,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       logAction = 'user_restrict';
       logDetail = restricted ? 'view-only on' : 'view-only off';
     } else if (op === 'folders') {
-      const folders = normFolders(body?.folders);
+      const permission = parsePermissionInput(body?.folders);
+      if (!permission.ok) return fail('Invalid folder permissions');
+      const folders = permission.folders;
       rows = await q<UserRow>`
         UPDATE gallery_users SET allowed_folders = ${folders === null ? null : JSON.stringify(folders)}
          WHERE id = ${id}
@@ -123,7 +124,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     const rows = await q<{ id: number; username: string }>`
       DELETE FROM gallery_users WHERE id = ${id} RETURNING id, username`;
     if (!rows[0]) return fail('User not found', 404);
-    // their collections go with them, so a future user with the same name starts clean
+    // Remove their collections; the username ledger prevents reuse.
     await q`DELETE FROM fav_lists WHERE owner = ${rows[0].username}`;
     await logEvent({ actor: admin, action: 'user_delete', target: rows[0].username, ip: clientIp(req) });
     return NextResponse.json({ ok: true }, noStore);

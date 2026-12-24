@@ -67,6 +67,32 @@ export function ensureSchema(): Promise<void> {
         )`;
       await q`CREATE INDEX IF NOT EXISTS activity_log_at ON activity_log (at DESC)`;
 
+      /* Username ledger: older tables key access grants and history by username.
+       * Never let a newly created account inherit another account's name and permissions.
+       * Existing accounts and known historical admin deletions are seeded once.
+       */
+      await q`CREATE TABLE IF NOT EXISTS gallery_usernames (
+        username TEXT PRIMARY KEY, reserved_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`;
+      await q`CREATE TABLE IF NOT EXISTS gallery_schema_migrations (
+        name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`;
+      await q`
+        WITH migration AS (
+          INSERT INTO gallery_schema_migrations (name) VALUES ('username_ledger_v1')
+          ON CONFLICT DO NOTHING RETURNING name
+        ), names AS (
+          SELECT lower(username) AS username FROM gallery_users
+          UNION
+          SELECT lower(target) AS username FROM activity_log
+          WHERE action IN ('user_delete', 'user_create', 'signup_approve', 'signup_reject') AND target IS NOT NULL AND target <> ''
+          UNION
+          SELECT lower(actor) AS username FROM activity_log WHERE action = 'signup' AND actor IS NOT NULL AND actor <> ''
+        )
+        INSERT INTO gallery_usernames(username)
+        SELECT username FROM names WHERE EXISTS (SELECT 1 FROM migration)
+        ON CONFLICT DO NOTHING`;
+
       /* trash bookkeeping */
       await q`
         CREATE TABLE IF NOT EXISTS trash (

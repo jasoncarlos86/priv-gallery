@@ -41,3 +41,8 @@
 .t-prompt:hover { background: #1f6febdd; color: #fff; }
 .t-prompt.copied { background: #2ea043dd; color: #fff; }
 @media (hover: none) { .t-prompt { opacity: .9; } }
+
+/* The positioned native button covers the whole thumbnail. Secondary actions sit above it. */
+.cell .tile-activate:focus-visible { outline: 3px solid #b5c7ff; outline-offset: -3px; }
+.cell.with-details .badge-v { bottom: 51px; }
+.cell .tile-fav, .cell .t-prompt { z-index: 3; }

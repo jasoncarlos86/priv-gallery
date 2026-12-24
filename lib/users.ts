@@ -88,24 +88,32 @@ export const isEnvAdmin = (name: string) =>
 export async function settle(row: UserRow): Promise<UserRow | null> {
   if (!row.expires_at || new Date(row.expires_at).getTime() > Date.now()) return row;
   if (row.expire_action === 'delete') {
-    await q`DELETE FROM fav_lists WHERE owner = ${row.username}`;
-    await q`DELETE FROM gallery_users WHERE id = ${row.id}`;
-    return null;
+    // Recheck expiry inside the write; an admin may have renewed this account since it was read.
+    const removed = await q<{ username: string }>`
+      DELETE FROM gallery_users WHERE id = ${row.id} AND expires_at <= now() AND expire_action = 'delete'
+      RETURNING username`;
+    if (removed.length) {
+      await q`DELETE FROM fav_lists WHERE owner = ${removed[0].username}`;
+      return null;
+    }
+  } else {
+    const r = await q<UserRow>`
+      UPDATE gallery_users SET status = 'suspended', expires_at = NULL, session_version = session_version + 1
+      WHERE id = ${row.id} AND expires_at <= now() AND expire_action = 'suspend' RETURNING *`;
+    if (r.length) return r[0];
   }
-  const r = await q<UserRow>`
-    UPDATE gallery_users
-       SET status = 'suspended', expires_at = NULL, session_version = session_version + 1
-     WHERE id = ${row.id}
-    RETURNING *`;
-  return r[0] ?? null;
+  const [live] = await q<UserRow>`SELECT * FROM gallery_users WHERE id = ${row.id}`;
+  // Fail closed on a concurrent change to a still-expired account.
+  return live && (!live.expires_at || new Date(live.expires_at).getTime() > Date.now()) ? live : null;
 }
 
 export async function sweep(): Promise<void> {
-  await q`DELETE FROM fav_lists WHERE owner IN (
-            SELECT username FROM gallery_users
-             WHERE expires_at IS NOT NULL AND expires_at <= now() AND expire_action = 'delete')`;
-  await q`DELETE FROM gallery_users
-           WHERE expires_at IS NOT NULL AND expires_at <= now() AND expire_action = 'delete'`;
+  await q`
+    WITH removed AS (
+      DELETE FROM gallery_users WHERE expires_at IS NOT NULL AND expires_at <= now()
+        AND expire_action = 'delete' RETURNING username
+    )
+    DELETE FROM fav_lists WHERE owner IN (SELECT username FROM removed)`;
   await q`UPDATE gallery_users
              SET status = 'suspended', expires_at = NULL, session_version = session_version + 1
            WHERE expires_at IS NOT NULL AND expires_at <= now() AND expire_action = 'suspend'`;

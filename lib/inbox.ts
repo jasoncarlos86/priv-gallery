@@ -47,7 +47,7 @@ type KeySetting = { hash: string; createdAt: string };
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export async function inboxKeyInfo(): Promise<{ on: boolean; createdAt: string | null }> {
-  const k = await getSetting<KeySetting>('inbox', { hash: '', createdAt: '' });
+  const k = await getSetting<KeySetting>('inbox', { hash: '', createdAt: '' }, true);
   return { on: !!k.hash, createdAt: k.createdAt || null };
 }
 
@@ -66,7 +66,7 @@ export async function turnOffInboxKey(): Promise<void> {
 export async function keyOk(req: Request): Promise<boolean> {
   const given = req.headers.get('x-inbox-key') || '';
   if (!given || given.length > 200) return false;
-  const k = await getSetting<KeySetting>('inbox', { hash: '', createdAt: '' });
+  const k = await getSetting<KeySetting>('inbox', { hash: '', createdAt: '' }, true);
   if (!k.hash) return false;
   const a = Buffer.from(sha(given), 'hex');
   const b = Buffer.from(k.hash, 'hex');

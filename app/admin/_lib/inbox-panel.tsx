@@ -11,8 +11,16 @@ export default function InboxPanel() {
   const [copied, setCopied] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [audit, setAudit] = useState<{ listed: number; withoutMetadata: number; sampledRecords: number; notListed: number } | null>(null);
+  async function runAudit() {
+    setBusy(true); setErr('');
+    try { setAudit(await api('/api/admin/inbox?audit=1')); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  }
 
   const refresh = useCallback(async () => {
+    setErr('');
     try {
       setInfo(await api<{ on: boolean; createdAt: string | null }>('/api/admin/inbox?key=1'));
       const c = await api<{ total: number }>('/api/admin/inbox?count=1');
@@ -45,7 +53,7 @@ export default function InboxPanel() {
       await api('/api/admin/inbox', { method: 'POST', body: JSON.stringify({ op: 'key_off' }) });
       setKey('');
       await refresh();
-    } finally {
+    } catch (e) { setErr((e as Error).message); } finally {
       setBusy(false);
     }
   }
@@ -69,7 +77,9 @@ export default function InboxPanel() {
           {count !== null ? ` · ${count} waiting in the inbox` : ''}
         </span>
         <span className="grow" />
-        {count ? <a className="btn btn-ic" href="/gallery?f=inbox"><Inbox size={14} /> Open the inbox</a> : null}
+        <button className="btn" onClick={() => void refresh()} disabled={busy}>Refresh</button>
+        <button className="btn" onClick={() => void runAudit()} disabled={busy}>Check metadata</button>
+        <a className="btn btn-ic" href="/gallery?f=inbox"><Inbox size={14} /> Open the inbox</a>
       </div>
 
       <div className="gm-acts" style={{ justifyContent: 'flex-start' }}>
@@ -79,6 +89,7 @@ export default function InboxPanel() {
         {info?.on && <button className="btn btn-danger btn-ic" disabled={busy} onClick={() => void off()}><Power size={14} /> Turn off</button>}
       </div>
 
+      {audit && <div className="ucard" role="status"><div className="uc-title">Inbox metadata check</div><p>{audit.listed} listed files · {audit.withoutMetadata} without metadata · {audit.notListed} of {audit.sampledRecords} recent records not in the provider listing.</p><span className="muted">List and sample are bounded; discrepancies may reflect ImageKit listing lag. Nothing was deleted.</span></div>}
       {key && (
         <div className="ucard" style={{ marginTop: 12 }}>
           <div className="uc-title">Paste these into the script (⚙ on the Grok panel)</div>
@@ -95,12 +106,12 @@ export default function InboxPanel() {
               <input readOnly value={key} onFocus={e => e.currentTarget.select()} />
               <button className="btn btn-ic" onClick={() => void copy(key, 'key')}>{copied === 'key' ? <Check size={14} /> : <Copy size={14} />}</button>
             </div>
-            <span className="muted">This key can only put files into the inbox. Keep it to yourself; replace it here any time.</span>
+            <span className="muted">This key authenticates the Grok script. Keep it private. Replacing or disabling it blocks new authorizations; previously issued upload credentials can remain valid until expiry.</span>
           </div>
         </div>
       )}
 
-      {err && <p className="gm-err">{err}</p>}
+      {err && <p className="gm-err" role="alert">{err}</p>}
     </>
   );
 }

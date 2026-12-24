@@ -18,9 +18,9 @@ async function ensureSettingsTable() {
 const TTL = 30_000;
 const cache = new Map<string, { at: number; v: unknown }>();
 
-export async function getSetting<T>(key: string, fallback: T): Promise<T> {
+export async function getSetting<T>(key: string, fallback: T, fresh = false): Promise<T> {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL) return hit.v as T;
+  if (!fresh && hit && Date.now() - hit.at < TTL) return hit.v as T;
   if (!process.env.DATABASE_URL) return fallback;
   try {
     await ensureSettingsTable();
@@ -44,7 +44,7 @@ export async function setSetting<T>(key: string, value: T): Promise<void> {
 /* ---------- sign-ups ---------- */
 
 export type Signups = { enabled: boolean; guestFolders: string[] };
-export const signupSettings = () => getSetting<Signups>('signups', { enabled: false, guestFolders: [] });
+export const signupSettings = () => getSetting<Signups>('signups', { enabled: false, guestFolders: [] }, true);
 export const signupsEnabled = async () => (await signupSettings()).enabled;
 
 let signupReady = false;
@@ -62,6 +62,7 @@ export async function ensureSignupSchema() {
       ip TEXT,
       at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  await q`CREATE INDEX IF NOT EXISTS signup_ips_ip_at ON signup_ips (ip, at)`;
   signupReady = true;
 }
 

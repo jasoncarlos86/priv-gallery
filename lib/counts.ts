@@ -1,4 +1,6 @@
 import { q, ensureSchema } from './db';
+import { invalidateLibraryCache } from './library';
+import { invalidateFolderCache } from './walk';
 
 const TTL_SECONDS = 600; // 10 minutes; any file change clears it sooner
 
@@ -27,6 +29,8 @@ export async function setCachedCount(key: string, total: number): Promise<void> 
 
 /** Called after uploads, trash, restore and renames. */
 export async function invalidateCounts(): Promise<void> {
+  invalidateLibraryCache();
+  invalidateFolderCache();
   if (!process.env.DATABASE_URL) return;
   try {
     await ensureSchema();

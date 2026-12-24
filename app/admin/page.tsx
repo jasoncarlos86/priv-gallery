@@ -109,6 +109,8 @@ export default function DashboardPage() {
       <div className="top">
         <h1>Dashboard</h1>
         <span style={{ marginLeft: 'auto' }} />
+        <Link className="btn" href="/admin/settings?tab=system&sub=health">Diagnostics</Link>
+        <button className="btn" disabled={loading} onClick={() => void load()}>Refresh</button>
         <DaysPicker value={days} onChange={setDays} />
       </div>
 

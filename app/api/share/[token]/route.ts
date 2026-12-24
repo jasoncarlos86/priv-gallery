@@ -1,3 +1,4 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { randomBytes } from 'crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
@@ -47,6 +48,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 /** Public: the tap. Claims a "once" link for this device and hands back a short-lived address. */
 export async function POST(req: NextRequest, ctx: Ctx) {
   try {
+    const quota = await takeRateLimit('share-open', clientIp(req), 60, 60);
+    if (!quota.allowed) return limited(quota.retryAfter);
     const { token } = await ctx.params;
     const r = await load(token);
     if (!r) return NextResponse.json({ state: 'missing' }, { status: 404, headers: noStore });

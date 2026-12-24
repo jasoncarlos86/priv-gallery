@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
+import { parsePermissionInput } from '@/lib/permission-input';
+import { isUnder } from '@/lib/access-policy';
 import { getViewer } from '@/lib/users';
 import { cleanPath, isTrashPath } from '@/lib/imagekit';
 import { signupSettings, setSetting, ensureSignupSchema } from '@/lib/settings';
@@ -56,13 +58,18 @@ export async function POST(req: NextRequest) {
     const op = String(body?.op ?? '');
     const ip = clientIp(req);
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
-    const cleanList = (x: unknown) => [...new Set((Array.isArray(x) ? x : [])
-      .map(p => cleanPath(String(p)))
-      .filter(p => p && p.startsWith(root) && !isTrashPath(p)))];
+    const validFolders = (value: unknown) => {
+      const parsed = parsePermissionInput(value);
+      if (!parsed.ok || parsed.folders?.some(p => !isUnder(p, root || '/') || isTrashPath(p))) return { ok: false } as const;
+      return parsed;
+    };
 
     if (op === 'config') {
-      const enabled = body?.enabled === true;
-      const guestFolders = cleanList(body?.guestFolders);
+      if (typeof body?.enabled !== 'boolean') return fail('Invalid signup setting');
+      const enabled = body.enabled;
+      const parsed = validFolders(body.guestFolders);
+      if (!parsed.ok || parsed.folders === null) return fail('Invalid guest folder list');
+      const guestFolders = parsed.folders;
       await setSetting('signups', { enabled, guestFolders });
       await invalidateCounts();
       await logEvent({
@@ -78,27 +85,31 @@ export async function POST(req: NextRequest) {
     if (!u) return fail('That request is gone', 404);
 
     if (op === 'approve') {
-      const folders = body?.folders === null ? null : cleanList(body?.folders);
-      const restricted = body?.restricted === true;
-      await q`
+      const parsed = validFolders(body?.folders);
+      if (!parsed.ok || typeof body?.restricted !== 'boolean') return fail('Invalid account permissions');
+      const folders = parsed.folders;
+      const restricted = body.restricted;
+      const changed = await q`
         UPDATE gallery_users
            SET status = 'active',
-               allowed_folders = ${folders && folders.length ? JSON.stringify(folders) : null},
+               allowed_folders = ${folders === null ? null : JSON.stringify(folders)},
                restricted = ${restricted},
                approved_at = now(),
                approved_seen_at = NULL
-         WHERE id = ${id}`;
+         WHERE id = ${id} AND status = 'pending' RETURNING id`;
+      if (!changed.length) return fail('That request is gone', 409);
       await invalidateCounts();
       await logEvent({
         actor: v.username, action: 'signup_approve', target: u.username, ip,
-        detail: `${folders && folders.length ? `${folders.length} folder${folders.length === 1 ? '' : 's'}` : 'all folders'}${restricted ? ' · view-only' : ''}`
+        detail: `${folders === null ? 'all folders' : `${folders.length} folder${folders.length === 1 ? '' : 's'}`}${restricted ? ' · view-only' : ''}`
       });
       return NextResponse.json({ ok: true }, noStore);
     }
 
     if (op === 'reject') {
+      const removed = await q`DELETE FROM gallery_users WHERE id = ${id} AND status = 'pending' RETURNING id`;
+      if (!removed.length) return fail('That request is gone', 409);
       await q`DELETE FROM fav_lists WHERE owner = ${u.username}`;
-      await q`DELETE FROM gallery_users WHERE id = ${id}`;
       await logEvent({ actor: v.username, action: 'signup_reject', target: u.username, ip });
       return NextResponse.json({ ok: true }, noStore);
     }

@@ -13,6 +13,7 @@ import ArchivePanel from '../_lib/archive-panel';
 import AutoCleanPanel from '../_lib/autoclean-panel';
 import BackupPanel from '../_lib/backup-panel';
 import UsagePanel from '../_lib/usage-panel';
+import HealthPanel from '../_lib/health-panel';
 import WelcomePanel from '../_lib/welcome-panel';
 import SignupsPanel from '../_lib/signups-panel';
 import SigninPanel from '../_lib/signin-panel';
@@ -53,6 +54,7 @@ const GROUPS: Group[] = [
     sections: [
       { key: 'backup', label: 'Backup', render: () => <BackupPanel /> },
       { key: 'usage', label: 'Usage', render: () => <UsagePanel /> },
+      { key: 'health', label: 'Diagnostics', render: () => <HealthPanel /> },
       { key: 'welcome', label: 'Welcome screen', render: () => <WelcomePanel /> },
       { key: 'signups', label: 'Sign-ups', render: () => <SignupsPanel /> },
       { key: 'signin', label: 'Sign-in page', render: () => <SigninPanel /> },

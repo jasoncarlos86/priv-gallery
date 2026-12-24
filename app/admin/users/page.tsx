@@ -32,6 +32,9 @@ export default function UsersPage() {
   const [modal, setModal] = useState<Modal>(null);
   const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('all');
+  const [working, setWorking] = useState<number | null>(null);
+  const [msg, setMsg] = useState('');
 
   const refresh = useCallback(async () => {
     try {
@@ -61,10 +64,13 @@ export default function UsersPage() {
   const close = useCallback(() => setModal(null), []);
 
   async function patch(u: U, body: Record<string, unknown>) {
+    if (working !== null) return;
+    setWorking(u.id); setMsg('');
     try {
       await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify(body) });
       await refresh();
-    } catch (e) { setErr((e as Error).message); }
+      setMsg(body.op === 'revoke_sessions' ? 'Sessions revoked. The user must sign in again.' : 'User updated.');
+    } catch (e) { setErr((e as Error).message); } finally { setWorking(null); }
   }
 
   const folderLabel = (f: string[] | null) =>
@@ -72,8 +78,8 @@ export default function UsersPage() {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? users.filter(u => u.username.includes(q)) : users;
-  }, [users, query]);
+    return users.filter(u => (!q || u.username.includes(q)) && (status === 'all' || u.status === status || (status === 'restricted' && u.restricted)));
+  }, [users, query, status]);
 
   return (
     <main className="wrap">
@@ -85,9 +91,14 @@ export default function UsersPage() {
       </div>
 
       <div className="tools">
-        <input className="search" placeholder="Search users…" value={query} onChange={e => setQuery(e.target.value)} />
+        <input className="search" aria-label="Search users" placeholder="Search users…" value={query} onChange={e => setQuery(e.target.value)} />
+        <select className="sort" aria-label="Filter user status" value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="all">All users</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="pending">Pending approval</option><option value="restricted">View-only</option>
+        </select>
+        <button className="btn" onClick={() => void refresh()}>Refresh</button>
       </div>
 
+      {msg && <p className="okmsg" role="status">{msg}</p>}
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
 
       {loading ? (
@@ -107,7 +118,7 @@ export default function UsersPage() {
                 <div className="umain">
                   <div className="uname">
                     <Link href={profile} style={{ color: 'inherit', textDecoration: 'none' }}>{u.username}</Link>
-                    <span className={`pill pill-${u.status}`}>{u.status === 'active' ? 'Active' : 'Suspended'}</span>
+                    <span className={`pill pill-${u.status}`}>{u.status === 'active' ? 'Active' : u.status === 'pending' ? 'Pending' : 'Suspended'}</span>
                     {u.restricted && <span className="pill pill-vo">View-only</span>}
                     {risk && <span className="pill" style={{ background: '#da363326', color: '#ff9b93' }}>possible sharing</span>}
                   </div>
@@ -134,9 +145,10 @@ export default function UsersPage() {
                       <button className="btn" onClick={() => setModal({ kind: 'expiry', user: u })}>Expiry</button>
                       <button className="btn" onClick={() => void patch(u, { op: 'suspend' })}>Suspend</button>
                     </>
-                  ) : (
+                  ) : u.status === 'suspended' ? (
                     <button className="btn btn-primary" onClick={() => setModal({ kind: 'unsuspend', user: u })}>Unsuspend</button>
-                  )}
+                  ) : <Link href="/admin/settings?tab=system&sub=signups" className="btn">Review signup</Link>}
+                  <button className="btn" disabled={working !== null} onClick={() => { if (window.confirm(`Sign ${u.username} out on all devices?`)) void patch(u, { op: 'revoke_sessions' }); }}>Sign out all devices</button>
                   <button className="btn" onClick={() => void patch(u, { op: 'restrict', restricted: !u.restricted })}>
                     {u.restricted ? 'Allow saving' : 'Make view-only'}
                   </button>

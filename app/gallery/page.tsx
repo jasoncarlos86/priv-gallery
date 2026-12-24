@@ -613,16 +613,21 @@ export default function GalleryPage() {
   async function discardSelected() {
     if (!window.confirm(`Delete ${selected.size} file${selected.size === 1 ? '' : 's'} from the inbox for good?`)) return;
     const ids = [...selected];
+    try {
     const r = await fetch('/api/admin/inbox', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ op: 'discard', ids })
     });
-    const d = (await r.json().catch(() => ({}))) as { discarded?: number; error?: string };
-    setToast(r.ok ? `Discarded ${d.discarded ?? 0}` : d.error || 'Could not discard');
-    dropItems(new Set(ids));
-    exitSelect();
-    counts.setInboxCount(c => Math.max(0, c - (d.discarded ?? 0)));
+    const d = (await r.json().catch(() => ({}))) as { discarded?: number; discardedIds?: string[]; failed?: { id: string }[]; error?: string };
+    if (!r.ok) { setToast(d.error || 'Could not discard'); return; }
+    const removed = new Set(d.discardedIds ?? []);
+    setToast(`Discarded ${removed.size}${d.failed?.length ? ` · ${d.failed.length} failed; kept selected` : ''}`);
+    dropItems(removed);
+    setSelected(new Set(ids.filter(id => !removed.has(id))));
+    if (removed.size === ids.length) exitSelect();
+    counts.setInboxCount(c => Math.max(0, c - removed.size));
+    } catch { setToast('Could not reach the server. Refresh the inbox before retrying.'); }
   }
 
   async function doDelete(ids: string[]) {
@@ -708,7 +713,11 @@ export default function GalleryPage() {
   useEffect(() => {
     if (open === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm || reportFor || saveFor) return;
+      if (confirm || reportFor || saveFor || e.defaultPrevented || document.querySelector('.gm')) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input,textarea,select,video,audio,[contenteditable="true"]')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (['Escape', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Delete'].includes(e.key)) e.preventDefault();
       const main = items[open];
       const showing = alt ?? main;
       if (e.key === 'Escape') close();

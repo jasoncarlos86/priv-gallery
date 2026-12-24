@@ -1,3 +1,4 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse } from 'next/server';
 import { q } from '@/lib/db';
 import { isEnvAdmin } from '@/lib/users';
@@ -35,6 +36,8 @@ export async function POST(req: Request) {
     const password = typeof body?.password === 'string' ? body.password : '';
     const note = String(body?.note ?? '').trim().slice(0, 300);
     const ip = clientIp(req);
+    const quota = await takeRateLimit('register', ip, 12, 3600);
+    if (!quota.allowed) return limited(quota.retryAfter);
 
     if (!NAME_RE.test(username)) {
       return fail('Usernames are 3–30 characters: letters, numbers, “.”, “_” or “-”, starting with a letter or number');
@@ -58,14 +61,18 @@ export async function POST(req: Request) {
     if ((waiting?.n ?? 0) >= MAX_PENDING) return fail('Sign-ups are full right now. Please try again later.', 503);
 
     if (isEnvAdmin(username)) return fail('That username is taken', 409);
-    const taken = await q`SELECT 1 FROM gallery_users WHERE username = ${username}`;
+    const taken = await q`SELECT 1 FROM gallery_usernames WHERE username = ${username}`;
     if (taken.length) return fail('That username is taken', 409);
 
     const { salt, hash } = await hashPassword(password);
     const [row] = await q<{ id: number; session_version: number }>`
+      WITH reserved AS (
+        INSERT INTO gallery_usernames(username) VALUES (${username}) ON CONFLICT DO NOTHING RETURNING username
+      )
       INSERT INTO gallery_users (username, salt, hash, status, expire_action, session_version, restricted, signup_note, password_set_at)
-      VALUES (${username}, ${salt}, ${hash}, 'pending', 'suspend', 1, true, ${note || null}, now())
+      SELECT username, ${salt}, ${hash}, 'pending', 'suspend', 1, true, ${note || null}, now() FROM reserved
       RETURNING id, session_version`;
+    if (!row) return fail('That username is taken', 409);
     await q`INSERT INTO signup_ips (ip) VALUES (${ip})`;
     await logEvent({ actor: username, action: 'signup', ip, detail: note ? note.slice(0, 80) : undefined });
 
@@ -77,6 +84,7 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ok: true, guest: false }, noStore);
   } catch (e) {
+    if ((e as { code?: string }).code === '23505') return fail('That username is taken', 409);
     console.error('[register]', e);
     return fail('Something went wrong, try again', 500);
   }

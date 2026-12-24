@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
+import { isUnder } from '@/lib/access-policy';
 import { getViewer } from '@/lib/users';
 import {
   ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isInboxPath, dim, errMsg, INBOX, type IKFile
@@ -29,7 +30,7 @@ async function inboxFiles(ik: IK): Promise<IKFile[]> {
   const out: IKFile[] = [];
   for (let skip = 0; skip < 5000; skip += 1000) {
     const batch = ((await ik.listFiles({ path: INBOX, type: 'file', sort: 'DESC_CREATED', skip, limit: 1000 } as never)
-      .catch(() => [])) as unknown as IKFile[]).filter(f => f.type !== 'folder');
+      ) as unknown as IKFile[]).filter(f => f.type !== 'folder');
     out.push(...batch);
     if (batch.length < 1000) break;
   }
@@ -77,11 +78,20 @@ export async function GET(req: NextRequest) {
     if (!ik) return fail('ImageKit keys are not configured', 500);
     const files = await inboxFiles(ik);
     if (sp.get('count') === '1') return NextResponse.json({ total: files.length }, noStore);
+    if (sp.get('audit') === '1') {
+      await ensureInboxTable();
+      const seen = new Set(files.map(f => f.fileId));
+      const known = await rowsFor([...seen]);
+      const records = await q<{ file_id: string }>`SELECT file_id FROM inbox_items ORDER BY at DESC LIMIT 500`;
+      return NextResponse.json({ listed: seen.size, withoutMetadata: [...seen].filter(id => !known.has(id)).length,
+        sampledRecords: records.length, notListed: records.filter(row => !seen.has(row.file_id)).length }, noStore);
+    }
 
-    const info = await rowsFor(files.map(f => f.fileId));
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
-    const items = files.slice(skip, skip + limit).map(f => {
+    const page = files.slice(skip, skip + limit);
+    const info = await rowsFor(page.map(f => f.fileId));
+    const items = page.map(f => {
       const media = mediaOf(f);
       const u = urlsFor(ik, f.filePath, media);
       const r = info.get(f.fileId);
@@ -134,18 +144,25 @@ export async function POST(req: NextRequest) {
     if (!ids.length) return fail('Nothing selected');
 
     if (op === 'discard') {
-      let n = 0;
+      const discardedIds: string[] = [];
+      const failed: { id: string; error: string }[] = [];
       await pool(ids, 5, async id => {
         try {
           const d = (await x.getFileDetails(id)) as IKFile;
-          if (!isInboxPath(d?.filePath)) return;
+          if (d?.fileId !== id || !isInboxPath(d.filePath)) throw new Error('Not in the inbox');
           await x.deleteFile(id);
-          n++;
-        } catch { /* already gone */ }
+          discardedIds.push(id);
+        } catch (e) {
+          failed.push({ id, error: errMsg(e) });
+        }
       });
-      if (process.env.DATABASE_URL) { await ensureInboxTable(); await q`DELETE FROM inbox_items WHERE file_id = ANY(${ids}::text[])`; }
-      await logEvent({ actor: v.username, action: 'inbox_discard', target: `${n} file${n === 1 ? '' : 's'}`, ip });
-      return NextResponse.json({ ok: true, discarded: n }, noStore);
+      if (process.env.DATABASE_URL && discardedIds.length) {
+        await ensureInboxTable();
+        await q`DELETE FROM inbox_items WHERE file_id = ANY(${discardedIds}::text[])`;
+      }
+      await invalidateCounts();
+      await logEvent({ actor: v.username, action: 'inbox_discard', target: `${discardedIds.length} files`, ip });
+      return NextResponse.json({ ok: true, discarded: discardedIds.length, discardedIds, failed }, noStore);
     }
 
     if (op === 'file') {
@@ -168,7 +185,7 @@ export async function POST(req: NextRequest) {
         await x.createFolder({ folderName: newFolder, parentFolderPath: root || '/' }).catch(() => {});
         await recordFolder(to).catch(() => {});
       }
-      if (!to || !to.startsWith(root) || isTrashPath(to) || !isValidFolderPath(to)) return fail('Pick a folder');
+      if (!to || !isUnder(to, root || '/') || isTrashPath(to) || !isValidFolderPath(to)) return fail('Pick a folder');
       const rename = body?.rename !== false;
 
       // read the Grok details before the inbox rows go
@@ -195,7 +212,7 @@ export async function POST(req: NextRequest) {
       await pool(ids, 3, async id => {
         try {
           const d = (await x.getFileDetails(id)) as IKFile;
-          if (!d?.filePath || !isInboxPath(d.filePath)) throw new Error('Not in the inbox');
+          if (!d?.filePath || d.fileId !== id || !isInboxPath(d.filePath)) throw new Error('Not in the inbox');
           await x.moveFile({ sourceFilePath: d.filePath, destinationPath: to });
           let path = `${to}/${d.name}`;
           if (rename) {

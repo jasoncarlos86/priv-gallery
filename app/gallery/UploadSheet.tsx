@@ -63,14 +63,16 @@ function uploadOne(
     xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
-        try { return resolve(JSON.parse(xhr.responseText) as Uploaded); }
-        catch { return resolve({ filePath: '', fileId: '' }); }
+        try { const result = JSON.parse(xhr.responseText) as Uploaded; if (!result.fileId || !result.filePath) throw new Error(); return resolve(result); }
+        catch { return reject(new Error('Upload response could not be read. Check the gallery before retrying.')); }
       }
       let msg = `Upload failed (${xhr.status})`;
       try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
       reject(new Error(msg));
     };
-    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.timeout = 120_000;
+    xhr.ontimeout = () => reject(new Error('Upload timed out. Check the gallery before retrying.'));
+    xhr.onerror = () => reject(new Error('Network error. Check the gallery before retrying.'));
     xhr.send(fd);
   });
 }
@@ -98,6 +100,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   const [running, setRunning] = useState(false);
   const [drag, setDrag] = useState(false);
   const [indexMsg, setIndexMsg] = useState('');
+  const starting = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<Up[]>([]);
   useEffect(() => { listRef.current = list; }, [list]);
@@ -116,26 +119,36 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
       const isVideo = f.type.startsWith('video/');
       const limit = isVideo ? MAX_VIDEO_BYTES : MAX_OTHER_BYTES;
       const tooBig = f.size > limit;
+      const unsupported = !!f.type && !/^(image|video|audio)\//.test(f.type);
+      const blocked = tooBig || unsupported || f.size === 0;
       return {
         key: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
         file: f,
         progress: 0,
-        state: tooBig ? 'error' : 'queued',
-        error: tooBig ? `Too big — the free plan allows ${isVideo ? '100' : '25'} MB` : undefined,
-        blocked: tooBig
+        state: blocked ? 'error' : 'queued',
+        error: tooBig ? `Too big — the free plan allows ${isVideo ? '100' : '25'} MB` : unsupported ? 'Unsupported file type' : f.size === 0 ? 'Empty file' : undefined,
+        blocked
       };
     });
-    setList(prev => [...prev, ...arr]);
+    setList(prev => {
+      const seen = new Set(prev.map(u => `${u.file.name}:${u.file.size}:${u.file.lastModified}`));
+      return [...prev, ...arr.filter(u => {
+        const id = `${u.file.name}:${u.file.size}:${u.file.lastModified}`;
+        if (seen.has(id)) return false;
+        seen.add(id); return true;
+      })];
+    });
   };
 
   const patch = (key: string, p: Partial<Up>) =>
     setList(prev => prev.map(u => (u.key === key ? { ...u, ...p } : u)));
 
   async function start() {
-    if (creatingNew && !folderPath) return;
+    if (starting.current || (creatingNew && !folderPath)) return;
     if (group === '__new' && !groupName.trim()) return;
     const queue = listRef.current.filter(u => !u.blocked && (u.state === 'queued' || u.state === 'error'));
     if (!queue.length) return;
+    starting.current = true;
     setRunning(true);
     try { localStorage.setItem(RENAME_KEY, rename ? '1' : '0'); } catch {}
     queue.forEach(u => patch(u.key, { state: 'queued', progress: 0, error: undefined }));
@@ -205,8 +218,6 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         setIndexMsg(`Uploaded, but could not add them to the group: ${(e as Error).message}`);
       });
     }
-    setRunning(false);
-
     // tell the server what just arrived, so it shows before ImageKit's list catches up
     if (uploadedIds.length) {
       await fetch('/api/admin/recent', {
@@ -222,6 +233,8 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
       body: JSON.stringify({ folder: folderPath || '/', count: ok, failed: bad })
     }).catch(() => {});
 
+    starting.current = false;
+    setRunning(false);
     if (ok) onUploaded(folderPath, creatingNew);
 
     // last: get the new files ready for Similar, smart search and auto tags (keeps going if this window closes)
@@ -288,6 +301,8 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         </label>
 
         <div
+          role="button" tabIndex={running ? -1 : 0} aria-label="Choose files to upload" aria-disabled={running}
+          onKeyDown={e => { if (!running && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inputRef.current?.click(); } }}
           className={`drop${drag ? ' on' : ''}`}
           onClick={() => !running && inputRef.current?.click()}
           onDragOver={e => { e.preventDefault(); setDrag(true); }}
@@ -311,8 +326,9 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
             {list.map(u => (
               <div className={`upitem${u.state === 'done' ? ' done' : ''}`} key={u.key}>
                 <span className="nm" title={u.file.name}>{u.file.name}</span>
+                {!running && u.state !== 'done' && <button type="button" className="btn" title="Remove file" aria-label={`Remove ${u.file.name}`} onClick={() => setList(prev => prev.filter(item => item.key !== u.key))}>×</button>}
                 <span className={`st${u.state === 'done' ? ' ok' : u.state === 'error' ? ' bad' : ''}`}>
-                  {u.state === 'done' ? (u.thumb ? '✓ + thumbnail' : '✓') : u.state === 'error' ? (u.blocked ? 'too big' : 'failed')
+                  {u.state === 'done' ? (u.thumb ? '✓ + thumbnail' : '✓') : u.state === 'error' ? (u.blocked ? 'blocked' : 'failed')
                     : u.state === 'uploading' ? `${Math.round(u.progress * 100)}%` : fmtSize(u.file.size)}
                 </span>
                 <span className="bar"><i style={{ width: `${Math.round(u.progress * 100)}%` }} /></span>
@@ -323,10 +339,10 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         )}
 
         {list.length > 0 && (
-          <p className="muted">
+          <p className="muted" role="status">
             {doneCount} uploaded
             {failedCount ? ` · ${failedCount} failed` : ''}
-            {blockedCount ? ` · ${blockedCount} too big` : ''}
+            {blockedCount ? ` · ${blockedCount} blocked` : ''}
             {pending - failedCount > 0 ? ` · ${pending - failedCount} waiting` : ''}
             {running && ' — keep this window open'}
           </p>

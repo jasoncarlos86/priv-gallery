@@ -4,7 +4,7 @@ import { getViewer, sweep, publicUser, isEnvAdmin, type UserRow } from '@/lib/us
 import { hashPassword } from '@/lib/hash';
 import { passwordProblem } from '@/lib/account';
 import { expiryFrom, DURATIONS } from '@/lib/durations';
-import { cleanPath } from '@/lib/imagekit';
+import { parsePermissionInput } from '@/lib/permission-input';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 
@@ -21,12 +21,7 @@ async function adminName(req: NextRequest): Promise<string | null> {
 }
 
 /** null = every folder; otherwise a clean, de-duplicated list */
-function normFolders(v: unknown): string[] | null {
-  if (!Array.isArray(v)) return null;
-  return [...new Set(
-    v.filter((x): x is string => typeof x === 'string').map(cleanPath).filter(Boolean)
-  )].slice(0, 200);
-}
+
 
 export async function GET(req: NextRequest) {
   try {
@@ -51,7 +46,9 @@ export async function POST(req: NextRequest) {
     const password = typeof body?.password === 'string' ? body.password : '';
     const action = body?.action === 'delete' ? 'delete' : 'suspend';
     const restricted = body?.restricted === true;
-    const folders = normFolders(body?.folders);
+    const permission = parsePermissionInput(body?.folders);
+    if (!permission.ok) return fail('Invalid folder permissions');
+    const folders = permission.folders;
     const durationKey = String(body?.duration ?? 'never');
     const exp = expiryFrom(durationKey);
 
@@ -64,11 +61,15 @@ export async function POST(req: NextRequest) {
     await ensureSchema();
     const { salt, hash } = await hashPassword(password);
     const rows = await q<UserRow>`
+      WITH reserved AS (
+        INSERT INTO gallery_usernames(username) VALUES (${username}) ON CONFLICT DO NOTHING RETURNING username
+      )
       INSERT INTO gallery_users (username, salt, hash, expires_at, expire_action, restricted, allowed_folders)
-      VALUES (${username}, ${salt}, ${hash}, ${exp.at}, ${action}, ${restricted},
-              ${folders === null ? null : JSON.stringify(folders)})
+      SELECT username, ${salt}, ${hash}, ${exp.at}, ${action}, ${restricted},
+              ${folders === null ? null : JSON.stringify(folders)} FROM reserved
       RETURNING *`;
 
+    if (!rows.length) return fail('That username is already reserved. Choose a new username.', 409);
     const label = DURATIONS.find(d => d.key === durationKey)?.label ?? durationKey;
     await logEvent({
       actor: admin,

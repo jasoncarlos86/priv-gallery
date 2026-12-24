@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type AudioHTMLAttributes, type SyntheticEvent } from 'react';
 import {
   Heart, ThumbsDown, MessageCircle, BookmarkPlus, Flag, Trash2, X, ChevronLeft, ChevronRight,
-  Share2, Layers, Play, Pause, Music, FileText, Info, Images
+  Share2, Layers, Play, Pause, Music, FileText, Info, Images, ZoomIn, ZoomOut, RefreshCw
 } from 'lucide-react';
 import { fmtSize, LOCKED_MEDIA, type Item, type VItem, type Media } from './types';
 import Comments, { CommentsHead, type C } from './Comments';
@@ -14,6 +14,7 @@ import SigninButton from './SigninButton';
 import ShareSheet from './ShareSheet';
 import PromptBox from './PromptBox';
 import './comments.css';
+import './viewer.css';
 
 type Engage = { comments: C[]; disliked: boolean; muted: boolean; canModerate: boolean };
 type Playback = { played: number; last: number | null; dur: number };
@@ -81,6 +82,30 @@ export default function Lightbox(p: {
   });
   const [statsOpen, setStatsOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [zoom, setZoom] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setZoom(false); setFailed(false); setAttempt(0); }, [shown.id, shown.view]);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus({ preventScroll: true });
+    return () => { if (before?.isConnected) before.focus({ preventScroll: true }); };
+  }, []);
+  useEffect(() => {
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || document.querySelector('.gm')) return;
+      const nodes = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[tabindex="0"]'
+      ) ?? []).filter(n => n.getClientRects().length > 0);
+      if (!nodes.length) return;
+      if (e.shiftKey && document.activeElement === nodes[0]) { e.preventDefault(); nodes.at(-1)?.focus(); }
+      else if (!e.shiftKey && document.activeElement === nodes.at(-1)) { e.preventDefault(); nodes[0].focus(); }
+    };
+    document.addEventListener('keydown', trap);
+    return () => document.removeEventListener('keydown', trap);
+  }, []);
 
   const setComments = (open: boolean) => {
     setCommentsOpen(open);
@@ -111,6 +136,7 @@ export default function Lightbox(p: {
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('.gm') || (e.target as HTMLElement | null)?.closest('input,textarea,select,video,audio,[contenteditable]')) return;
       if (e.key.toLowerCase() !== 'p' || e.metaKey || e.ctrlKey || e.altKey) return;
       setPlaying(x => !x);
     };
@@ -239,10 +265,14 @@ export default function Lightbox(p: {
 
   return (
     <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={shown.name || "Media viewer"}
       className={`lb lb2${hasV ? ' has-v' : ''}${panelOpen ? ' has-p' : ''}`}
       onClick={p.onClose}
-      onTouchStart={onTouchStart}
-      onTouchEnd={onTouchEnd}
+      onTouchStart={zoom ? undefined : onTouchStart}
+      onTouchEnd={zoom ? undefined : onTouchEnd}
     >
       <div className="lb-bar" onClick={e => e.stopPropagation()}>
         <span className="lb-count">
@@ -273,7 +303,7 @@ export default function Lightbox(p: {
             <Share2 size={17} />
           </button>
         )}
-        <button className={`lb-icon${p.fav ? ' lb-fav-on' : ''}`} onClick={onHeart} title="Like (F)">
+        <button className={`lb-icon${p.fav ? ' lb-fav-on' : ''}`} onClick={onHeart} aria-label={p.fav ? "Remove favourite" : "Add favourite"} aria-pressed={p.fav} title="Like (F)">
           <Heart size={18} fill={p.fav ? 'currentColor' : 'none'} />
         </button>
         <button
@@ -323,13 +353,16 @@ export default function Lightbox(p: {
             <Trash2 size={17} />
           </button>
         )}
-        <button className="lb-icon" onClick={p.onClose} title="Close (Esc)"><X size={19} /></button>
+        {shown.media === 'image' && <button className="lb-icon" aria-pressed={zoom} aria-label={zoom ? 'Fit image' : 'Zoom image'} title={zoom ? 'Fit image' : 'Zoom image'} onClick={() => setZoom(x => !x)}>{zoom ? <ZoomOut size={18} /> : <ZoomIn size={18} />}</button>}
+        <button ref={closeRef} className="lb-icon" onClick={p.onClose} aria-label="Close viewer" title="Close (Esc)"><X size={19} /></button>
       </div>
 
-      <div className="lb-media" onClick={e => e.stopPropagation()}>
-        {shown.media === 'video' ? (
+      <div className={`lb-media${zoom ? ' lb-zoomed' : ''}`} onClick={e => e.stopPropagation()}>
+        {failed ? <div className="viewer-failed" role="alert"><p>Could not load this file.</p><button className="btn btn-ic" onClick={() => { setFailed(false); setAttempt(a => a + 1); }}><RefreshCw size={15} /> Retry</button><button className="btn" onClick={p.onClose}>Close viewer</button></div> : (
+        shown.media === 'video' ? (
           <video
-            key={shown.id}
+            key={`${shown.id}:${attempt}`}
+            onError={() => setFailed(true)}
             src={shown.view}
             poster={shown.thumb || undefined}
             controls
@@ -343,7 +376,8 @@ export default function Lightbox(p: {
             <div className="lb-audio-ico"><Music size={40} /></div>
             <div className="lb-audio-name">{shown.name}</div>
             <audio
-              key={shown.id}
+              key={`${shown.id}:${attempt}`}
+              onError={() => setFailed(true)}
               src={shown.view}
               controls
               autoPlay
@@ -360,8 +394,8 @@ export default function Lightbox(p: {
             )}
           </div>
         ) : (
-          <img key={shown.id} src={shown.view} alt={shown.name} draggable={false} />
-        )}
+          <img key={`${shown.id}:${attempt}`} src={shown.view} alt={shown.name} draggable={false} onError={() => setFailed(true)} />
+        ))}
       </div>
 
       {restricted && <div className="wm" style={{ backgroundImage: p.wmUrl }} />}
