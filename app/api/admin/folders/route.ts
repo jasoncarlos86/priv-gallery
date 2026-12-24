@@ -6,7 +6,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, parseFolders } from '@/lib/users';
 import { ikClient, ikx, cleanPath, isTrashPath, errMsg, type IKFile } from '@/lib/imagekit';
-import { isValidFolderName, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { isConnectedPath, isValidFolderName, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { invalidateCounts } from '@/lib/counts';
 import { ensureLockTables, allLocks, upcoming } from '@/lib/locks';
 import { ensureTagTables } from '@/lib/tags';
@@ -102,6 +102,7 @@ export async function POST(req: NextRequest) {
 
     /* ---- rename (start / step / finish) ---- */
     const from = cleanPath(String(body?.from ?? ''));
+    if (isConnectedPath(from)) return fail('This folder is a friend’s own ImageKit account. It can’t be renamed or changed here');
     if (!from || !isUnder(from, root) || isTrashPath(from)) return fail('Bad folder');
 
     const toName = String(body?.to ?? '').trim();

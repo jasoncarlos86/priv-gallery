@@ -1,5 +1,6 @@
 'use client';
 
+import { isConnectedPath } from '@/lib/folder-names';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass,
@@ -96,6 +97,7 @@ function metaOf(f: Folder): string {
 }
 
 const spaced = (name: string) => name.replace(/[-_]+/g, ' ');
+const theirs = (f: Folder) => (isConnectedPath(f.path) ? 'From a friend’s own ImageKit account' : undefined);
 
 /** Two rows: the shelf (today's reel, then every folder by its cover) and the filters (For you, New, collections, tags). */
 export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, inboxCount, reel, reelSeen, hideShelf, onReel, onPick, onNew }: {
@@ -132,7 +134,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
             const shut = !canOpen(f);
             const on = current === f.path;
             return (
-              <button key={f.path} className={`fcard${on ? ' on' : ''}${shut ? ' shut' : ''}`} aria-pressed={on} onClick={() => onPick(f.path)}>
+              <button key={f.path} title={theirs(f)} className={`fcard${on ? ' on' : ''}${shut ? ' shut' : ''}`} aria-pressed={on} onClick={() => onPick(f.path)}>
                 <span className="fc-cover">
                   <Cover f={f} />
                   {!shut && f.locked && <span className="fc-badge" title="You have opened this lock"><LockOpen size={14} /></span>}

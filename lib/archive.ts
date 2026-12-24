@@ -1,6 +1,6 @@
 import type ImageKit from 'imagekit';
 import { q, ensureSchema } from './db';
-import { ikx, ARCHIVE, folderOf, type Media } from './imagekit';
+import { refuseConnected, ikx, ARCHIVE, folderOf, type Media } from './imagekit';
 import { isValidFolderPath } from './folder-names';
 import { moveToTrash } from './trash';
 
@@ -45,6 +45,7 @@ export async function moveToArchive(
   info: { keptId: string | null; similarity: number | null; reason: string; actor: string }
 ): Promise<void> {
   await ensureArchiveTables();
+  refuseConnected(f.path);
   const x = ikx(ik);
   await x.createFolder({ folderName: ARCHIVE.slice(1), parentFolderPath: '/' }).catch(() => {});
   await x.createFolder({ folderName: f.id, parentFolderPath: ARCHIVE }).catch(() => {});

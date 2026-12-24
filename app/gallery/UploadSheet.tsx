@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { isConnectedPath, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { makePoster } from '@/lib/poster-client';
 import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import { GroupPicker, assignGroup } from './GroupSheets';
@@ -86,7 +86,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   onUploaded: (folder: string, isNew: boolean) => void;
 }) {
   const writable = folders.filter(f => isValidFolderPath(f.path));
-  const hasUnwritable = writable.length < folders.length;
+  const hasUnwritable = folders.some(f => !isValidFolderPath(f.path) && !isConnectedPath(f.path));
   const initial = current && isValidFolderPath(current) && folders.some(f => f.path === current)
     ? current
     : writable[0]?.path ?? '__new';
@@ -262,7 +262,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
               const ok = isValidFolderPath(f.path);
               return (
                 <option key={f.path} value={f.path} disabled={!ok}>
-                  {f.name}{ok ? '' : ' — rename to upload'}
+                  {f.name}{ok ? '' : isConnectedPath(f.path) ? ' (a friend’s own account)' : ' (rename to upload)'}
                 </option>
               );
             })}

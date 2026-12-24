@@ -19,6 +19,7 @@ import SignupsPanel from '../_lib/signups-panel';
 import SigninPanel from '../_lib/signin-panel';
 import SharesPanel from '../_lib/shares-panel';
 import InboxPanel from '../_lib/inbox-panel';
+import Accounts from '../../components/Accounts';
 
 type Section = { key: string; label: string; render: () => React.ReactNode };
 type Group = { key: string; label: string; sections: Section[]; extra?: { href: string; label: string } };
@@ -27,6 +28,7 @@ type Group = { key: string; label: string; sections: Section[]; extra?: { href: 
 const GROUPS: Group[] = [
   { key: 'folders', label: 'Library', sections: [
     { key: 'folders', label: 'Folders', render: () => <FoldersPanel /> },
+    { key: 'accounts', label: 'Friends’ accounts', render: () => <Accounts /> },
     { key: 'thumbnails', label: 'Video thumbnails', render: () => <PostersPanel /> },
     { key: 'inbox', label: 'Inbox key (Grok and X)', render: () => <InboxPanel /> }
   ] },

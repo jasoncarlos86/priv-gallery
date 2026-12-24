@@ -1,5 +1,6 @@
 'use client';
 
+import { isConnectedPath } from '@/lib/folder-names';
 import { useCallback, useEffect, useState } from 'react';
 import { Wand2, Lock, FolderPlus, CalendarClock } from 'lucide-react';
 import { isValidFolderName, safeFolderName } from '@/lib/folder-names';
@@ -48,7 +49,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const bad = rows.filter(r => !r.valid).length;
+  const bad = rows.filter(r => !r.valid && !isConnectedPath(r.path)).length;
   const lockedCount = rows.filter(r => r.locked).length;
   const waitingCount = rows.filter(r => r.opensAt).length;
 
@@ -90,7 +91,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
               <div className="umain">
                 <div className="uname">
                   {r.locked && <Lock size={14} />} {r.name}
-                  {r.valid
+                  {isConnectedPath(r.path) ? <span className="pill pill-vo">Friend’s own account</span> : r.valid
                     ? <span className="pill pill-active">OK</span>
                     : <span className="pill pill-suspended">⚠ unsupported name</span>}
                   {r.locked && <span className="pill pill-vo">Locked</span>}
@@ -109,8 +110,8 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
                 <button className={`btn btn-ic${r.locked ? ' btn-primary' : ''}`} onClick={() => setLocking(r)}>
                   <Lock size={13} /> {r.locked ? 'Lock settings' : 'Lock'}
                 </button>
-                <button className="btn btn-ic" onClick={() => setFixing(r)}><Wand2 size={13} /> Fix file names</button>
-                <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename folder</button>
+                {!isConnectedPath(r.path) && <><button className="btn btn-ic" onClick={() => setFixing(r)}><Wand2 size={13} /> Fix file names</button>
+                <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename folder</button></>}
               </div>
             </div>
           ))}

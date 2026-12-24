@@ -20,3 +20,7 @@ export function safeFolderName(name: string): string {
     .replace(/^-|-$/g, '')
     .slice(0, 60);
 }
+
+/** Members' own ImageKit accounts appear as folders called "@name". No real folder can be made with that name. */
+export const connectedFolder = (name: string): string => `@${name}`;
+export const isConnectedPath = (path: string | null | undefined): boolean => !!path && path.split('/').some(s => s.startsWith('@'));

@@ -1,6 +1,7 @@
 import type ImageKit from 'imagekit';
 import { q, ensureSchema } from './db';
 import { getSetting, setSetting } from './settings';
+import { dropStoredKeys } from './connected';
 import { sweep } from './users';
 import { pruneLogs } from './log';
 import { pruneWithRollup } from './devices';
@@ -46,6 +47,7 @@ export async function runCaretaker(ik: ImageKit | null, trigger: CareReport['tri
     const r = await q`DELETE FROM gallery_users WHERE status = 'pending' AND created_at < now() - interval '60 days' RETURNING 1`;
     return r.length ? `${r.length} removed` : undefined;
   });
+  await job('Unused account keys', async () => { const n = await dropStoredKeys(); return n ? `${n} forgotten` : undefined; });
   await job('Old activity', pruneLogs);
   await job('Viewing history', pruneWithRollup);
   await job('Used-up limits', async () => { await q`DELETE FROM request_limits WHERE expires_at < now()`; });

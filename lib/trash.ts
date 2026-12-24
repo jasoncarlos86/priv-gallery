@@ -1,6 +1,6 @@
 import type ImageKit from 'imagekit';
 import { q, ensureSchema } from './db';
-import { ikx, mediaOf, isTrashPath, folderOf, TRASH, type IKFile } from './imagekit';
+import { refuseConnected, ikx, mediaOf, isTrashPath, folderOf, TRASH, type IKFile } from './imagekit';
 import { invalidateCounts } from './counts';
 import { detachVersion } from './versions';
 
@@ -24,6 +24,7 @@ export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): 
   const d = (await x.getFileDetails(fileId)) as IKFile;
   if (!d?.filePath) throw new Error('file not found');
   if (isTrashPath(d.filePath)) throw new Error('already in trash');
+  refuseConnected(d.filePath);
 
   const from = folderOf(d.filePath);
   const dest = `${TRASH}/${fileId}`;

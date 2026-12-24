@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Lock, FolderPlus, FolderInput } from 'lucide-react';
-import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
+import { isConnectedPath, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import type { Folder } from './types';
 
 async function post<T = Record<string, unknown>>(url: string, body: unknown): Promise<T> {
@@ -173,7 +173,7 @@ export function MoveSheet({ ids, folders, current, onClose, onMoved }: {
               const ok = isValidFolderPath(f.path);
               return (
                 <option key={f.path} value={f.path} disabled={!ok}>
-                  {f.locked ? '🔒 ' : ''}{f.name}{ok ? '' : ' — rename first'}
+                  {f.locked ? '🔒 ' : ''}{f.name}{ok ? '' : isConnectedPath(f.path) ? ' (a friend’s own account)' : ' (rename first)'}
                 </option>
               );
             })}

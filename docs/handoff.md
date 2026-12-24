@@ -204,7 +204,7 @@ Engine pinned to transformers.js 3.7.6 from jsDelivr; models `Xenova/clip-vit-ba
 
 ## 11. Decisions taken
 
-- Admin identity stays in env. Expiry is lazy. No paid services; no multiple ImageKit accounts.
+- Admin identity stays in env. Expiry is lazy. No paid services. The gallery's own files live in one ImageKit account; it never spreads them over several (ImageKit's terms forbid extra accounts to get around plan limits). Friends' **own** accounts are set in the environment (`IMAGEKIT_*_2` to `_50`) and show as look-only `@name` folders (`lib/connected.ts`).
 - Email dropped (password reset = security questions only).
 - No online AI APIs for private pictures; ML runs in the browser.
 - IRC dropped (Vercel can't hold a connection).

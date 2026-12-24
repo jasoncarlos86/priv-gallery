@@ -1,0 +1,11 @@
+.accts { display: grid; gap: 14px; }
+.accts p { margin: 0; }
+.acct { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 16px 18px; border-radius: 20px; background: var(--muted); }
+.acct > div { flex: 1 1 220px; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.acct b { font: 700 19px var(--display); }
+.acct small { flex-basis: 100%; font-size: 14px; overflow-wrap: anywhere; }
+.accts-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.accts .pill { padding: 5px 11px; border-radius: 999px; font: 700 13px/1 var(--font); background: var(--gold-soft); color: var(--gold); }
+.accts .pill-active { background: var(--ok-soft); color: var(--ok); }
+.accts .hint { margin: 0; }
+.accts pre { margin: 10px 0; padding: 12px 14px; border-radius: 12px; background: var(--card); color: var(--foreground); font: 13px/1.6 ui-monospace, monospace; overflow-x: auto; }

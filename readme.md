@@ -29,6 +29,10 @@ The admin uploads and organises media; invited users browse only what they're al
 - Signed, expiring media links; 10-minute public share links (one-time or open)
 - Security questions for password reset (when sign-ups are enabled)
 
+**Friends' accounts**
+- A friend's own ImageKit account can appear as a folder called `@name`, set with numbered environment variables; nothing is copied
+- Look-only: nobody can move, rename or delete a friend's files from the gallery. Private files and folders starting with `_` stay out
+
 **Admin**
 - Dashboard, users, activity log, reports
 - Upload, move, rename, trash and archive; duplicate finder and nightly auto-clean
@@ -65,6 +69,8 @@ Copy `.env.example` to `.env.local` for local work, and add the same values in V
 | `IMAGEKIT_URL_ENDPOINT` | yes | e.g. `https://ik.imagekit.io/your_id` |
 | `IMAGEKIT_FOLDER` | yes | Gallery root inside ImageKit, usually `/` |
 | `DATABASE_URL` | yes | Neon connection string |
+| `IMAGEKIT_NAME_2`, `IMAGEKIT_URL_ENDPOINT_2`, `IMAGEKIT_PRIVATE_KEY_2` | no | A friend's own ImageKit account, shown as `@name`. Next friends: `_3` to `_50`. Keep each friend's number |
+| `IMAGEKIT_FOLDER_2` | no | Show only this folder of that account |
 | `SESSION_SECRET` | yes | Long random string for signing sessions |
 | `USERS` | yes | Admin account(s): `username:salt:hash`, separated by `;` |
 | `CRON_SECRET` | yes | Protects the nightly auto-clean endpoint |

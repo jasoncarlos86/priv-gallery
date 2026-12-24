@@ -38,6 +38,7 @@ import Sections, { buildSections } from './Sections';
 import { useAccess } from './hooks/useAccess';
 import { useFeed } from './hooks/useFeed';
 import { useBell } from './hooks/useBell';
+import { isConnectedPath } from '@/lib/folder-names';
 import { useAdminCounts } from './hooks/useAdminCounts';
 import {
   SEARCH, SMART, TAG, SIM, LOCKED, INBOX,
@@ -912,7 +913,7 @@ export default function GalleryPage() {
   const fixedOrder = isNewView || isSearch || isTagView || ranked || isInbox;
 
   const canBoard = !!me && !restricted;
-  const uploadTo = isAdmin && isPlainFolder ? () => setUploadOpen(true) : undefined;
+  const uploadTo = isAdmin && isPlainFolder && !isConnectedPath(folder) ? () => setUploadOpen(true) : undefined;
   /** Open a picture and bring what is like it into view. */
   const followFrom = (i: number) => {
     openAt(i);
@@ -1012,7 +1013,7 @@ export default function GalleryPage() {
         groupMonths={groupMonths} onGroupMonths={() => togglePreference('g.groupMonths', !groupMonths, setGroupMonths)}
         foldersHidden={foldersHidden} onFoldersHidden={() => togglePreference('g.shelfHidden', !foldersHidden, setFoldersHidden)}
         onRefresh={isForYou ? reload : undefined}
-        showAdminTools={isAdmin && !selecting && !isInbox} canUpload={isPlainFolder} canSelect={items.length > 0}
+        showAdminTools={isAdmin && !selecting && !isInbox} canUpload={isPlainFolder && !isConnectedPath(folder)} canSelect={items.length > 0}
         onUpload={() => setUploadOpen(true)} onSelect={() => setSelecting(true)}
       />
 
@@ -1072,7 +1073,7 @@ export default function GalleryPage() {
           {(isSearch || isSmart) && <button className="btn" onClick={() => onSearch('')}>Clear search</button>}
           {kind !== 'all' && <button className="btn" onClick={() => setKind('all')}>Show all media</button>}
           {isForYou && folders.some(canOpen) && <button className="btn btn-primary" onClick={() => setFolder(folders.find(canOpen)!.path)}>Open a folder</button>}
-          {isAdmin && isPlainFolder && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>Upload files</button>}
+          {isAdmin && isPlainFolder && !isConnectedPath(folder) && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>Upload files</button>}
         </div>
       )}
       {busy && !restoring && !items.length && !err && <div className="feed-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <span key={i} />)}</div>}

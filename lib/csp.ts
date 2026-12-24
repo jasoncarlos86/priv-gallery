@@ -10,16 +10,17 @@ const MODEL_HOSTS = ['https://huggingface.co', 'https://*.huggingface.co', 'http
 export function pageCsp(nonce: string, o: { admin: boolean; dev: boolean; https: boolean; imagekit?: string }): string {
   let media = 'https://ik.imagekit.io';
   try { media = new URL(o.imagekit || '').origin; } catch { /* the default */ }
+  const hosts = [...new Set([media, 'https://ik.imagekit.io'])];   // members' own accounts are always on the second
   const rules: Record<string, string[]> = {
     'default-src': ["'self'"],
-    'img-src': ["'self'", 'data:', 'blob:', media],
-    'media-src': ["'self'", 'blob:', media],
+    'img-src': ["'self'", 'data:', 'blob:', ...hosts],
+    'media-src': ["'self'", 'blob:', ...hosts],
     'script-src': ["'self'", `'nonce-${nonce}'`, "'wasm-unsafe-eval'", ENGINE, ...(o.dev ? ["'unsafe-eval'"] : [])],
     'worker-src': ["'self'", 'blob:'],
     'style-src': ["'self'", "'unsafe-inline'"],
     'font-src': ["'self'"],
     // uploads go straight from the browser to ImageKit; admin pages also read small thumbnails for tagging
-    'connect-src': ["'self'", 'https://upload.imagekit.io', ENGINE, ...MODEL_HOSTS, ...(o.admin ? [media] : []), ...(o.dev ? ['ws:'] : [])],
+    'connect-src': ["'self'", 'https://upload.imagekit.io', ENGINE, ...MODEL_HOSTS, ...(o.admin ? hosts : []), ...(o.dev ? ['ws:'] : [])],
     'frame-src': ["'none'"],
     'frame-ancestors': ["'none'"],
     'base-uri': ["'none'"],

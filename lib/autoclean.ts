@@ -7,6 +7,7 @@ import { cleanPath, mediaOf, folderOf, dim, errMsg, signedUrl, type Media } from
 import { allFolders, filesIn, pool } from './walk';
 import { ALGO, fingerprint, thumbUrlFor, split, bitsDiff, similarity, type Bits } from './fingerprint';
 import { moveToTrash } from './trash';
+import { isConnectedPath } from './folder-names';
 import { ensureArchiveTables, moveToArchive } from './archive';
 import { ensureEngageTables } from './engage';
 import { ensureTrackingTables } from './devices';
@@ -115,7 +116,8 @@ export async function savePlan(plan: Plan | null): Promise<void> {
 
 async function listLive(ik: ImageKit, deadline: number): Promise<{ live: Map<string, Live>; complete: boolean }> {
   const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
-  const folders = await allFolders(ik, root, true);
+  // members' own accounts are never cleaned, nor compared with
+  const folders = (await allFolders(ik, root, true)).filter(f => !isConnectedPath(f));
   const live = new Map<string, Live>();
   for (const folder of folders) {
     for (let skip = 0; skip < 100_000; skip += 1000) {
