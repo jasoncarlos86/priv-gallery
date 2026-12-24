@@ -4,6 +4,11 @@ import { clientIp } from '@/lib/ip';
 import { q } from '@/lib/db';
 import { ikClient, ikx, isInboxPath, type IKFile } from '@/lib/imagekit';
 import { keyOk, ensureInboxTable } from '@/lib/inbox';
+import { verifyInboxPool } from '@/lib/inbox-pool';
+import { ensurePlaceTables, placeData } from '@/lib/places';
+import { gallery } from '@/lib/imagekit';
+import { invalidateCounts } from '@/lib/counts';
+import { isPoolId } from '@/lib/pool-config';
 import { recordFiles } from '@/lib/recent';
 
 export const runtime = 'nodejs';
@@ -35,6 +40,35 @@ export async function POST(req: Request) {
     const fileId = String(body?.fileId ?? '');
     if (!ID_RE.test(fileId)) return NextResponse.json({ error: 'Bad file' }, { status: 400 });
 
+    if (typeof body?.ticket === 'string' && body.ticket) {
+      const p = await verifyInboxPool(req,body.ticket,fileId);
+      await ensurePlaceTables();
+      await ensureInboxTable();
+      // Never overwrite an existing row: a duplicate or delayed completion must not move
+      // a filed/deleted asset back into the inbox. Metadata and placement commit together.
+      const rows = await q<{file_id:string}>`
+        WITH inserted AS (
+          INSERT INTO file_places(file_id,folder,name,real_path,data,settled)
+          VALUES (${p.id},${p.folder},${p.name},${p.real},${JSON.stringify(placeData(p.file))}::jsonb,true)
+          ON CONFLICT (file_id) DO NOTHING RETURNING file_id
+        ), eligible AS (
+          SELECT file_id FROM inserted
+          UNION
+          SELECT file_id FROM file_places WHERE file_id=${p.id} AND NOT gone AND folder=${p.folder} AND real_path=${p.real}
+        )
+        INSERT INTO inbox_items(file_id,note,source,batch,batch_label,prompt)
+        SELECT file_id,${clip(body?.note,200)},${clip(body?.source,500)},${clip(body?.batch,80)},${clip(body?.batchLabel,60)},${exact(body?.prompt,4000)} FROM eligible
+        ON CONFLICT (file_id) DO UPDATE SET note=COALESCE(EXCLUDED.note,inbox_items.note),source=COALESCE(EXCLUDED.source,inbox_items.source),
+          batch=COALESCE(EXCLUDED.batch,inbox_items.batch),batch_label=COALESCE(EXCLUDED.batch_label,inbox_items.batch_label),prompt=COALESCE(EXCLUDED.prompt,inbox_items.prompt)
+        RETURNING file_id`;
+      if (!rows.length) return NextResponse.json({error:'Upload already filed, deleted, or conflicting; check the inbox before retrying'},{status:409});
+      const g=gallery()?.g;
+      await g?.places.sync(0);
+      g?.forget();
+      await invalidateCounts().catch(()=>{});
+      return NextResponse.json({ok:true,fileId:p.id},{headers:{'Cache-Control':'no-store'}});
+    }
+    if (isPoolId(fileId)) return NextResponse.json({error:'Pooled upload requires its completion ticket'},{status:400});
     const ik = ikClient();
     if (!ik) return NextResponse.json({ error: 'ImageKit is not configured' }, { status: 500 });
     const d = (await ikx(ik).getFileDetails(fileId).catch(() => null)) as IKFile | null;
@@ -54,6 +88,8 @@ export async function POST(req: Request) {
     await recordFiles(ik, [fileId]).catch(() => {}); // shows in the inbox before ImageKit's list catches up
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
+    const status = (e as {status?:number}).status;
+    if (status && [400,403,409,503].includes(status)) return NextResponse.json({error:status===503?'Storage unavailable; retry completion only':(e as Error).message},{status,headers:{'Cache-Control':'no-store'}});
     console.error('[inbox done]', e);
     return NextResponse.json({ error: 'Could not record' }, { status: 500 });
   }
