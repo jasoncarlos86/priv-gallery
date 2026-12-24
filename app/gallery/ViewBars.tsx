@@ -15,6 +15,7 @@ export default function ViewBars(p: {
   newCount: number;
   onMarkAllSeen: () => void;
   isForYou: boolean;
+  onRefreshPicks: () => void;
   isSmart: boolean;
   searchText: string;
   isSimView: boolean;
@@ -54,7 +55,8 @@ export default function ViewBars(p: {
       {p.isForYou && (
         <div className="newbar">
           <span className="nb-title"><Compass size={15} /> For you</span>
-          <span className="muted">picked from what you like, look at and save — the more you use the gallery, the better it gets</span>
+          <span className="muted">A mix of unseen media, your interests and recent additions.</span>
+          <span className="push" /><button className="btn" onClick={p.onRefreshPicks}>Refresh picks</button>
         </div>
       )}
 

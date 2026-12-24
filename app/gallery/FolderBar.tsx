@@ -119,6 +119,33 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
 }) {
   return (
     <>
+      <ScrollRow className="crow" label="Discover">
+        <span className="row-label">Discover</span>
+        <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
+          <Compass size={13} /> For you
+        </button>
+        {!!inboxCount && (
+          <button className="chip new" aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent from Grok, waiting to be filed">
+            <Inbox size={13} /> Inbox <span className="cnt">{inboxCount}</span>
+          </button>
+        )}
+        {!!lockedCount && (
+          <button
+            className="chip"
+            aria-pressed={!!current?.startsWith('locked:')}
+            onClick={() => onPick('locked:all')}
+            title="Everything you’ve locked"
+            style={{ color: '#ffd76a' }}
+          >
+            <Lock size={12} /> Locked <span className="cnt">{lockedCount}</span>
+          </button>
+        )}
+        {showNew && (
+          <button className="chip new" aria-pressed={current === NEW} onClick={onNew}>
+            <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
+          </button>
+        )}
+      </ScrollRow>
       {folders.length > 0 && (
         <ScrollRow className="fcards" label="folders">
           <span className="row-label">Folders:</span>
@@ -148,31 +175,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         </ScrollRow>
       )}
 
-      <ScrollRow className="crow" label="collections and tags">
-        <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
-          <Compass size={13} /> For you
-        </button>
-        {!!inboxCount && (
-          <button className="chip new" aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent from Grok, waiting to be filed">
-            <Inbox size={13} /> Inbox <span className="cnt">{inboxCount}</span>
-          </button>
-        )}
-        {!!lockedCount && (
-          <button
-            className="chip"
-            aria-pressed={!!current?.startsWith('locked:')}
-            onClick={() => onPick('locked:all')}
-            title="Everything you’ve locked"
-            style={{ color: '#ffd76a' }}
-          >
-            <Lock size={12} /> Locked <span className="cnt">{lockedCount}</span>
-          </button>
-        )}
-        {showNew && (
-          <button className="chip new" aria-pressed={current === NEW} onClick={onNew}>
-            <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
-          </button>
-        )}
+      {(collections.length > 0 || tags.length > 0) && <ScrollRow className="crow" label="collections and tags">
         {collections.length > 0 && (
           <>
             <span className="row-sep" aria-hidden />
@@ -206,7 +209,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
             ))}
           </>
         )}
-      </ScrollRow>
+      </ScrollRow>}
     </>
   );
 }

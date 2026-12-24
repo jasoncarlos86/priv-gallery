@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ScanSearch, RotateCcw, Trash2, Layers, X, Play, ArrowLeft, Settings } from 'lucide-react';
 import '../../features.css';
+import { clusterDuplicates, pairKey } from '@/lib/duplicate-clusters';
 
 type H = {
   id: string; name: string; path: string; media: 'image' | 'video';
@@ -12,20 +13,20 @@ type H = {
 };
 type Todo = { id: string; name: string; path: string; media: string; size: number | null; width: number | null; height: number | null };
 type AllResp = { hashes: H[]; ignores: [string, string][]; versions: { id: string; group: string }[] };
-type Group = { key: string; members: H[]; minD: number };
+type Group = { key: string; members: H[]; maxD: number };
 type Stats = {
   folder: number; folders: number; folderName: string;
   files: number; media: number; known: number; hashed: number; failed: number;
 };
 
 const LEVELS = [
-  { label: 'Look identical', d: 0 },
-  { label: '95%+ alike', d: 3 },
-  { label: '90%+ alike', d: 6 },
-  { label: '85%+ alike', d: 9 },
-  { label: '80%+ alike', d: 12 },
-  { label: '75%+ alike', d: 16 },
-  { label: '70%+ alike', d: 19 }
+  { label: 'Matching visual fingerprints', d: 0 },
+  { label: '95%+ fingerprint match', d: 3 },
+  { label: '90%+ fingerprint match', d: 6 },
+  { label: '85%+ fingerprint match', d: 9 },
+  { label: '80%+ fingerprint match', d: 12 },
+  { label: '75%+ fingerprint match', d: 16 },
+  { label: '70%+ fingerprint match', d: 19 }
 ];
 
 const EMPTY: Stats = { folder: 0, folders: 0, folderName: '', files: 0, media: 0, known: 0, hashed: 0, failed: 0 };
@@ -36,14 +37,6 @@ async function api<T = Record<string, unknown>>(path: string, init?: RequestInit
   if (res.status === 401) { window.location.href = '/login'; throw new Error('Signed out'); }
   if (!res.ok) throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   return data as T;
-}
-
-const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-
-function popcount(x: number): number {
-  x = x - ((x >>> 1) & 0x55555555);
-  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
-  return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 
 const fmtSize = (b: number | null) =>
@@ -59,71 +52,20 @@ function best(members: H[]): H {
   )[0];
 }
 
-function computeGroups(hashes: H[], maxD: number, ignores: Set<string>, vg: Map<string, string>): Group[] {
-  const n = hashes.length;
-  const hi = new Uint32Array(n);
-  const lo = new Uint32Array(n);
-  hashes.forEach((h, i) => {
-    hi[i] = parseInt(h.hash.slice(0, 8), 16) >>> 0;
-    lo[i] = parseInt(h.hash.slice(8, 16), 16) >>> 0;
-  });
-
-  const parent = Int32Array.from({ length: n }, (_, i) => i);
-  const find = (i: number): number => {
-    while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; }
-    return i;
-  };
-  const edges: [number, number, number][] = [];
-
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      if (hashes[i].media !== hashes[j].media) continue;
-      const d = popcount(hi[i] ^ hi[j]) + popcount(lo[i] ^ lo[j]);
-      if (d > maxD) continue;
-      const a = hashes[i].id;
-      const b = hashes[j].id;
-      if (ignores.has(pairKey(a, b))) continue;
-      const ga = vg.get(a);
-      if (ga && ga === vg.get(b)) continue;
-      edges.push([i, j, d]);
-      const ri = find(i), rj = find(j);
-      if (ri !== rj) parent[ri] = rj;
-    }
-  }
-
-  const minD = new Map<number, number>();
-  for (const [i, , d] of edges) {
-    const r = find(i);
-    minD.set(r, Math.min(minD.get(r) ?? 64, d));
-  }
-
-  const byRoot = new Map<number, H[]>();
-  for (let i = 0; i < n; i++) {
-    const r = find(i);
-    if (!minD.has(r)) continue;
-    const arr = byRoot.get(r) || [];
-    arr.push(hashes[i]);
-    byRoot.set(r, arr);
-  }
-
-  const out: Group[] = [];
-  byRoot.forEach((members, r) => {
-    if (members.length < 2) return;
-    out.push({ key: members.map(m => m.id).sort().join(','), members, minD: minD.get(r) ?? 64 });
-  });
-  return out.sort((a, b) => a.minD - b.minD || b.members.length - a.members.length);
-}
-
 /* ================================================================== */
 
 export default function DuplicatesPage() {
   const [data, setData] = useState<{ hashes: H[]; ignores: Set<string>; vg: Map<string, string> } | null>(null);
-  const [level, setLevel] = useState(2);
+  const [level, setLevel] = useState(1);
   const [phase, setPhase] = useState<'idle' | 'scanning' | 'loading'>('loading');
   const [stats, setStats] = useState<Stats>(EMPTY);
   const [lastFail, setLastFail] = useState('');
   const [err, setErr] = useState('');
   const [shown, setShown] = useState(20);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [computing, setComputing] = useState(false);
+  const [media, setMedia] = useState('all');
+  const [query, setQuery] = useState('');
 
   const loadAll = useCallback(async () => {
     setPhase('loading');
@@ -143,20 +85,31 @@ export default function DuplicatesPage() {
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
-  const groups = useMemo(
-    () => (data ? computeGroups(data.hashes, LEVELS[level].d, data.ignores, data.vg) : []),
-    [data, level]
-  );
-  useEffect(() => { setShown(20); }, [level]);
+  useEffect(() => {
+    if (!data) { setGroups([]); return; }
+    setComputing(true);
+    // Avoid locking up the admin browser while large libraries are compared.
+    if (typeof Worker === 'undefined' || data.hashes.length < 400) {
+      setGroups(clusterDuplicates(data.hashes, LEVELS[level].d, data.ignores, data.vg));
+      setComputing(false);
+      return;
+    }
+    const worker = new Worker(new URL('./matching.worker.ts', import.meta.url));
+    worker.onmessage = (e: MessageEvent<Group[]>) => { setGroups(e.data); setComputing(false); };
+    worker.onerror = () => { setErr('Could not compare fingerprints. Refresh and try again.'); setGroups([]); setComputing(false); };
+    worker.postMessage({ hashes: data.hashes, maxD: LEVELS[level].d, ignores: data.ignores, versions: data.vg });
+    return () => worker.terminate();
+  }, [data, level]);
+  const filtered = groups.filter(g => (media === 'all' || g.members[0].media === media) && g.members.some(m => (m.name + ' ' + m.path).toLowerCase().includes(query.trim().toLowerCase())));
+  useEffect(() => { setShown(20); }, [level, media, query]);
 
   async function scan(reset = false) {
-    if (reset && !window.confirm('Throw away all fingerprints and scan the whole library again?')) return;
+    if (reset && !window.confirm('Rebuild fingerprints for the whole library? This will take longer.')) return;
     setPhase('scanning'); setErr(''); setLastFail('');
     const s: Stats = { ...EMPTY };
     setStats({ ...s });
 
     try {
-      if (reset) await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'reset' }) });
 
       // walk every folder; the library root alone only lists folders, not their files
       const f = await api<{ folders: string[]; startedAt: string | null }>('/api/admin/dupes?op=folders');
@@ -172,7 +125,7 @@ export default function DuplicatesPage() {
         let skip: number | null = 0;
         while (skip !== null) {
           const d: { todo: Todo[]; scanned: number; media: number; known: number; nextSkip: number | null } =
-            await api(`/api/admin/dupes?op=todo&folder=${encodeURIComponent(folder)}&skip=${skip}`);
+            await api(`/api/admin/dupes?op=todo&folder=${encodeURIComponent(folder)}&skip=${skip}${reset ? '&force=1' : ''}`);
           s.files += d.scanned;
           s.media += d.media;
           s.known += d.known;
@@ -193,7 +146,7 @@ export default function DuplicatesPage() {
         }
       }
 
-      if (f.startedAt) {
+      if (f.startedAt && !s.failed) {
         await api('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'prune', since: f.startedAt }) });
       }
       await loadAll();
@@ -233,6 +186,7 @@ export default function DuplicatesPage() {
       </div>
 
       <div className="dscan">
+        <div className="duplicate-summary"><div><strong>{imgCount + vidCount}</strong><span>Indexed files</span></div><div><strong>{groups.length}</strong><span>Review groups</span></div><div><strong>{groups.filter(g => g.maxD === 0).length}</strong><span>Matching fingerprints</span></div></div>
         <div className="row">
           <button className="btn btn-primary btn-ic" onClick={() => void scan(false)} disabled={phase !== 'idle'}>
             <ScanSearch size={15} />
@@ -274,32 +228,36 @@ export default function DuplicatesPage() {
         )}
 
         <span className="muted">
-          Matching is done on what the picture looks like — names, sizes and dates are ignored. Videos are compared by their thumbnail frame.
+          Every pair in a group must match the visual threshold. Video matches compare thumbnails only; verify original bytes before treating any pair as identical.
           Crops, rotations and mirrored copies usually won't match. Lower levels find more, but also pull in pictures that are merely similar.
         </span>
       </div>
 
+      <div className="tools duplicate-filters">
+        <input className="search" aria-label="Search duplicate groups" placeholder="Search filename or folder" value={query} onChange={e => setQuery(e.target.value)} />
+        <select className="sort" aria-label="Media type" value={media} onChange={e => setMedia(e.target.value)}><option value="all">All media</option><option value="image">Images</option><option value="video">Videos</option></select>
+      </div>
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
-      {phase === 'loading' && <p className="muted">Loading…</p>}
+      {(phase === 'loading' || computing) && <p className="muted" role="status">{computing ? 'Comparing fingerprints…' : 'Loading…'}</p>}
 
-      {data && phase !== 'loading' && (
-        groups.length === 0 ? (
+      {data && phase === 'idle' && !computing && (
+        filtered.length === 0 ? (
           <p className="muted">
             {data.hashes.length ? 'Nothing matches at this level — try a lower one.' : 'Run a scan to find duplicates.'}
           </p>
         ) : (
           <>
             <p className="muted" style={{ margin: '0 0 10px' }}>
-              {groups.length} group{groups.length === 1 ? '' : 's'}. The largest picture in each is pre-picked as main (green); the rest are marked for trash (red). Change anything before you act.
+              {filtered.length} review group{filtered.length === 1 ? '' : 's'}. Recommended main files are selected by resolution and size. No files are preselected for trash.
             </p>
             <div className="dlist">
-              {groups.slice(0, shown).map(g => (
+              {filtered.slice(0, shown).map(g => (
                 <DupGroup key={g.key} group={g} onTrashed={onTrashed} onLinked={onLinked} onIgnored={onIgnored} />
               ))}
             </div>
-            {groups.length > shown && (
+            {filtered.length > shown && (
               <div style={{ textAlign: 'center', marginTop: 14 }}>
-                <button className="btn" onClick={() => setShown(s => s + 20)}>Show more ({groups.length - shown} left)</button>
+                <button className="btn" onClick={() => setShown(s => s + 20)}>Show more ({filtered.length - shown} left)</button>
               </div>
             )}
           </>
@@ -319,20 +277,32 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
 }) {
   const initialMain = useMemo(() => best(group.members).id, [group.members]);
   const [main, setMain] = useState(initialMain);
-  const [marked, setMarked] = useState<Set<string>>(() => new Set(group.members.filter(m => m.id !== initialMain).map(m => m.id)));
+  const [marked, setMarked] = useState<Set<string>>(new Set());
+  const [verified, setVerified] = useState<Record<string,string>>({});
+  const [verifying, setVerifying] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const pct = Math.round((1 - group.minD / 64) * 100);
+  const pct = Math.round((1 - group.maxD / 64) * 100);
   const keep = group.members.filter(m => !marked.has(m.id));
 
   function pickMain(id: string) {
     setMain(id);
+    setVerified({});
     setMarked(prev => { const n = new Set(prev); n.delete(id); return n; });
   }
   function toggleMark(id: string) {
     if (id === main) return;
     setMarked(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  }
+
+  async function verify(id: string) {
+    setVerifying(id); setErr('');
+    try {
+      const d = await api<{ result: string }>('/api/admin/dupes', { method: 'POST', body: JSON.stringify({ op: 'verify', ids: [main, id] }) });
+      setVerified(prev => ({ ...prev, [id]: d.result }));
+    } catch (e) { setErr((e as Error).message); }
+    finally { setVerifying(null); }
   }
 
   async function trash() {
@@ -382,9 +352,9 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
   return (
     <div className="dgroup">
       <div className="dg-head">
-        {group.minD === 0
-          ? <span className="dg-tag same">Look identical</span>
-          : <span className="dg-tag sim">{pct}% alike</span>}
+        {group.maxD === 0
+          ? <span className="dg-tag same">Matching fingerprints</span>
+          : <span className="dg-tag sim">{pct}% minimum fingerprint match</span>}
         <b>{group.members.length} {group.members[0].media === 'video' ? 'videos' : 'images'}</b>
       </div>
 
@@ -398,18 +368,22 @@ function DupGroup({ group, onTrashed, onLinked, onIgnored }: {
             <div className="meta">
               <b>{m.name}</b><br />
               {m.width && m.height ? `${m.width}×${m.height}` : '—'}{m.size ? ` · ${fmtSize(m.size)}` : ''}<br />
-              in {folderOf(m.path)}
+              in {folderOf(m.path)}<br /><span title={m.path}>{m.path}</span>
             </div>
             <div className="opts">
               <label>
-                <input type="radio" name={`main-${group.key}`} checked={m.id === main} onChange={() => pickMain(m.id)} disabled={busy} />
-                Main
+                <input type="radio" name={`main-${group.key}`} checked={m.id === main} onChange={() => pickMain(m.id)} disabled={busy || !!verifying} />
+                {m.id === initialMain ? 'Recommended main' : 'Main'}
               </label>
               <label>
                 <input type="checkbox" checked={marked.has(m.id)} onChange={() => toggleMark(m.id)} disabled={busy || m.id === main} />
                 Trash
               </label>
             </div>
+            {m.id !== main && <div className="verify-row">
+              <button className="btn" disabled={busy || !!verifying} onClick={() => void verify(m.id)}>{verifying === m.id ? 'Verifying…' : 'Verify bytes'}</button>
+              {verified[m.id] && <small role="status">{verified[m.id] === 'identical' ? 'Byte-identical' : verified[m.id] === 'different' ? 'Different originals' : 'Over 32 MB; inspect manually'}</small>}
+            </div>}
           </div>
         ))}
       </div>

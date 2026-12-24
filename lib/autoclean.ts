@@ -1,4 +1,6 @@
 import { createHash } from 'crypto';
+import { verifyDuplicate } from './verify-duplicate';
+import { allLocked, ensureFileLockTables } from './filelocks';
 import type ImageKit from 'imagekit';
 import { q } from './db';
 import { cleanPath, mediaOf, folderOf, dim, errMsg, signedUrl, type Media } from './imagekit';
@@ -314,6 +316,8 @@ function better(a: It, b: It): boolean {
 
 export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
   const ids = [...live.keys()];
+  await ensureFileLockTables();
+  const protectedFiles = new Set((await allLocked()).map(r => r.file_id));
   const versioned = new Set((await q<{ file_id: string }>`SELECT file_id FROM versions`).map(r => r.file_id));
   const ign = new Set((await q<{ a: string; b: string }>`SELECT a, b FROM dup_ignores`).map(r => `${r.a}|${r.b}`));
   const ignored = (x: string, y: string) => ign.has(x < y ? `${x}|${y}` : `${y}|${x}`);
@@ -368,7 +372,7 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
   const flagged: Entry[] = [];
   const gone = new Set<string>();
 
-  /* exact copies: images with the same picture + size, videos with the same bytes + size */
+  /* Candidate copies only: matching visual or sampled-byte hashes are not proof of byte identity. */
   const exact = new Map<string, It[]>();
   for (const it of [...images, ...videos]) {
     if (!it.size) continue;
@@ -381,8 +385,10 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
     const keep = g.reduce((a, b) => (better(b, a) ? b : a));
     for (const o of g) {
       if (o === keep || ignored(o.id, keep.id)) continue;
-      const e: Entry = { ...ref(o), keep: ref(keep), sim: 100, why: 'Exact copy' };
-      if (o.folder !== keep.folder) flagged.push({ ...e, why: 'Exact copy, but in another folder' });
+      const e: Entry = { ...ref(o), keep: ref(keep), sim: 100, why: 'Matching fingerprint and size; byte verification required' };
+      if (o.folder !== keep.folder) flagged.push({ ...e, why: 'Matching fingerprint in another folder; review manually' });
+      else if (protectedFiles.has(o.id) || protectedFiles.has(keep.id)) flagged.push({ ...e, why: 'Locked file; review manually' });
+      else if (o.engaged) flagged.push({ ...e, why: 'Matching fingerprint; saved or commented on' });
       else { trash.push(e); gone.add(o.id); }
     }
   }
@@ -420,7 +426,7 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
       const e: Entry = { ...ref(m), keep: ref(keep), sim, why: d === 0 ? 'Looks identical (different file)' : `${sim}% similar` };
       if (m.folder !== keep.folder) flagged.push({ ...e, why: `${e.why}, in another folder` });
       else if (m.engaged) flagged.push({ ...e, why: `${e.why}, but someone liked or commented on it` });
-      else archive.push(e);
+      else flagged.push({ ...e, why: `${e.why}; review visually before moving` });
     }
   }
 
@@ -436,41 +442,33 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
 
 /* ---------- 4. act ---------- */
 
-/** Likes, saves, comments, dislikes and viewing history follow the copy that stays. */
-async function moveEngagement(from: string, keep: Ref): Promise<void> {
-  await q`
-    INSERT INTO fav_items (list_id, file_id, file_name, file_path, media, added_at, width, height)
-    SELECT list_id, ${keep.id}, ${keep.name}, ${keep.path}, ${keep.media}, added_at, width, height
-      FROM fav_items WHERE file_id = ${from}
-    ON CONFLICT (list_id, file_id) DO NOTHING`;
-  await q`DELETE FROM fav_items WHERE file_id = ${from}`;
-  await q`UPDATE comments SET file_id = ${keep.id} WHERE file_id = ${from}`;
-  await q`
-    INSERT INTO dislikes (username, file_id, folder, media, created_at)
-    SELECT username, ${keep.id}, folder, media, created_at FROM dislikes WHERE file_id = ${from}
-    ON CONFLICT (username, file_id) DO NOTHING`;
-  await q`DELETE FROM dislikes WHERE file_id = ${from}`;
-  await q`UPDATE file_views SET file_id = ${keep.id} WHERE file_id = ${from}`;
-  await q`UPDATE dwell SET file_id = ${keep.id} WHERE file_id = ${from}`;
-}
-
 async function applyPlan(ik: ImageKit, plan: Plan, deadline: number) {
   let trashed = 0;
   let archived = 0;
   let failed = 0;
   let unfinished = false;
 
+  const confirmed: Entry[] = [];
   for (const e of plan.trash) {
     if (Date.now() > deadline) { unfinished = true; break; }
     try {
-      await moveEngagement(e.id, e.keep);
+      const verification = await verifyDuplicate(ik, e.id, e.keep.id, [e.path, e.keep.path]);
+      if (verification !== 'identical') {
+        plan.flagged.push({ ...e, why: verification === 'too-large' ? 'Over 32 MB; review manually' : 'Original bytes differ; review manually' });
+        continue;
+      }
+      if (Date.now() > deadline) { unfinished = true; break; }
+      // Trash is recoverable; do not transfer or delete user engagement metadata.
       await moveToTrash(ik, e.id, ACTOR);
+      confirmed.push({ ...e, why: 'SHA-256 verified byte-identical original' });
       trashed++;
     } catch (err) {
       failed++;
+      plan.flagged.push({ ...e, why: 'Verification or move failed; review manually' });
       console.warn('[autoclean trash]', e.name, errMsg(err));
     }
   }
+  plan.trash = confirmed;
   for (const e of plan.archive) {
     if (unfinished || Date.now() > deadline) { unfinished = true; break; }
     try {
@@ -568,11 +566,11 @@ export async function runAutoClean(
   if (!opts.preview) await q`UPDATE autoclean_state SET last_clean = now(), pending = false WHERE id = 1`;
   await record({
     hashed: h.hashed, flagged: plan.flagged.length, failed: h.failed,
-    note: `Report: would trash ${plan.trash.length}, archive ${plan.archive.length}${failNote}${skipNote}`
+    note: `Report: would verify ${plan.trash.length} trash candidates, archive ${plan.archive.length}${failNote}${skipNote}`
   });
   return {
     stage: 'previewed',
-    message: `Report ready: ${plan.trash.length} to Trash, ${plan.archive.length} to Archive, ${plan.flagged.length} need your look. Nothing was moved.` +
+    message: `Report ready: ${plan.trash.length} candidates to verify, ${plan.archive.length} to Archive, ${plan.flagged.length} need your look. Nothing was moved.` +
       (notChecked ? ` (${notChecked} files couldn't be fingerprinted and aren't included.)` : ''),
     hashed: h.hashed,
     remaining: 0

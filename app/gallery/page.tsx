@@ -15,7 +15,7 @@ import {
 import Tile from './Tile';
 import Lightbox from './Lightbox';
 import BellPanel, { type Note } from './BellPanel';
-import { FORYOU } from './FolderBar';
+import FolderBar, { FORYOU } from './FolderBar';
 import UploadSheet from './UploadSheet';
 import LinkSheet from './LinkSheet';
 import ReportSheet from './ReportSheet';
@@ -64,6 +64,7 @@ export default function GalleryPage() {
   const [view, setView] = useState<View>('masonry');
   const [density, setDensity] = useState<Density>('balanced');
   const [details, setDetails] = useState(false);
+  const [groupMonths, setGroupMonths] = useState(false);
   const [foldersHidden, setFoldersHidden] = useState(false);
   const [showTop, setShowTop] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
@@ -200,9 +201,10 @@ export default function GalleryPage() {
     const s = p.get('s');
     setKind(isKind(k) ? k : remember<Kind>('g.kind', 'all', KIND_KEYS));
     setSort(isSort(s) ? s : remember<Sort>('g.sort', 'newest', SORT_KEYS));
-    setView(remember<View>('g.view', 'masonry', ['masonry', 'grid']));
+    setView(remember<View>('g.view', 'masonry', ['masonry', 'grid', 'list']));
     setDensity(remember<Density>('g.density', 'balanced', ['compact', 'balanced', 'large']));
     setDetails(remember('g.details', '0', ['0', '1']) === '1');
+    setGroupMonths(remember('g.groupMonths', '0', ['0', '1']) === '1');
     setFoldersHidden(remember('g.foldersHidden', '0', ['0', '1']) === '1');
     setSmart(remember<'1' | '0'>('g.smart', '0', ['1', '0']) === '1');
     wantVersionRef.current = p.get('vv');
@@ -787,9 +789,9 @@ export default function GalleryPage() {
   const sections = useMemo(
     () => buildSections(items, {
       dated: !favId && !ranked && (sort === 'newest' || sort === 'oldest' || isTagView || isInbox),
-      isInbox
+      isInbox, groupMonths: groupMonths || isInbox
     }),
-    [items, favId, sort, isTagView, isInbox, ranked]
+    [items, favId, sort, isTagView, isInbox, ranked, groupMonths]
   );
 
   if (ended) {
@@ -830,7 +832,7 @@ export default function GalleryPage() {
       selected={selected.has(it.id)}
       fav={favIds.has(it.id)}
       isNew={bell.isNewItem(it)}
-      details={details}
+      details={details || view === 'list'}
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
     />
@@ -878,16 +880,8 @@ export default function GalleryPage() {
         pendingSignups={counts.pendingSignups}
         openReports={counts.openReports}
         onSignOut={() => void signOut()}
-        folderBar={{
-          folders, collections, tags,
-          current: folder,
-          newCount: bell.newCount,
-          showNew: bell.newCount > 0 || isNewView,
-          lockedCount: isAdmin ? counts.lockedTotal : 0,
-          inboxCount: isAdmin ? counts.inboxCount : 0,
-          onPick: pickFolder,
-          onNew: () => viewNew()
-        }}
+        groupMonths={groupMonths}
+        onGroupMonths={() => togglePreference('g.groupMonths', !groupMonths, setGroupMonths)}
         searchText={searchText}
         smart={smart}
         onSearch={onSearch}
@@ -923,12 +917,21 @@ export default function GalleryPage() {
         />
       )}
 
+      <div className={`gallery-workspace${foldersHidden ? ' rail-hidden' : ''}`}>
+        {!foldersHidden && <aside className="gallery-rail" aria-label="Browse library">
+          <FolderBar folders={folders} collections={collections} tags={tags} current={folder}
+            newCount={bell.newCount} showNew={bell.newCount > 0 || isNewView}
+            lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : 0}
+            onPick={pickFolder} onNew={() => viewNew()} />
+        </aside>}
+        <div className="gallery-feed">
       <ViewBars
         isNewView={isNewView}
         sinceLabel={sinceLabel}
         newCount={bell.newCount}
         onMarkAllSeen={() => void markAllSeen()}
         isForYou={isForYou}
+        onRefreshPicks={reload}
         isSmart={isSmart}
         searchText={searchText}
         isSimView={isSimView}
@@ -983,6 +986,7 @@ export default function GalleryPage() {
           {isAdmin && isPlainFolder && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>Upload files</button>}
         </div>
       )}
+      {busy && !restoring && !items.length && !err && <div className="feed-skeleton" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <span key={i} />)}</div>}
       {(busy || restoring) && <p className="muted page-note" role="status">{loadingText}</p>}
       {done && items.length > 0 && !busy && !restoring && (
         <p className="muted page-note">All {items.length} {noun} loaded</p>
@@ -990,6 +994,8 @@ export default function GalleryPage() {
 
       {showTop && !selecting && !shown && <button className="gallery-top" aria-label="Back to top" title="Back to top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={20} /></button>}
       <div ref={sentinel} className="sentinel" />
+        </div>
+      </div>
 
       {selecting && !isInbox && (
         <SelectBar

@@ -4,7 +4,7 @@ import { ikClient, folderOf } from '@/lib/imagekit';
 import { toItem } from '@/lib/library';
 import { forYou } from '@/lib/recommend';
 import { versionInfo } from '@/lib/versions';
-import { lockShaper } from '@/lib/filelocks';
+import { lockShaper, lockedIdsFor } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,9 +26,11 @@ export async function GET(req: NextRequest) {
     const kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
     const folders = v.folders ?? null;
 
+    const locked = await lockedIdsFor(v);
+    const feed = (sp.get('feed') || '').slice(0, 64);
     // checked again here: access may have changed since the list was worked out
-    const picks = (await forYou(ik, v.username, folders, kind))
-      .filter(p => canSee(folders, folderOf(p.file.filePath)));
+    const picks = (await forYou(ik, v.username, folders, kind, locked, feed))
+      .filter(p => !locked.has(p.file.fileId) && canSee(folders, folderOf(p.file.filePath)));
 
     if (sp.get('count') === '1') return NextResponse.json({ total: picks.length }, noStore);
 

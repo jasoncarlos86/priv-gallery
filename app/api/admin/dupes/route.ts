@@ -7,10 +7,12 @@ import { ALGO, fingerprint, thumbUrlFor } from '@/lib/fingerprint';
 import { linkVersions } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
+import { verifyDuplicate } from '@/lib/verify-duplicate';
 import { clientIp } from '@/lib/ip';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const PAGE = 200;
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
@@ -47,7 +49,7 @@ export async function GET(req: NextRequest) {
 
     if (op === 'todo') {
       const folder = cleanPath(sp.get('folder') || '') || '/';
-      if ((folder !== '/' && !folder.startsWith(root)) || isTrashPath(folder)) return fail('Bad folder');
+      if ((root !== '/' && folder !== root && !folder.startsWith(root + '/')) || isTrashPath(folder)) return fail('Bad folder');
       const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
 
       const { files, raw } = await filesIn(ik, folder, { sort: 'ASC_CREATED', skip, limit: PAGE });
@@ -58,14 +60,19 @@ export async function GET(req: NextRequest) {
       const ids = media.map(f => f.fileId);
 
       const known = ids.length
-        ? await q<{ file_id: string; file_path: string }>`
-            SELECT file_id, file_path FROM image_hashes
+        ? await q<{ file_id: string; file_path: string; size: number | string | null; width: number | null; height: number | null }> `
+            SELECT file_id, file_path, size, width, height FROM image_hashes
              WHERE file_id = ANY(${ids}::text[]) AND algo = ${ALGO}`
         : [];
-      const knownMap = new Map(known.map(k => [k.file_id, k.file_path]));
+      const byId = new Map(known.map(k => [k.file_id, k]));
+      const knownMap = new Map(media.flatMap(f => {
+        const k = byId.get(f.fileId);
+        return k && (k.size == null ? null : Number(k.size)) === (f.size ?? null) && k.width === dim(f.width) && k.height === dim(f.height)
+          ? [[k.file_id, k.file_path] as const] : [];
+      }));
 
-      if (known.length) {
-        await q`UPDATE image_hashes SET seen_at = now() WHERE file_id = ANY(${known.map(k => k.file_id)}::text[])`;
+      if (knownMap.size) {
+        await q`UPDATE image_hashes SET seen_at = now() WHERE file_id = ANY(${[...knownMap.keys()]}::text[])`;
       }
       for (const f of media) {
         const p = knownMap.get(f.fileId);
@@ -74,8 +81,11 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      const stale = known.filter(k => !knownMap.has(k.file_id)).map(k => k.file_id);
+      if (stale.length) await q`DELETE FROM image_hashes WHERE file_id = ANY(${stale}::text[]) AND algo = ${ALGO}`;
+
       const todo = media
-        .filter(f => !knownMap.has(f.fileId))
+        .filter(f => sp.get('force') === '1' || !knownMap.has(f.fileId))
         .map(f => ({
           id: f.fileId,
           name: f.name,
@@ -90,7 +100,7 @@ export async function GET(req: NextRequest) {
         todo,
         scanned: files.length,
         media: media.length,
-        known: known.length,
+        known: knownMap.size,
         nextSkip: raw === PAGE ? skip + PAGE : null
       }, noStore);
     }
@@ -210,6 +220,13 @@ export async function POST(req: NextRequest) {
     const ids = (Array.isArray(body?.ids) ? body!.ids : [])
       .filter((x): x is string => typeof x === 'string' && ID_RE.test(x));
     const uniq = [...new Set(ids)];
+
+    if (op === 'verify') {
+      if (uniq.length !== 2) return fail('Pick two different files');
+      const ik = ikClient();
+      if (!ik) return fail('ImageKit keys are not configured', 500);
+      return NextResponse.json({ result: await verifyDuplicate(ik, uniq[0], uniq[1]) }, noStore);
+    }
 
     if (op === 'ignore') {
       if (uniq.length < 2 || uniq.length > 30) return fail('Pick 2 to 30 files');

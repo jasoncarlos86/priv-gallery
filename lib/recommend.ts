@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { dailyJitter, diversify, type RankedCandidate } from './discovery-ranking';
 import type ImageKit from 'imagekit';
 import { q } from './db';
 import { canSee } from './users';
@@ -16,8 +18,9 @@ export type Pick = { file: IKFile; reason: string };
 const TTL = 10 * 60_000;
 const DAY = 86_400_000;
 const cache = new Map<string, { at: number; picks: Pick[] }>();
+const inFlight = new Map<string, Promise<Pick[]>>();
 
-type Scored = { file: IKFile; folder: string; score: number; reason: string };
+type Scored = RankedCandidate & { file: IKFile; reason: string };
 
 /**
  * A personal ranking of everything this person may see:
@@ -25,11 +28,24 @@ type Scored = { file: IKFile; folder: string; score: number; reason: string };
  * tags of what they loved, what's popular, what's new — minus dislikes, with seen and saved
  * things pushed down, and no long runs from one folder.
  */
-export async function forYou(ik: ImageKit, username: string, folders: string[] | null, kind: string): Promise<Pick[]> {
-  const key = `${username}|${kind}`;
+export async function forYou(ik: ImageKit, username: string, folders: string[] | null, kind: string, locked: Set<string> = new Set(), feed = ''): Promise<Pick[]> {
+  const key = createHash('sha256').update(JSON.stringify([username,kind,folders?.slice().sort() ?? null,[...locked].sort(),feed])).digest('hex');
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL) return hit.picks;
 
+  const running = inFlight.get(key);
+  if (running) return running;
+  const work = buildPicks(ik, username, folders, kind, locked);
+  inFlight.set(key, work);
+  try {
+    const picks = await work;
+    cache.set(key, { at: Date.now(), picks });
+    if (cache.size > 40) cache.delete(cache.keys().next().value as string);
+    return picks;
+  } finally { inFlight.delete(key); }
+}
+
+async function buildPicks(ik: ImageKit, username: string, folders: string[] | null, kind: string, locked: Set<string>): Promise<Pick[]> {
   await ensureTrackingTables();
   await ensureEngageTables();
   await ensureTagTables();
@@ -40,6 +56,7 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
     return m !== 'other'
       && (kind === 'all' || m === kind)
       && !vinfo.hidden.has(f.fileId)
+      && !locked.has(f.fileId)
       && canSee(folders, folderOf(f.filePath));
   });
   if (!files.length) return [];
@@ -47,7 +64,7 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
 
   const [cells, seenRows, dislikedRows, likedRows, longRows, popRows, likePopRows] = await Promise.all([
     tasteCells(username).catch(() => []),
-    q<{ file_id: string }>`SELECT DISTINCT file_id FROM file_views WHERE username = ${username}`,
+    q<{ file_id: string; n: number; age: number | string }>`SELECT file_id, count(*)::int AS n, extract(epoch FROM now() - max(viewed_at))/86400 AS age FROM file_views WHERE username = ${username} GROUP BY file_id`,
     q<{ file_id: string }>`SELECT file_id FROM dislikes WHERE username = ${username}`,
     q<{ file_id: string }>`
       SELECT i.file_id, max(i.added_at) AS at FROM fav_items i JOIN fav_lists l ON l.id = i.list_id
@@ -65,10 +82,11 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
        WHERE l.is_default GROUP BY i.file_id`
   ]);
 
-  const seen = new Set(seenRows.map(r => r.file_id));
+  const seen = new Map(seenRows.map(r => [r.file_id, r]));
   const disliked = new Set(dislikedRows.map(r => r.file_id));
   const liked = new Set(likedRows.map(r => r.file_id));
-  const loved = [...new Set([...likedRows.map(r => r.file_id), ...longRows.map(r => r.file_id)])];
+  const allowed = new Set(ids);
+  const loved = [...new Set([...likedRows.map(r => r.file_id), ...longRows.map(r => r.file_id)])].filter(id => allowed.has(id) && !disliked.has(id)).slice(0, 100);
 
   /* folder and kind leanings, 0..1 */
   const folderScore = new Map<string, number>();
@@ -87,7 +105,7 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
   const maxPop = Math.max(0, ...pop.values());
 
   /* tags of what they loved, and the tags on each candidate */
-  const [tagW, fileTags, tagNames, lovedHashes, candHashes] = await Promise.all([
+  const [tagW, fileTags, tagNames, lovedHashes, candHashes, negativeTags] = await Promise.all([
     loved.length
       ? q<{ t: string; n: number }>`
           SELECT tag_id::text AS t, count(*)::int AS n FROM file_tags
@@ -102,9 +120,12 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
            WHERE algo = ${ALGO} AND file_id = ANY(${loved}::text[]) LIMIT 60`
       : Promise.resolve([] as { file_id: string; hash: string }[]),
     q<{ file_id: string; hash: string }>`
-      SELECT file_id, hash FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${ids}::text[])`
+      SELECT file_id, hash FROM image_hashes WHERE algo = ${ALGO} AND file_id = ANY(${ids}::text[])`,
+    disliked.size ? q<{ t: string; n: number }>`SELECT tag_id::text AS t, count(*)::int AS n FROM file_tags WHERE file_id = ANY(${[...disliked].filter(id => allowed.has(id))}::text[]) GROUP BY tag_id` : Promise.resolve([])
   ]);
 
+  const negatives = new Map(negativeTags.map(r => [r.t, r.n]));
+  const hashes = new Map(candHashes.map(r => [r.file_id, r.hash]));
   const tagWeight = new Map(tagW.map(r => [r.t, r.n]));
   const maxT = Math.max(0, ...tagWeight.values());
   const tagName = new Map(tagNames.map(r => [r.id, r.name]));
@@ -187,45 +208,30 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
 
     const po = maxPop > 0 ? (pop.get(f.fileId) ?? 0) / maxPop : 0;
     const age = f.createdAt ? now - Date.parse(f.createdAt) : Infinity;
-    const fresh = age < 14 * DAY ? 1 - age / (14 * DAY) : 0;
+    const fresh = Number.isFinite(age) ? Math.exp(-Math.max(0, age) / (21 * DAY)) : 0;
 
     const parts: [number, string][] = [
-      [3 * look, 'Looks like one you loved'],
-      [2 * mood, 'More of what you like'],
-      [3 * fa, `You like ${folder === 'root' ? 'these' : folder}`],
+      [4 * look, 'Similar to your favourites'],
+      [2.5 * mood, 'Matches your interests'],
+      [2 * fa, `You like ${folder === 'root' ? 'these' : folder}`],
       [2 * ta, bestTag ? `#${tagName.get(bestTag) ?? 'tag'}` : ''],
-      [1.5 * po, 'Popular right now'],
-      [1 * fresh, 'New'],
+      [0.8 * po, 'Popular right now'],
+      [2 * fresh, 'Recently added'],
       [1 * ma, '']
     ];
-    let score = parts.reduce((s, [v]) => s + v, 0) + Math.random() * 0.3;
+    const ageDays = Math.floor(now / DAY);
+    const negative = Math.max(0, ...(tagsOf.get(f.fileId) ?? []).map(t => (negatives.get(t) ?? 0) / (1 + (tagWeight.get(t) ?? 0))));
+    let score = parts.reduce((s, [v]) => s + v, 0) + dailyJitter(username + '|' + ageDays + '|' + f.fileId) * 0.5 - Math.min(4, negative * 0.8);
     const top = parts.filter(([, r]) => r).sort((a, b) => b[0] - a[0])[0];
     const reason = top && top[0] > 0.15 ? top[1] : 'Something different';
 
-    if (seen.has(f.fileId)) score *= 0.25;
-    if (liked.has(f.fileId)) score *= 0.3;
-
-    scored.push({ file: f, folder, score, reason });
+    const previous = seen.get(f.fileId);
+    if (previous) score -= 1.5 + 4 * Math.exp(-Math.max(0, Number(previous.age)) / 10) + Math.min(2, Math.log1p(previous.n));
+    else score += 2;
+    if (liked.has(f.fileId)) score -= 5;
+    scored.push({ file: f, id: f.fileId, media, folder, score, reason, unseen: !previous, fingerprint: hashes.get(f.fileId) });
   }
 
-  scored.sort((a, b) => b.score - a.score);
-
-  // no more than two of the last five from the same folder
-  const head = scored.slice(0, 800);
-  const rest = scored.slice(800);
-  const out: Scored[] = [];
-  const recent: string[] = [];
-  while (head.length) {
-    let idx = head.findIndex(s => recent.filter(r => r === s.folder).length < 2);
-    if (idx < 0) idx = 0;
-    const [s] = head.splice(idx, 1);
-    out.push(s);
-    recent.push(s.folder);
-    if (recent.length > 5) recent.shift();
-  }
-
-  const picks = [...out, ...rest].map(s => ({ file: s.file, reason: s.reason }));
-  cache.set(key, { at: Date.now(), picks });
-  if (cache.size > 200) cache.delete(cache.keys().next().value as string);
+  const picks = diversify(scored).map(s => ({ file: s.file, reason: s.reason }));
   return picks;
 }

@@ -41,6 +41,7 @@ export function useFeed(o: Opts) {
   const [restoring, setRestoring] = useState(false);
 
   const skipRef = useRef<number | null>(0);
+  const feedRef = useRef('');
   const busyRef = useRef(false);
   const queryRef = useRef<{ folder: string | null; kind: Kind; sort: Sort }>({ folder: null, kind: 'all', sort: 'newest' });
   const keyRef = useRef('');
@@ -112,6 +113,7 @@ export function useFeed(o: Opts) {
 
     try {
       const qs = new URLSearchParams({ skip: String(from), limit: String(PAGE), kind: q.kind, sort: q.sort });
+      if (f === 'foryou') qs.set('feed', feedRef.current);
       const vec = isSmartKey(f) ? await smartVector(f.slice(SMART.length)) : '';
       const res = await fetch(listUrl(f, qs, vec));
 
@@ -180,6 +182,7 @@ export function useFeed(o: Opts) {
     }
 
     skipRef.current = 0;
+    feedRef.current = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now());
     busyRef.current = false;
     idsRef.current = new Set();
     setItems([]);
@@ -201,7 +204,7 @@ export function useFeed(o: Opts) {
     setTotal(null);
     const countReq = isSmartKey(folder)
       ? smartVector(folder.slice(SMART.length)).then(v => fetch(countUrl(folder, kind, v)))
-      : fetch(countUrl(folder, kind));
+      : fetch(countUrl(folder, kind) + (folder === 'foryou' ? '&feed=' + encodeURIComponent(feedRef.current) : ''));
     countReq
       .then(r2 => {
         if (r2.status === 401) { kick(); return {}; }

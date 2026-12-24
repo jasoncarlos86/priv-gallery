@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, ScanSearch, ChartNoAxesCombined, Images, type LucideIcon } from 'lucide-react';
 import '../features.css';
 import './admin.css';
 
@@ -12,9 +12,11 @@ type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean;
 const NAV: NavItem[] = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
   { href: '/admin/users', label: 'Users', icon: Users },
+  { href: '/admin/duplicates', label: 'Duplicates', icon: ScanSearch },
+  { href: '/admin/insights', label: 'Insights', icon: ChartNoAxesCombined },
   { href: '/admin/activity', label: 'Activity', icon: Activity },
   { href: '/admin/reports', label: 'Reports', icon: Flag },
-  { href: '/admin/settings', label: 'Settings', icon: Settings, also: ['/admin/duplicates'] }
+  { href: '/admin/settings', label: 'Settings', icon: Settings }
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
@@ -46,11 +48,11 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   return (
     <div className="adm">
       <nav className="adm-nav" aria-label="Admin">
-        <div className="adm-brand">Admin</div>
+        <div className="adm-brand"><Images size={21} /><span>Priv Gallery<small>Administration</small></span></div>
         {NAV.map(n => {
           const Icon = n.icon;
           return (
-            <Link key={n.href} href={n.href} className={`adm-link${isOn(n) ? ' on' : ''}`}>
+            <Link key={n.href} href={n.href} aria-current={isOn(n) ? 'page' : undefined} className={`adm-link${isOn(n) ? ' on' : ''}`}>
               <Icon size={18} />
               <span>{n.label}</span>
               {n.href === '/admin/reports' && reports > 0 && <span className="dot">{reports}</span>}

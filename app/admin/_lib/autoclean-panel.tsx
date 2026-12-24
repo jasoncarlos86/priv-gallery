@@ -31,7 +31,7 @@ type State = {
 const MODE_TEXT: Record<State['mode'], string> = {
   off: 'Nothing runs automatically. You can still preview by hand.',
   report: 'Every week it checks and shows what it would do here. Nothing is moved.',
-  on: 'Every week exact copies go to Trash and 90%+ look-alikes go to Archive.'
+  on: 'Every week eligible byte-verified copies up to 32 MB may go to Trash. Look-alikes are flagged for manual review.'
 };
 
 function Pic({ thumb, view, label }: { thumb: string; view: string; label: string }) {
@@ -95,7 +95,7 @@ export default function AutoCleanPanel() {
   useEffect(() => { void refresh(); }, [refresh]);
 
   async function setMode(mode: State['mode']) {
-    if (mode === 'on' && !window.confirm('Turn on? Every week exact copies will go to Trash (30-day restore) and look-alikes to Archive.')) return;
+    if (mode === 'on' && !window.confirm('Turn on? Every week byte-verified copies up to 32 MB may go to Trash (30-day restore). Similar files are flagged.')) return;
     try {
       await api('/api/admin/autoclean', { method: 'POST', body: JSON.stringify({ op: 'mode', mode }) });
       await refresh();
@@ -103,7 +103,7 @@ export default function AutoCleanPanel() {
   }
 
   async function run(preview: boolean) {
-    if (!preview && !window.confirm('Clean now? Exact copies go to Trash, look-alikes to Archive.')) return;
+    if (!preview && !window.confirm('Clean now? Only byte-verified copies may go to Trash. Similar files are flagged.')) return;
     setBusy(true); setMsg(''); setErr('');
     try {
       const r = await api<{ message: string }>('/api/admin/autoclean', {
@@ -169,10 +169,10 @@ export default function AutoCleanPanel() {
             </span>
           </p>
           <Pairs
-            title={p.applied ? 'Moved to Trash (exact copies)' : 'Would go to Trash (exact copies)'}
+            title={p.applied ? 'Moved to Trash (exact copies)' : 'Candidates for byte verification before Trash'}
             icon={<Trash2 size={14} />}
             rows={p.trash}
-            empty="No exact copies."
+            empty="No matching candidates."
             applied={p.applied}
             onNot={e => void notDup(e)}
           />

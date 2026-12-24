@@ -2,60 +2,43 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { tileRatio, type Density, type Item } from './types';
+import { masonryLayout, columnsFor } from './masonry-layout';
+export { columnsFor } from './masonry-layout';
 
-export function columnsFor(width: number, density: Density): number {
-  const target = density === 'compact' ? 155 : density === 'large' ? 330 : 240;
-  return Math.max(density === 'large' ? 1 : 2, Math.min(10, Math.round(width / target)));
-}
-
-/** Shortest column wins; placements never move as more items arrive. */
+/** Keep DOM/navigation order equal to feed order, even with uneven tile heights. */
 export default function Masonry({ items, render, density }: {
   items: Item[];
   density: Density;
   render: (it: Item, i: number, ratio: number) => ReactNode;
 }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [cols, setCols] = useState(() =>
-    3
-  );
-
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setCols(columnsFor(el.clientWidth, density));
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(entries => {
-      const w = entries[0]?.contentRect.width || 0;
-      if (w) setCols(c => {
-        const n = columnsFor(w, density);
-        return n === c ? c : n;
-      });
-    });
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [density]);
-
-  const columns = useMemo(() => {
-    const heights = new Array<number>(cols).fill(0);
-    const out: { it: Item; i: number; r: number }[][] = Array.from({ length: cols }, () => []);
-    const GAP = 0.04;
-    items.forEach((it, i) => {
-      const r = tileRatio(it);
-      let c = 0;
-      for (let k = 1; k < cols; k++) if (heights[k] < heights[c] - 1e-6) c = k;
-      out[c].push({ it, i, r });
-      heights[c] += r + GAP;
-    });
-    return out;
-  }, [items, cols]);
+  }, []);
+  const gap = width < 600 ? 8 : 14;
+  const layout = useMemo(() => width > 0
+    ? masonryLayout(items.map(tileRatio), width, columnsFor(width, density), gap)
+    : null, [items, width, density, gap]);
 
   return (
-    <div ref={ref} className="masonry">
-      {columns.map((col, c) => (
-        <div key={c} className="mcol">
-          {col.map(({ it, i, r }) => render(it, i, r))}
-        </div>
-      ))}
+    <div ref={ref} className={`masonry${layout ? ' positioned' : ' pending-layout'}`} style={layout ? { height: layout.height } : undefined}>
+      {items.map((it, i) => {
+        const p = layout?.tiles[i];
+        return <div key={it.id} className="masonry-slot" style={p ? { position: 'absolute', left: p.x, top: p.y, width: p.width, height: p.height } : undefined}>
+          {render(it, i, tileRatio(it))}
+        </div>;
+      })}
     </div>
   );
 }

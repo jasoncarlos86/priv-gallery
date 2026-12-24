@@ -120,6 +120,12 @@ export default function DashboardPage() {
         </Link>
       )}
 
+      <nav className="admin-shortcuts" aria-label="Common tasks">
+        <Link href="/admin/settings?tab=folders&sub=inbox"><strong>Grok inbox</strong><span>Review incoming media</span></Link>
+        <Link href="/admin/duplicates"><strong>Duplicate review</strong><span>Inspect matching files</span></Link>
+        <Link href="/admin/settings?tab=access&sub=signups"><strong>Access requests</strong><span>Manage sign-ups</span></Link>
+        <Link href="/admin/settings?tab=cleanup&sub=backup"><strong>Backup & recovery</strong><span>Manage library data</span></Link>
+      </nav>
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
       {loading && !d && <p className="muted">Loading…</p>}
 

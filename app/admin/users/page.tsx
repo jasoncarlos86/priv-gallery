@@ -138,6 +138,7 @@ export default function UsersPage() {
                 </div>
                 <div className="uacts">
                   <Link href={profile} className="btn btn-ic">Profile <ChevronRight size={13} /></Link>
+                  <details className="user-actions"><summary className="btn">Manage user</summary><div className="user-actions-content">
                   <button className="btn" onClick={() => setModal({ kind: 'password', user: u })}>Reset password</button>
                   <button className="btn" onClick={() => setModal({ kind: 'folders', user: u })}>Folders</button>
                   {u.status === 'active' ? (
@@ -153,6 +154,7 @@ export default function UsersPage() {
                     {u.restricted ? 'Allow saving' : 'Make view-only'}
                   </button>
                   <button className="btn btn-danger" onClick={() => setModal({ kind: 'delete', user: u })}>Delete</button>
+                  </div></details>
                 </div>
               </div>
             );

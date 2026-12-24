@@ -1,9 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, type ComponentProps } from 'react';
-import { Bell, ChevronDown, ChevronUp, CircleHelp, Image, Info, SlidersHorizontal, LayoutDashboard, LayoutGrid, LogOut, ShieldCheck, Upload, UserRound } from 'lucide-react';
-import FolderBar from './FolderBar';
+import { useState } from 'react';
+import { Bell, ChevronDown, ChevronUp, CircleHelp, Image, Info, SlidersHorizontal, LayoutDashboard, LayoutGrid, List, CalendarDays, LogOut, ShieldCheck, Upload, UserRound } from 'lucide-react';
 import SearchBox from './SearchBox';
 import { KINDS, SORT_KEYS, SORT_LABELS, type Density, type Kind, type Me, type Sort, type View } from './types';
 import './viewbars.css';
@@ -28,7 +27,8 @@ export default function GalleryHeader(p: {
   pendingSignups: number;
   openReports: number;
   onSignOut: () => void;
-  folderBar: ComponentProps<typeof FolderBar>;
+  groupMonths: boolean;
+  onGroupMonths: () => void;
   searchText: string;
   smart: boolean;
   onSearch: (text: string) => void;
@@ -124,10 +124,12 @@ export default function GalleryHeader(p: {
           <button aria-pressed={p.view === 'masonry'} onClick={() => p.onView('masonry')} title="Masonry" aria-label="Masonry layout">
             <LayoutDashboard size={16} />
           </button>
+          <button aria-pressed={p.view === 'list'} onClick={() => p.onView('list')} title="List" aria-label="List layout"><List size={16} /></button>
           <button aria-pressed={p.view === 'grid'} onClick={() => p.onView('grid')} title="Grid" aria-label="Grid layout">
             <LayoutGrid size={16} />
           </button>
         </div>
+        <button className="btn btn-ic" aria-pressed={p.groupMonths} onClick={p.onGroupMonths} title="Group chronological views by month"><CalendarDays size={15} /> Months</button>
         <select className="sort density-select" aria-label="Tile size" value={p.density} onChange={e => p.onDensity(e.target.value as Density)}>
           <option value="compact">Compact</option><option value="balanced">Balanced</option><option value="large">Large</option>
         </select>
@@ -142,7 +144,7 @@ export default function GalleryHeader(p: {
           </>
         )}
       </div>
-      {!p.foldersHidden && <div className="browse-rows"><FolderBar {...p.folderBar} /></div>}
+
     </div>
   );
 }

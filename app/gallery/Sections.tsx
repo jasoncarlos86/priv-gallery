@@ -23,14 +23,14 @@ function monthLabel(ym: string): string {
 }
 
 /** Headings: the folder's own groups first (when it has any), then months. */
-export function buildSections(items: Item[], o: { dated: boolean; isInbox: boolean }): Section[] {
+export function buildSections(items: Item[], o: { dated: boolean; isInbox: boolean; groupMonths?: boolean }): Section[] {
   if (!o.dated) return [{ key: 'all', label: '', start: 0, items }];
   const out: Section[] = [];
   items.forEach((it, i) => {
-    const key = it.groupId ? `g:${it.groupId}` : it.created ? it.created.slice(0, 7) : 'undated';
+    const key = it.groupId ? `g:${it.groupId}` : o.groupMonths === false ? 'ungrouped' : it.created ? it.created.slice(0, 7) : 'undated';
     const last = out[out.length - 1];
     if (last && last.key === key) { last.items.push(it); return; }
-    const label = it.groupId ? it.group || 'Group' : key === 'undated' ? 'Undated' : monthLabel(key);
+    const label = it.groupId ? it.group || 'Group' : key === 'ungrouped' ? '' : key === 'undated' ? 'Undated' : monthLabel(key);
     out.push({
       key, label, start: i, items: [it],
       groupId: it.groupId, groupLocked: it.groupLocked,
@@ -39,7 +39,7 @@ export function buildSections(items: Item[], o: { dated: boolean; isInbox: boole
   });
   // in a folder with groups, say plainly which month headings are "not in a group"
   if (!o.isInbox && out.some(s => s.groupId)) {
-    out.forEach(s => { if (!s.groupId) s.label = `${s.label} · not in a group`; });
+    out.forEach(s => { if (!s.groupId) s.label = s.label ? `${s.label} · not in a group` : 'Ungrouped'; });
   }
   return out;
 }
@@ -104,7 +104,7 @@ export default function Sections(p: {
             {openItems.length > 0 && (p.view === 'masonry' ? (
               <Masonry density={p.density} items={openItems} render={(it, i, r) => p.renderCell(it, openIdx[i], r)} />
             ) : (
-              <div className="grid">{openItems.map((it, i) => p.renderCell(it, openIdx[i]))}</div>
+              <div className={p.view === 'list' ? 'grid media-list' : 'grid'}>{openItems.map((it, i) => p.renderCell(it, openIdx[i]))}</div>
             ))}
             {lockedItems.length > 0 && <LockedStrip items={lockedItems} onUnlock={p.onUnlock} />}
           </section>
