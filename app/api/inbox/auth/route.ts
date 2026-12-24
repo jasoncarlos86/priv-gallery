@@ -17,7 +17,8 @@ export async function POST(req: Request) {
     if (!quota.allowed) return limited(quota.retryAfter);
     const ik = ikClient();
     if (!ik) return NextResponse.json({ error: 'ImageKit is not configured' }, { status: 500 });
-    const a = ikx(ik).getAuthenticationParameters(undefined, Math.floor(Date.now() / 1000) + 300);
+    // one use only, but long enough for a big video on a slow line (ImageKit allows under an hour)
+    const a = ikx(ik).getAuthenticationParameters(undefined, Math.floor(Date.now() / 1000) + 50 * 60);
     return NextResponse.json(
       { ...a, publicKey: process.env.IMAGEKIT_PUBLIC_KEY, folder: INBOX },
       { headers: { 'Cache-Control': 'no-store' } }
