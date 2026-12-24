@@ -32,7 +32,7 @@ test('metadata duplicate hints are not proof of content identity',()=>{
  assert.equal(possibleDuplicate({size:200,name:'Photo.JPG',media:'image'},{size:201,name:'photo.jpg',media:'image'}),false);
 });
 test('backup format 4 includes follows while v3 remains valid',()=>{
- const p:BackupPayload={app:'priv-gallery',format:4,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:[...BACKUP_GROUPS.core]};
+ const p:BackupPayload={app:'priv-gallery',format:4,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:BACKUP_GROUPS.core.filter(t=>t!=='board_profiles')};
  const sha256='a'.repeat(64);
  assert.equal(validateBackupShape({...p,sha256}),true);
  assert.equal(validateBackupShape({...p,format:3,sha256}),false);

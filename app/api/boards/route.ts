@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getViewer, canSee } from '@/lib/users';
 import { q } from '@/lib/db';
 import { ikClient, folderOf, isTrashPath, mediaOf } from '@/lib/imagekit';
-import { allFiles } from '@/lib/library';
+import { filesIn } from '@/lib/walk';
 import { mediaAccessFor } from '@/lib/media-access';
 import { actorFor, ensureBoardTables, ownerActive, boardSummary, ownedBoard, readBoardItems, assetDetails, boardMedia, usageFor, type Board, type Asset } from '@/lib/boards';
 import { validBoardMutation, UUID, FILE_ID, isVisibility, mayReadBoard, type BoardActor } from '@/lib/board-policy';
@@ -25,7 +25,16 @@ export async function GET(req:NextRequest) {
     const a=actorFor(v); if(!a.writable) return fail('Boards are available to active members with saving access.',403);
     await ensureBoardTables();
     const p=req.nextUrl.searchParams, mode=p.get('mode')||'mine', id=p.get('id')||'', skip=skipOf(p.get('skip'));
-    if(mode==='uploads'||id){const rate=await takeRateLimit('board-media-read',a.key,90,60);if(!rate.allowed)return limited(rate.retryAfter);}
+    if(mode==='uploads'||mode==='media'||id){const rate=await takeRateLimit('board-media-read',a.key,90,60);if(!rate.allowed)return limited(rate.retryAfter);}
+    const fileId=p.get('fileId')||'';
+    if(fileId&&!FILE_ID.test(fileId))return fail('Media unavailable',404);
+    if(mode==='media'&&!id){
+      if(!fileId)return fail('Media unavailable',404);
+      const ik=ikClient();if(!ik)return fail('Storage unavailable',503);
+      const [asset]=await q<Asset>`SELECT * FROM board_assets WHERE file_id=${fileId} AND owner_key=${a.key} AND NOT hidden`;
+      const f=asset?await assetDetails(ik,asset):await (await mediaAccessFor(v,ik)).resolve(fileId);
+      return f?json({items:[boardMedia(ik,f,asset?.name||f.name,asset?'personal':'legacy',asset?.audience,asset?Number(asset.size):undefined)],nextSkip:null}):fail('Media unavailable',404);
+    }
     if(mode==='uploads'){
       const ik=ikClient(); if(!ik)return fail('Media storage unavailable',503);
       const rows=await q<Asset>`SELECT * FROM board_assets WHERE owner_key=${a.key} AND NOT hidden ORDER BY created_at DESC,file_id LIMIT 24 OFFSET ${skip}`;
@@ -39,7 +48,7 @@ export async function GET(req:NextRequest) {
       const ik=ikClient(); if(!ik)return fail('Media storage unavailable',503);
       const members=b.owner_key===a.key?await q`SELECT member_key AS key,member_name AS name,editor FROM board_members WHERE board_id=${id}::uuid ORDER BY member_name`:[];
       const following=b.visibility==='community'&&!!(await q`SELECT 1 FROM board_follows WHERE follower_key=${a.key} AND target_key=${'b:'+id}`)[0];
-      return json({board:{...boardSummary(b,a),following},members,...await readBoardItems(ik,v,a,b,skip)});
+      return json({board:{...boardSummary(b,a),following},members,...await readBoardItems(ik,v,a,b,fileId?0:skip,fileId||undefined)});
     }
     let list:Board[];
     if(mode==='community') list=await q<Board>`
@@ -60,7 +69,7 @@ export async function GET(req:NextRequest) {
         WHERE i.origin_board_id IS NULL AND i.board_id=ANY(${first.map(b=>b.id)}::uuid[]) AND NOT b.hidden AND b.deleted_at IS NULL
         AND ((i.source='legacy' AND b.owner_key=${a.key}) OR (i.source='personal' AND a.media='image' AND NOT a.hidden AND a.owner_key=b.owner_key
           AND (b.owner_key=${a.key} OR (b.visibility='community' AND a.audience='community') OR (b.visibility='shared' AND a.audience IN ('shared','community') AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${a.key})))))
-        ORDER BY i.board_id,i.added_at DESC,i.file_id`;
+        ORDER BY i.board_id,(i.file_id=b.cover_file_id) DESC NULLS LAST,i.pinned_at DESC NULLS LAST,i.added_at DESC,i.file_id`;
       const legacy=preview.some(r=>r.source==='legacy')?await mediaAccessFor(v,ik):null;
       await Promise.all(preview.map(async r=>{
         const f=r.source==='legacy'?await legacy?.resolve(r.file_id):await assetDetails(ik,r);
@@ -105,19 +114,31 @@ export async function POST(req:NextRequest){
       if(!folder.startsWith('/')||isTrashPath(folder)||!canSee(v.folders,folder))return fail('Folder not accessible',403);
       const ik=ikClient();if(!ik)return fail('Media storage unavailable',503);
       const access=await mediaAccessFor(v,ik);
-      const files=(await allFiles(ik)).filter(f=>folderOf(f.filePath)===folder&&access.allows(f));
-      if(files.length>10000)return fail('Folder is too large for a single import');
+      // Repeated imports return the same private snapshot. Never update a board
+      // the owner has since edited, published, or deleted.
+      const key='folder:'+folder;
+      const [existing]=await q<Board & {deleted_at:string|null}>`SELECT * FROM boards WHERE owner_key=${a.key} AND legacy_list_id=${key}`;
+      if(existing)return !existing.hidden&&!existing.deleted_at?json({board:boardSummary(existing,a),existing:true}):fail('Imported board is no longer available',409);
+      const files:string[]=[];
+      for(let offset=0;offset<=10000;offset+=1000){
+        const page=await filesIn(ik,folder,{skip:offset,limit:1000});
+        for(const f of page.files)if(folderOf(f.filePath)===folder&&access.allows(f))files.push(f.fileId);
+        if(page.raw<1000)break;
+        if(offset===10000)return fail('Folder is too large for a single import');
+      }
       const bid=randomUUID(),label=folder.split('/').filter(Boolean).pop()||'Library';
       const [b]=await q<Board>`WITH made AS (
-        INSERT INTO boards(id,owner_key,owner_name,name,visibility)
-        SELECT ${bid}::uuid,${a.key},${a.username},${label.slice(0,100)},'private'
-        WHERE (SELECT count(*) FROM boards WHERE owner_key=${a.key} AND deleted_at IS NULL)<200 RETURNING *
+        INSERT INTO boards(id,owner_key,owner_name,name,visibility,legacy_list_id)
+        SELECT ${bid}::uuid,${a.key},${a.username},${label.slice(0,100)},'private',${key}
+        WHERE (SELECT count(*) FROM boards WHERE owner_key=${a.key} AND deleted_at IS NULL)<200
+        ON CONFLICT(owner_key,legacy_list_id) DO NOTHING RETURNING *
       ), saved AS (
         INSERT INTO board_items(board_id,file_id,source)
-        SELECT made.id,x,'legacy' FROM made CROSS JOIN unnest(${files.map(f=>f.fileId)}::text[]) x
-        ON CONFLICT DO NOTHING
+        SELECT made.id,x,'legacy' FROM made CROSS JOIN unnest(${files}::text[]) x ON CONFLICT DO NOTHING
       ) SELECT * FROM made`;
-      return b?json({board:boardSummary(b,a)}):fail('Board limit reached',409);
+      if(b)return json({board:boardSummary(b,a)});
+      const [again]=await q<Board>`SELECT * FROM boards WHERE owner_key=${a.key} AND legacy_list_id=${key} AND NOT hidden AND deleted_at IS NULL`;
+      return again?json({board:boardSummary(again,a),existing:true}):fail('Board limit reached or imported board unavailable',409);
     }
     if(op==='asset_audience'){
       const fileId=str(body.fileId);if(!FILE_ID.test(fileId)||!isVisibility(body.audience))return fail('Invalid media or visibility');
@@ -132,6 +153,27 @@ export async function POST(req:NextRequest){
       await q`INSERT INTO board_reports(id,board_id,reporter_key,reason) VALUES(${randomUUID()}::uuid,${id}::uuid,${a.key},${reason})`;return json({ok:true});
     }
     if(!await ownedBoard(a,id))return fail('Board not found',404);
+    if(op==='cover'||op==='pin_item'){
+      const fileId=str(body.fileId);
+      if(op==='cover'&&body.fileId===null){
+        await q`UPDATE boards SET cover_file_id=NULL,updated_at=now() WHERE id=${id}::uuid AND owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL`;
+        return json({ok:true});
+      }
+      if(!FILE_ID.test(fileId))return fail('Invalid media');
+      if(op==='pin_item'){
+        if(typeof body.pinned!=='boolean')return fail('Invalid pin status');
+        const r=await q`UPDATE board_items i SET pinned_at=CASE WHEN ${body.pinned} THEN now() ELSE NULL END FROM boards b WHERE b.id=i.board_id AND b.id=${id}::uuid AND b.owner_key=${a.key} AND NOT b.hidden AND b.deleted_at IS NULL AND i.file_id=${fileId} RETURNING i.file_id`;
+        return r.length?json({ok:true}):fail('Item unavailable',404);
+      }
+      const [item]=await q<{source:'personal'|'legacy'}>`SELECT source FROM board_items WHERE board_id=${id}::uuid AND file_id=${fileId} AND origin_board_id IS NULL`;
+      if(!item)return fail('Only original board items can be covers',404);
+      const ik=ikClient();if(!ik)return fail('Storage unavailable',503);
+      const [asset]=item.source==='personal'?await q<Asset>`SELECT * FROM board_assets WHERE file_id=${fileId} AND owner_key=${a.key} AND NOT hidden`:[];
+      const f=item.source==='personal'?(asset?await assetDetails(ik,asset):null):await (await mediaAccessFor(v,ik)).resolve(fileId);
+      if(!f||mediaOf(f)!=='image')return fail('Select an accessible image',403);
+      await q`UPDATE boards b SET cover_file_id=${fileId},updated_at=now() WHERE b.id=${id}::uuid AND b.owner_key=${a.key} AND NOT b.hidden AND b.deleted_at IS NULL AND EXISTS(SELECT 1 FROM board_items i WHERE i.board_id=b.id AND i.file_id=${fileId} AND i.origin_board_id IS NULL)`;
+      return json({ok:true});
+    }
     if(op==='update'){
       if(!name||!isVisibility(body.visibility))return fail('Name and visibility required');
       await q`UPDATE boards SET name=${name},description=${description},visibility=${body.visibility},updated_at=now() WHERE id=${id}::uuid AND owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL`;
@@ -139,7 +181,10 @@ export async function POST(req:NextRequest){
       await q`UPDATE boards SET deleted_at=now(),updated_at=now() WHERE id=${id}::uuid AND owner_key=${a.key} AND NOT hidden AND deleted_at IS NULL`;
     }else if(op==='add'||op==='remove'){
       const fileId=str(body.fileId);if(!FILE_ID.test(fileId))return fail('Invalid media');
-      if(op==='remove')await q`DELETE FROM board_items WHERE board_id=${id}::uuid AND file_id=${fileId}`;
+      if(op==='remove'){
+        await q`DELETE FROM board_items WHERE board_id=${id}::uuid AND file_id=${fileId}`;
+        await q`UPDATE boards SET cover_file_id=NULL WHERE id=${id}::uuid AND owner_key=${a.key} AND cover_file_id=${fileId}`;
+      }
       else {
         let source:'personal'|'legacy'='legacy';
         const [asset]=await q<Asset>`SELECT * FROM board_assets WHERE file_id=${fileId} AND owner_key=${a.key} AND NOT hidden`;

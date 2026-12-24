@@ -14,7 +14,7 @@ export const runtime='nodejs',dynamic='force-dynamic',maxDuration=60;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 const fail=(error:string,status=400)=>json({error},status);
 const str=(v:unknown,n=100)=>typeof v==='string'?v.trim().slice(0,n):'';
-type Published=Asset & {origin:string;owner_name:string;board_name:string;followed:boolean};
+type Published=Asset & {origin:string;owner_name:string;board_name:string;followed:boolean;saved:boolean;creator_rank:number|string;visual_rank:number|string};
 async function member(name:string) {
   const [u]=await q<{id:number;username:string}>`SELECT id,username FROM gallery_users WHERE lower(username)=lower(${name}) AND status='active' AND NOT restricted AND (expires_at IS NULL OR expires_at>now())`;
   return u ? {key:'u:'+u.id,username:u.username}:isEnvAdmin(name)?{key:'a:'+name.toLowerCase(),username:name}:null;
@@ -31,23 +31,25 @@ export async function GET(req:NextRequest){
     const visible=(await Promise.all(rows.map(async b=>b.owner_key===a.key||await ownerActive(b)?b:null))).filter((b):b is Board=>!!b);
     return json({boards:visible.map(b=>boardSummary(b,a))});
   }
-  if(mode==='profile'){
-    const user=await member(str(p.get('user')));
+  if(mode==='profile'||mode==='myprofile'){
+    const user=mode==='myprofile'?{key:a.key,username:a.username}:await member(str(p.get('user')));
     if(!user)return fail('Member unavailable',404);
     const key=user.key;
     const [follow]=await q`SELECT 1 FROM board_follows WHERE follower_key=${a.key} AND target_key=${key}`;
     const boards=await q<Board>`SELECT * FROM boards WHERE owner_key=${key} AND visibility='community' AND NOT hidden AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT 48 OFFSET ${skip}`;
     if(!boards.length&&skip===0&&a.key!==key)return fail('No published boards',404);
-    return json({profile:{username:user.username,following:!!follow,self:key===a.key},boards:boards.map(b=>boardSummary(b,a)),nextSkip:boards.length===48?skip+48:null});
+    const [profile]=await q<{display_name:string;bio:string}>`SELECT display_name,bio FROM board_profiles WHERE owner_key=${key}`;
+    return json({profile:{username:user.username,displayName:profile?.display_name||user.username,bio:profile?.bio||'',following:!!follow,self:key===a.key},boards:boards.map(b=>boardSummary(b,a)),nextSkip:boards.length===48?skip+48:null});
   }
   if(!['discover','following','foryou'].includes(mode))return fail('Unknown feed');
   const ik=ikClient();if(!ik)return fail('Storage unavailable',503);
   // A direct owner publication is required. Select one source per asset to avoid repetitive pins.
   // SQL filters inactive registered owners before pagination; environment admins are checked below.
   const pageSize=mode==='foryou'?12:24;
+  const kind=p.get('kind')==='video'?'video':p.get('kind')==='image'?'image':'all';
   const legacyWork=mode==='foryou'?(async()=>{
     const locked=await lockedIdsFor(v);
-    const picks=(await forYou(ik,v.username,v.folders??null,'all',locked,'board-discovery')).filter(p=>p.file.name.toLowerCase().includes(str(req.nextUrl.searchParams.get('q')).toLowerCase()));
+    const picks=(await forYou(ik,v.username,v.folders??null,kind,locked,'board-discovery')).filter(p=>p.file.name.toLowerCase().includes(str(req.nextUrl.searchParams.get('q')).toLowerCase()));
     const access=await mediaAccessFor(v,ik);
     const page=picks.slice(skip,skip+pageSize);
     const result:(Record<string,unknown>|null)[]=page.map(()=>null);
@@ -57,21 +59,29 @@ export async function GET(req:NextRequest){
   const rows=await q<Published>`
    WITH candidates AS (
       SELECT DISTINCT ON (a.file_id) a.*, b.id::text AS origin,b.name AS board_name,
-        EXISTS(SELECT 1 FROM board_follows f WHERE f.follower_key=${a.key} AND (f.target_key=a.owner_key OR f.target_key='b:'||b.id::text)) AS followed
+        EXISTS(SELECT 1 FROM board_follows f WHERE f.follower_key=${a.key} AND (f.target_key=a.owner_key OR f.target_key='b:'||b.id::text)) AS followed,
+        EXISTS(SELECT 1 FROM board_items si JOIN boards sb ON sb.id=si.board_id WHERE si.file_id=a.file_id AND sb.owner_key=${a.key} AND sb.deleted_at IS NULL AND NOT sb.hidden) AS saved
       FROM board_assets a JOIN board_items i ON i.file_id=a.file_id AND i.source='personal' AND i.origin_board_id IS NULL
       JOIN boards b ON b.id=i.board_id AND b.owner_key=a.owner_key
       WHERE a.audience='community' AND NOT a.hidden AND b.visibility='community' AND NOT b.hidden AND b.deleted_at IS NULL
         AND (a.owner_key LIKE 'a:%' OR EXISTS(SELECT 1 FROM gallery_users u WHERE 'u:'||u.id::text=a.owner_key AND u.status='active' AND NOT u.restricted AND (u.expires_at IS NULL OR u.expires_at>now())))
+        AND (${kind==='all'} OR a.media=${kind})
         AND (a.name ILIKE ${term} OR b.name ILIKE ${term} OR b.description ILIKE ${term} OR a.owner_name ILIKE ${term})
       ORDER BY a.file_id,followed DESC,i.added_at DESC,b.id
-   ) SELECT * FROM candidates WHERE (${mode!=='following'} OR followed)
-   ORDER BY CASE WHEN ${mode==='foryou'} AND followed THEN 0 ELSE 1 END,created_at DESC,file_id LIMIT ${pageSize} OFFSET ${skip}`;
+   ), ranked AS (
+     SELECT *,row_number() OVER(PARTITION BY owner_key ORDER BY followed DESC,saved ASC,created_at DESC,file_id) AS creator_rank,
+     row_number() OVER(PARTITION BY coalesce(visual_hash,file_id) ORDER BY followed DESC,saved ASC,created_at DESC,file_id) AS visual_rank
+     FROM candidates WHERE (${mode!=='following'} OR followed)
+   ) SELECT * FROM ranked
+   ORDER BY CASE WHEN ${mode==='foryou'} THEN
+     (CASE WHEN followed THEN 0 ELSE 3 END)+(CASE WHEN saved THEN 5 ELSE 0 END)+least(creator_rank,100)*2+least(visual_rank-1,100)*8
+     ELSE 0 END,created_at DESC,file_id LIMIT ${pageSize} OFFSET ${skip}`;
   const items:(Record<string,unknown>|null)[]=rows.map(()=>null);
   await pool(rows.map((r,i)=>({r,i})),4,async({r,i})=>{
     // Revalidate publication and provider state before signing a delivery URL.
     const original=await publishedAsset(r.file_id,r.origin);if(!original)return;
     const f=await assetDetails(ik,original);if(!f)return;
-    items[i]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),originBoard:r.origin,creator:r.owner_name,boardName:r.board_name,reason:r.followed?'From a member or board you follow':'Community upload'};
+    items[i]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),originBoard:r.origin,creator:r.owner_name,boardName:r.board_name,reason:r.followed?'From a member or board you follow':r.saved?'Previously saved':'Community discovery'};
   });
   const legacy=await legacyWork;
   const community=items.filter(Boolean),mixed:unknown[]=[];
@@ -87,6 +97,11 @@ export async function POST(req:NextRequest){
   await ensureBoardTables();
   const rate=await takeRateLimit('social-write',a.key,90,60);if(!rate.allowed)return limited(rate.retryAfter);
   const b=await req.json() as Record<string,unknown>,op=str(b.op),id=str(b.id);
+  if(op==='update_profile'){
+    const displayName=str(b.displayName,60),bio=str(b.bio,300);
+    await q`INSERT INTO board_profiles(owner_key,display_name,bio) VALUES(${a.key},${displayName},${bio}) ON CONFLICT(owner_key) DO UPDATE SET display_name=EXCLUDED.display_name,bio=EXCLUDED.bio,updated_at=now()`;
+    return json({ok:true});
+  }
   if(op==='follow'||op==='unfollow'){
     const u=await member(str(b.username));if(!u||u.key===a.key)return fail('Member unavailable',404);
     if(op==='follow'&&!(await q`SELECT 1 FROM boards WHERE owner_key=${u.key} AND visibility='community' AND NOT hidden AND deleted_at IS NULL LIMIT 1`)[0])return fail('Member has no published boards',404);

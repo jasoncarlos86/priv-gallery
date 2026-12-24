@@ -63,6 +63,7 @@ const READ: Record<string, () => Promise<unknown[]>> = {
   board_upload_sessions: () => q`SELECT * FROM board_upload_sessions LIMIT 25001`,
   board_reports: () => q`SELECT * FROM board_reports LIMIT 25001`,
   board_follows: () => q`SELECT * FROM board_follows LIMIT 25001`,
+  board_profiles: () => q`SELECT * FROM board_profiles LIMIT 25001`,
 
   file_views: () => q`SELECT * FROM file_views LIMIT 25001`,
   dwell: () => q`SELECT * FROM dwell LIMIT 25001`,
@@ -108,7 +109,7 @@ export async function GET(req: NextRequest) {
       tables[name] = rows;
     }
     const payload: BackupPayload = {
-      app: 'priv-gallery', format: 4, createdAt: new Date().toISOString(), scope,
+      app: 'priv-gallery', format: 5, createdAt: new Date().toISOString(), scope,
       counts: Object.fromEntries(Object.entries(tables).map(([k, rows]) => [k, rows.length])),
       absent, tables
     };

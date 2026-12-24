@@ -1,6 +1,6 @@
 export type Visibility='private'|'shared'|'community';
-export type BoardInfo={id:string;owner:string;name:string;description:string;visibility:Visibility;owned:boolean;updated:string;cover?:string|null;following?:boolean};
-export type MediaItem={id:string;name:string;source:'legacy'|'personal';audience?:Visibility;media:string;size:number|null;width:number|null;height:number|null;thumb:string;view:string;originBoard?:string;creator?:string;boardName?:string;reason?:string;ownAsset?:boolean;canRemove?:boolean};
+export type BoardInfo={id:string;owner:string;name:string;description:string;visibility:Visibility;owned:boolean;updated:string;cover?:string|null;following?:boolean;coverFileId?:string|null};
+export type MediaItem={id:string;name:string;source:'legacy'|'personal';audience?:Visibility;media:string;size:number|null;width:number|null;height:number|null;thumb:string;view:string;originBoard?:string;creator?:string;boardName?:string;reason?:string;ownAsset?:boolean;canRemove?:boolean;pinned?:boolean};
 export type Usage={enabled:boolean;used:number;quota:number};
 export const visibilityLabels:Record<Visibility,string>={private:'Only me',shared:'Invited members',community:'Community'};
 export async function request<T>(path:string,body?:Record<string,unknown>,signal?:AbortSignal):Promise<T>{
