@@ -8,6 +8,7 @@ import { mediaAccessFor } from '@/lib/media-access';
 import { actorFor, ensureBoardTables, ownerActive, boardSummary, ownedBoard, readBoardItems, assetDetails, boardMedia, usageFor, type Board, type Asset } from '@/lib/boards';
 import { validBoardMutation, UUID, FILE_ID, isVisibility, mayReadBoard, type BoardActor } from '@/lib/board-policy';
 import { takeRateLimit, limited } from '@/lib/rate-limit';
+import {parseBoardMove} from '@/lib/board-organise';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=60;
@@ -153,6 +154,22 @@ export async function POST(req:NextRequest){
       await q`INSERT INTO board_reports(id,board_id,reporter_key,reason) VALUES(${randomUUID()}::uuid,${id}::uuid,${a.key},${reason})`;return json({ok:true});
     }
     if(!await ownedBoard(a,id))return fail('Board not found',404);
+    if(op==='reorder'){
+      const move=parseBoardMove(body);if(!move)return fail('Invalid reorder request');
+      // Rank all unpinned rows, including inaccessible references; never disclose them or change ACLs.
+      // Preserve pinned rows and use a single atomic SQL statement.
+      const rows=await q`WITH ranked AS (
+        SELECT i.file_id,row_number() OVER(ORDER BY i.manual_order ASC NULLS FIRST,i.added_at DESC,i.file_id) AS pos
+        FROM board_items i JOIN boards b ON b.id=i.board_id WHERE b.id=${id}::uuid AND b.owner_key=${a.key} AND NOT b.hidden AND b.deleted_at IS NULL AND i.pinned_at IS NULL
+      ), target AS (
+        SELECT pos FROM ranked WHERE file_id=${move.target} AND EXISTS(SELECT 1 FROM ranked WHERE file_id=${move.source})
+      ), reordered AS (
+        SELECT r.file_id,row_number() OVER(ORDER BY CASE WHEN r.file_id=${move.source} THEN t.pos::numeric+CASE WHEN ${move.after} THEN 0.5 ELSE -0.5 END ELSE r.pos::numeric END,r.file_id) AS pos
+        FROM ranked r CROSS JOIN target t
+      ), updated AS (UPDATE board_items i SET manual_order=r.pos FROM reordered r,boards b
+        WHERE i.board_id=b.id AND b.id=${id}::uuid AND b.owner_key=${a.key} AND NOT b.hidden AND b.deleted_at IS NULL AND i.file_id=r.file_id AND i.pinned_at IS NULL RETURNING 1) SELECT 1 FROM updated LIMIT 1`;
+      return rows.length?json({ok:true}):fail('Items unavailable or pinned',409);
+    }
     if(op==='cover'||op==='pin_item'){
       const fileId=str(body.fileId);
       if(op==='cover'&&body.fileId===null){

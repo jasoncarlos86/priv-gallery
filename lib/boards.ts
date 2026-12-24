@@ -40,6 +40,8 @@ export function ensureBoardTables() {
     await q`ALTER TABLE board_items ADD COLUMN IF NOT EXISTS origin_board_id UUID REFERENCES boards(id) ON DELETE SET NULL`;
     await q`ALTER TABLE board_items ADD COLUMN IF NOT EXISTS added_by TEXT`;
     await q`ALTER TABLE board_items ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ`;
+    await q`ALTER TABLE board_items ADD COLUMN IF NOT EXISTS manual_order BIGINT`;
+    await q`CREATE INDEX IF NOT EXISTS board_items_manual_idx ON board_items(board_id,pinned_at DESC NULLS LAST,manual_order ASC NULLS FIRST,added_at DESC,file_id)`;
     await q`CREATE INDEX IF NOT EXISTS board_items_pin_idx ON board_items(board_id,pinned_at DESC NULLS LAST,added_at DESC,file_id)`;
     await q`CREATE INDEX IF NOT EXISTS board_items_file_idx ON board_items(file_id,board_id)`;
     await q`CREATE INDEX IF NOT EXISTS board_items_order_idx ON board_items(board_id,added_at DESC,file_id)`;
@@ -47,6 +49,14 @@ export function ensureBoardTables() {
       board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE, member_key TEXT NOT NULL, member_name TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(board_id,member_key))`;
     await q`ALTER TABLE board_members ADD COLUMN IF NOT EXISTS editor BOOLEAN NOT NULL DEFAULT false`;
+    await q`CREATE TABLE IF NOT EXISTS board_reactions (
+      board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE, actor_key TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(board_id,actor_key))`;
+    await q`CREATE TABLE IF NOT EXISTS board_comments (
+      id UUID PRIMARY KEY, board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      actor_key TEXT NOT NULL, actor_name TEXT NOT NULL, body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), deleted_at TIMESTAMPTZ)`;
+    await q`CREATE INDEX IF NOT EXISTS board_comments_order_idx ON board_comments(board_id,created_at DESC,id) WHERE deleted_at IS NULL`;
     await q`CREATE TABLE IF NOT EXISTS board_profiles (
       owner_key TEXT PRIMARY KEY, display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '',
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
@@ -126,7 +136,7 @@ export async function readBoardItems(ik:ImageKit,v:Viewer,actor:BoardActor,board
     AND (${fileId??null}::text IS NULL OR i.file_id=${fileId??null})
     AND (${actor.key===board.owner_key} OR (i.source='personal' AND i.origin_board_id IS NOT NULL AND NOT a.hidden AND a.audience='community' AND (b.visibility='community' OR (b.visibility='shared' AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${actor.key})))) OR (i.source='personal' AND a.owner_key=${board.owner_key} AND NOT a.hidden
       AND ((b.visibility='community' AND a.audience='community') OR (b.visibility='shared' AND a.audience IN ('shared','community') AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${actor.key})))))
-    ORDER BY i.pinned_at DESC NULLS LAST,i.added_at DESC,i.file_id LIMIT 24 OFFSET ${skip}`;
+    ORDER BY i.pinned_at DESC NULLS LAST,i.manual_order ASC NULLS FIRST,i.added_at DESC,i.file_id LIMIT 24 OFFSET ${skip}`;
   const access = actor.key === board.owner_key && rows.some(r=>r.source==='legacy') ? await mediaAccessFor(v,ik) : null;
   const out: (BoardItem|null)[] = rows.map(()=>null);
   await pool(rows.map((r,index)=>({r,index})),4,async ({r,index})=>{

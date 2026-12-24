@@ -11,6 +11,17 @@ export async function GET(req:NextRequest){
   try{
     const v=await getViewer(req);if(v?.role!=='admin')return json({error:'Forbidden'},403);
     await ensureBoardTables();
+    if(req.nextUrl.searchParams.get('mode')==='overview'){
+      const [stats]=await q`SELECT
+       (SELECT count(*)::int FROM boards WHERE deleted_at IS NULL AND NOT hidden) AS boards,
+       (SELECT count(*)::int FROM boards WHERE deleted_at IS NULL AND NOT hidden AND visibility='community') AS community,
+       (SELECT count(*)::int FROM board_assets WHERE NOT hidden) AS assets,
+       (SELECT coalesce(sum(size),0) FROM board_assets) AS bytes,
+       (SELECT count(*)::int FROM board_upload_sessions WHERE file_id IS NULL) AS pending,
+       (SELECT count(*)::int FROM board_comments WHERE deleted_at IS NULL) AS comments,
+       (SELECT count(*)::int FROM board_reactions) AS likes`;
+      return json(stats);
+    }
     const skip=Math.max(0,Math.min(100000,Number(req.nextUrl.searchParams.get('skip'))||0));
     const term=(req.nextUrl.searchParams.get('q')||'').slice(0,100),pattern='%'+term+'%';
     const [boards,assets,users,reports]=await Promise.all([

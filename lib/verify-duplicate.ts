@@ -5,7 +5,7 @@ import { ikx, signedUrl, isTrashPath, type IKFile } from './imagekit';
 export const MAX_VERIFY_BYTES = 32 * 1024 * 1024;
 
 /** Never infer byte identity from a perceptual hash or sampled video bytes. */
-async function digest(ik: ImageKit, file: IKFile): Promise<string> {
+export async function digestOriginal(ik: ImageKit, file: IKFile): Promise<string> {
   const res = await fetch(signedUrl(ik, file.filePath, [{ original: 'true' }]), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
   if (!res.ok || !res.body) throw new Error('Could not read original file');
   const reader = res.body.getReader();
@@ -31,6 +31,6 @@ export async function verifyDuplicate(ik: ImageKit, a: string, b: string, expect
   if (!left.size || !right.size) throw new Error('Original size unavailable');
   if (left.size !== right.size) return 'different';
   if (left.size > MAX_VERIFY_BYTES) return 'too-large';
-  const [x,y] = await Promise.all([digest(ik,left), digest(ik,right)]);
+  const [x,y] = await Promise.all([digestOriginal(ik,left), digestOriginal(ik,right)]);
   return x === y ? 'identical' : 'different';
 }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, ScanSearch, ChartNoAxesCombined, Images, FolderHeart, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, ScanSearch, ChartNoAxesCombined, Images, FolderHeart, Menu, X, type LucideIcon } from 'lucide-react';
 import '../features.css';
 import './admin.css';
 
@@ -23,6 +23,8 @@ const NAV: NavItem[] = [
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const path = usePathname() || '/admin';
   const [reports, setReports] = useState(0);
+  const [mobileOpen,setMobileOpen]=useState(false);
+  useEffect(()=>setMobileOpen(false),[path]);
 
   const load = useCallback(() => {
     fetch('/api/admin/reports?count=1')
@@ -48,16 +50,17 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="adm">
-      <nav className="adm-nav" aria-label="Admin">
+      <header className="adm-mobile-bar"><strong><Images size={22}/> Priv Gallery</strong><button className="btn" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(x=>!x)}>{mobileOpen?<X size={20}/>:<Menu size={20}/>} {mobileOpen?'Close':'Menu'}</button></header>
+      <nav id="admin-navigation" className={'adm-nav'+(mobileOpen?' mobile-open':'')} aria-label="Admin">
         <div className="adm-brand"><Images size={21} /><span>Priv Gallery<small>Administration</small></span></div>
-        {NAV.map(n => {
+        {NAV.map((n,i) => {
           const Icon = n.icon;
           return (
-            <Link key={n.href} href={n.href} aria-current={isOn(n) ? 'page' : undefined} className={`adm-link${isOn(n) ? ' on' : ''}`}>
+            <div key={n.href}>{(i===0||i===4||i===6)&&<div className="adm-section-label">{i===0?'Workspace':i===4?'Analytics':'Administration'}</div>}<Link href={n.href} aria-current={isOn(n) ? 'page' : undefined} className={`adm-link${isOn(n) ? ' on' : ''}`}>
               <Icon size={18} />
               <span>{n.label}</span>
               {n.href === '/admin/reports' && reports > 0 && <span className="dot">{reports}</span>}
-            </Link>
+            </Link></div>
           );
         })}
         <div className="adm-spacer" />

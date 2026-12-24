@@ -1,15 +1,18 @@
 'use client';
 import { useEffect,useState } from 'react';
-import { Folder,Images,Users,Flag,Search } from 'lucide-react';
+import { Folder,Images,Users,Flag,Search,Globe,HardDrive,MessageCircle,Hourglass } from 'lucide-react';
 import Maintenance from './Maintenance';
 import {request,fmtBytes} from '../../gallery/boards/client';
 type Data={boards:{id:string;name:string;owner_name:string;visibility:string;hidden:boolean}[];assets:{file_id:string;name:string;owner_name:string;media:string;size:number;audience:string;hidden:boolean}[];users:{id:number;username:string;enabled:boolean;quota:number;used:number;unconfirmed:number}[];reports:{id:string;board_id:string;name:string;owner_name:string;reason:string}[];more:boolean};
+type Overview={boards:number;community:number;assets:number;bytes:number|string;pending:number;comments:number;likes:number};
 export default function Page(){
+ const [overview,setOverview]=useState<Overview|null>(null);
  const [maintenance,setMaintenance]=useState(false),[tab,setTab]=useState<'boards'|'assets'|'users'|'reports'>('boards'),[data,setData]=useState<Data|null>(null),[query,setQuery]=useState(''),[term,setTerm]=useState(''),[skip,setSkip]=useState(0),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[tick,setTick]=useState(0);
  useEffect(()=>{const c=new AbortController();setData(null);setErr('');request<Data>('/api/admin/boards?'+new URLSearchParams({q:term,skip:String(skip)}),undefined,c.signal).then(setData).catch(e=>{if(!c.signal.aborted)setErr(e.message);});return()=>c.abort();},[term,skip,tick]);
+ useEffect(()=>{const c=new AbortController();request<Overview>('/api/admin/boards?mode=overview',undefined,c.signal).then(setOverview).catch(()=>{});return()=>c.abort();},[tick,maintenance]);
  async function act(body:Record<string,unknown>){setBusy(true);try{await request('/api/admin/boards',body);setTick(x=>x+1);}catch(e){setErr((e as Error).message);}finally{setBusy(false);}}
  return <main className="wrap"><div className="top"><h1>Boards & uploads</h1><button className="btn" onClick={()=>setMaintenance(x=>!x)}>{maintenance?'Back to moderation':'Storage maintenance'}</button></div>
- {maintenance?<Maintenance/>:<><div className="tools"><form className="row" onSubmit={e=>{e.preventDefault();setTerm(query);setSkip(0);}}><input className="search" placeholder="Search boards, media or members" aria-label="Search" value={query} onChange={e=>setQuery(e.target.value)}/><button className="btn"><Search size={15}/> Search</button></form></div>
+ {maintenance?<Maintenance/>:<>{overview&&<div className="stats board-overview">{[{label:'Active boards',value:overview.boards,i:Folder},{label:'Community boards',value:overview.community,i:Globe},{label:'Personal uploads',value:overview.assets,i:Images},{label:'Registered storage',value:fmtBytes(Number(overview.bytes)),i:HardDrive},{label:'Unconfirmed uploads',value:overview.pending,i:Hourglass},{label:'Board comments',value:overview.comments,i:MessageCircle}].map(s=><div className="stat" key={s.label}><span className="k"><s.i size={18}/> {s.label}</span><strong className="v">{s.value}</strong></div>)}</div>}<div className="tools"><form className="row" onSubmit={e=>{e.preventDefault();setTerm(query);setSkip(0);}}><input className="search" placeholder="Search boards, media or members" aria-label="Search" value={query} onChange={e=>setQuery(e.target.value)}/><button className="btn"><Search size={15}/> Search</button></form></div>
  <div className="tabs" role="group" aria-label="Moderation sections">{([{k:'boards',n:'Boards',i:Folder},{k:'assets',n:'Media',i:Images},{k:'users',n:'Upload quotas',i:Users},{k:'reports',n:'Reports',i:Flag}] as const).map(t=><button key={t.k} className="tab" aria-pressed={tab===t.k} onClick={()=>{setTab(t.k);setSkip(0);}}><t.i size={15}/> {t.n}</button>)}</div>
  {err&&<p role="alert" className="gm-err">{err}</p>}{!data&&!err&&<p role="status">Loading…</p>}
  {data&&<section className="panel">
