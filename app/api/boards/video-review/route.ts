@@ -29,10 +29,10 @@ export async function POST(req:NextRequest){
   const a=actorFor(v);if(!a.writable)return json({error:'Member access required'},403);
   await ensureBoardTables();
   const rate=await takeRateLimit('personal-video-verify',a.key,12,3600);if(!rate.allowed)return limited(rate.retryAfter);
-  const d=await req.json() as Record<string,unknown>,left=d.left,right=d.right;
+  const d=await req.json() as Record<string,unknown>,left=d.left,right=d.right,kind=d.kind==='image'?'image':'video';
   if(typeof left!=='string'||typeof right!=='string'||left===right||!FILE_ID.test(left)||!FILE_ID.test(right))return json({error:'Invalid media'},400);
-  const rows=await q<Asset>`SELECT * FROM board_assets WHERE owner_key=${a.key} AND media='video' AND NOT hidden AND file_id=ANY(${[left,right]}::text[])`;
-  if(rows.length!==2)return json({error:'Videos unavailable'},404);
+  const rows=await q<Asset>`SELECT * FROM board_assets WHERE owner_key=${a.key} AND media=${kind} AND NOT hidden AND file_id=ANY(${[left,right]}::text[])`;
+  if(rows.length!==2)return json({error:'Media unavailable'},404);
   const ik=ikClient();if(!ik)return json({error:'Storage unavailable'},503);
   const [l,r]=await Promise.all(rows.map(row=>assetDetails(ik,row)));
   if(!l||!r||!l.size||!r.size)return json({error:'Provider files unavailable'},404);

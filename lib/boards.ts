@@ -30,6 +30,13 @@ export function ensureBoardTables() {
     await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS client_sha256 TEXT`;
     await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS visual_hash TEXT`;
     await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS visual_checked_at TIMESTAMPTZ`;
+    await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}'`;
+    await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS caption TEXT NOT NULL DEFAULT ''`;
+    await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS poster_hash TEXT`;
+    await q`ALTER TABLE board_assets ADD COLUMN IF NOT EXISTS poster_checked_at TIMESTAMPTZ`;
+    await q`CREATE INDEX IF NOT EXISTS board_assets_tags_idx ON board_assets USING GIN(tags)`;
+    await q`CREATE INDEX IF NOT EXISTS board_assets_pending_image_idx ON board_assets(visual_checked_at,created_at) WHERE media='image' AND NOT hidden AND visual_hash IS NULL`;
+    await q`CREATE INDEX IF NOT EXISTS board_assets_pending_video_idx ON board_assets(poster_checked_at,created_at) WHERE media='video' AND NOT hidden AND poster_hash IS NULL`;
     await q`CREATE INDEX IF NOT EXISTS board_assets_visual_idx ON board_assets(owner_key,visual_checked_at) WHERE media='image' AND NOT hidden`;
     await q`CREATE INDEX IF NOT EXISTS board_assets_digest_idx ON board_assets(owner_key,client_sha256) WHERE client_sha256 IS NOT NULL`;
     await q`CREATE INDEX IF NOT EXISTS board_assets_owner_idx ON board_assets(owner_key,created_at DESC)`;
@@ -56,10 +63,16 @@ export function ensureBoardTables() {
       id UUID PRIMARY KEY, board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
       actor_key TEXT NOT NULL, actor_name TEXT NOT NULL, body TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), deleted_at TIMESTAMPTZ)`;
+    await q`ALTER TABLE board_comments ADD COLUMN IF NOT EXISTS reported_at TIMESTAMPTZ`;
+    await q`ALTER TABLE board_comments ADD COLUMN IF NOT EXISTS report_reason TEXT`;
+    await q`CREATE INDEX IF NOT EXISTS board_comments_report_idx ON board_comments(reported_at DESC) WHERE reported_at IS NOT NULL AND deleted_at IS NULL`;
     await q`CREATE INDEX IF NOT EXISTS board_comments_order_idx ON board_comments(board_id,created_at DESC,id) WHERE deleted_at IS NULL`;
     await q`CREATE TABLE IF NOT EXISTS board_profiles (
       owner_key TEXT PRIMARY KEY, display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '',
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
+    await q`ALTER TABLE board_profiles ADD COLUMN IF NOT EXISTS activity_seen_at TIMESTAMPTZ`;
+    await q`ALTER TABLE board_profiles ADD COLUMN IF NOT EXISTS saved_searches JSONB NOT NULL DEFAULT '[]'::jsonb`;
+    await q`CREATE INDEX IF NOT EXISTS board_reactions_recent_idx ON board_reactions(board_id,created_at DESC)`;
     await q`CREATE TABLE IF NOT EXISTS board_follows (
       follower_key TEXT NOT NULL, target_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY(follower_key,target_key), CHECK(follower_key<>target_key))`;
@@ -85,7 +98,7 @@ export const actorFor = (v: Viewer): BoardActor => ({
   username: v.username, role: v.role, writable: !v.restricted && !v.pending && (v.role === 'admin' || Number.isSafeInteger(v.id))
 });
 export type Board = {id:string; owner_key:string; owner_name:string; name:string; description:string; visibility:BoardVisibility; hidden:boolean; updated_at:string;cover_file_id?:string|null};
-export type Asset = {file_id:string; owner_key:string; path:string; name:string; media:'image'|'video'; size:number|string; width:number|null; height:number|null; audience:AssetAudience; hidden:boolean; created_at:string};
+export type Asset = {file_id:string; owner_key:string; path:string; name:string; media:'image'|'video'; size:number|string; width:number|null; height:number|null; audience:AssetAudience; hidden:boolean; created_at:string;tags?:string[];caption?:string};
 export async function ownerActive(board: Board) {
   if (board.owner_key.startsWith('a:')) return isEnvAdmin(board.owner_name);
   const id = Number(board.owner_key.slice(2));
@@ -114,9 +127,9 @@ export function boardMedia(ik:ImageKit,f:IKFile,name:string,source:'legacy'|'per
   const media = mediaOf(f);
   const url = (path:string, transformation?: Record<string,string>[]) => ik.url({path, signed:true, expireSeconds:300, ...(transformation ? {transformation}: {})} as never);
   return { id:f.fileId, name, source, audience, media, size:size ?? f.size ?? null, width:dim(f.width), height:dim(f.height),
-    thumb: media === 'image' ? url(f.filePath,[{width:'480',quality:'65'}]) : '', view:media === 'image' ? url(f.filePath,[{width:'1600',quality:'80'}]) : url(f.filePath) };
+    thumb: media === 'image' ? url(f.filePath,[{width:'480',quality:'65'}]) : media==='video'?url(f.filePath+'/ik-thumbnail.jpg',[{width:'480',quality:'65'}]):'', view:media === 'image' ? url(f.filePath,[{width:'1600',quality:'80'}]) : url(f.filePath) };
 }
-export type BoardItem = ReturnType<typeof boardMedia> & { originBoard?:string; creator?:string; ownAsset?:boolean; canRemove?:boolean; pinned?:boolean };
+export type BoardItem = ReturnType<typeof boardMedia> & { originBoard?:string; creator?:string; ownAsset?:boolean; canRemove?:boolean; pinned?:boolean;tags?:string[];caption?:string };
 /** Resolve only a direct publication by the asset owner. Reposts cannot form permission chains. */
 export async function publishedAsset(fileId:string,origin:string) {
   const [r]=await q<Asset & {owner_name:string; origin_name:string}>`
@@ -130,7 +143,7 @@ export async function publishedAsset(fileId:string,origin:string) {
 }
 export async function readBoardItems(ik:ImageKit,v:Viewer,actor:BoardActor,board:Board,skip:number,fileId?:string) {
   const rows = await q<Asset & {source:'legacy'|'personal';origin_board_id:string|null;added_by:string|null;owner_name:string;pinned_at:string|null}>`
-    SELECT i.file_id,i.source,i.origin_board_id::text,i.added_by,i.pinned_at,a.owner_key,a.owner_name,a.path,a.name,a.media,a.size,a.width,a.height,a.audience,a.hidden,a.created_at
+    SELECT i.file_id,i.source,i.origin_board_id::text,i.added_by,i.pinned_at,a.owner_key,a.owner_name,a.path,a.name,a.media,a.size,a.width,a.height,a.audience,a.hidden,a.created_at,a.tags,a.caption
     FROM board_items i JOIN boards b ON b.id=i.board_id LEFT JOIN board_assets a ON a.file_id=i.file_id AND i.source='personal'
     WHERE NOT b.hidden AND b.deleted_at IS NULL AND i.board_id=${board.id}::uuid
     AND (${fileId??null}::text IS NULL OR i.file_id=${fileId??null})
@@ -144,7 +157,7 @@ export async function readBoardItems(ik:ImageKit,v:Viewer,actor:BoardActor,board
       const original=await publishedAsset(r.file_id,r.origin_board_id);
       if(!original)return;
       const f=await assetDetails(ik,original);
-      if(f)out[index]={...boardMedia(ik,f,original.name,'personal',original.audience,Number(original.size)),originBoard:r.origin_board_id,creator:original.owner_name,ownAsset:actor.key===original.owner_key,canRemove:actor.key===board.owner_key||r.added_by===actor.key};
+      if(f)out[index]={...boardMedia(ik,f,original.name,'personal',original.audience,Number(original.size)),originBoard:r.origin_board_id,creator:original.owner_name,tags:original.tags??[],caption:original.caption??'',ownAsset:actor.key===original.owner_key,canRemove:actor.key===board.owner_key||r.added_by===actor.key};
       return;
     }
     if (!mayReadBoardItem(actor,board,r)) return;
@@ -153,7 +166,7 @@ export async function readBoardItems(ik:ImageKit,v:Viewer,actor:BoardActor,board
       if (f) out[index]=boardMedia(ik,f,f.name,'legacy');
     } else {
       const f = await assetDetails(ik,r);
-      if(f) out[index]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),ownAsset:actor.key===r.owner_key,creator:r.owner_name,...(r.audience==='community'&&board.visibility==='community'?{originBoard:board.id}:{})};
+      if(f) out[index]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),tags:r.tags??[],caption:r.caption??'',ownAsset:actor.key===r.owner_key,creator:r.owner_name,...(r.audience==='community'&&board.visibility==='community'?{originBoard:board.id}:{})};
     }
   });
   return {items:out.map((x,i)=>x?{...x,pinned:!!rows[i].pinned_at}:null).filter((x):x is BoardItem & {pinned:boolean}=>!!x),nextSkip:rows.length===24?skip+24:null};

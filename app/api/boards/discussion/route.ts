@@ -46,6 +46,12 @@ export async function POST(req:NextRequest){
    if(!body||body.length>1000)return json({error:'Comment must be 1–1000 characters'},400);
    const rows=await q`INSERT INTO board_comments(id,board_id,actor_key,actor_name,body) SELECT ${randomUUID()}::uuid,id,${a.key},${a.username},${body} FROM boards WHERE id=${id}::uuid AND visibility='community' AND NOT hidden AND deleted_at IS NULL RETURNING id`;
    if(!rows.length)return json({error:'Board unavailable'},409);
+  }else if(d.op==='report_comment'){
+   const comment=typeof d.commentId==='string'?d.commentId:'',reason=typeof d.reason==='string'?d.reason.trim():'';
+   if(!UUID.test(comment)||!reason||reason.length>300)return json({error:'Enter a report reason of up to 300 characters'},400);
+   const rows=await q`UPDATE board_comments c SET reported_at=coalesce(c.reported_at,now()),report_reason=coalesce(c.report_reason,${reason}) FROM boards b
+   WHERE c.board_id=b.id AND b.id=${id}::uuid AND b.visibility='community' AND NOT b.hidden AND b.deleted_at IS NULL AND c.id=${comment}::uuid AND c.deleted_at IS NULL AND c.actor_key<>${a.key} RETURNING c.id`;
+   if(!rows.length)return json({error:'Comment unavailable'},404);
   }else if(d.op==='remove_comment'){
    const comment=typeof d.commentId==='string'?d.commentId:'';
    if(!UUID.test(comment))return json({error:'Invalid comment'},400);

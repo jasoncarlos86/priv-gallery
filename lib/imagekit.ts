@@ -71,7 +71,7 @@ class ImageKitClient {
     };
 
     for (let attempt = 0; ; attempt++) {
-      const r = await fetch(u, init);
+      const r = await fetch(u, { ...init, signal: AbortSignal.timeout(12000), redirect: 'error' });
       if ((r.status === 429 || r.status >= 500) && attempt < 2) {
         await pause(600 * (attempt + 1));
         continue;

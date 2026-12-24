@@ -8,6 +8,8 @@ import { mediaAccessFor } from '@/lib/media-access';
 import { actorFor, ensureBoardTables, ownerActive, boardSummary, ownedBoard, readBoardItems, assetDetails, boardMedia, usageFor, type Board, type Asset } from '@/lib/boards';
 import { validBoardMutation, UUID, FILE_ID, isVisibility, mayReadBoard, type BoardActor } from '@/lib/board-policy';
 import { takeRateLimit, limited } from '@/lib/rate-limit';
+import {literalLike} from '@/lib/media-organise';
+import {pool} from '@/lib/walk';
 import {parseBoardMove} from '@/lib/board-organise';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -38,8 +40,13 @@ export async function GET(req:NextRequest) {
     }
     if(mode==='uploads'){
       const ik=ikClient(); if(!ik)return fail('Media storage unavailable',503);
-      const rows=await q<Asset>`SELECT * FROM board_assets WHERE owner_key=${a.key} AND NOT hidden ORDER BY created_at DESC,file_id LIMIT 24 OFFSET ${skip}`;
-      const items=(await Promise.all(rows.map(async r=>{const f=await assetDetails(ik,r);return f?boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)):null}))).filter(Boolean);
+      const term=literalLike(p.get('q')||''),tag=str(p.get('tag'),40).toLowerCase(),kind=p.get('kind')||'all';
+      const rows=await q<Asset>`SELECT * FROM board_assets WHERE owner_key=${a.key} AND NOT hidden
+        AND (${kind==='all'} OR media=${kind}) AND (${tag==='' } OR tags @> ARRAY[${tag}]::text[])
+        AND (name ILIKE ${term} OR caption ILIKE ${term} OR array_to_string(tags,' ') ILIKE ${term}) ORDER BY created_at DESC,file_id LIMIT 24 OFFSET ${skip}`;
+      const out:(ReturnType<typeof boardMedia>&{tags:string[];caption:string}|null)[]=rows.map(()=>null);
+      await pool(rows.map((r,i)=>({r,i})),4,async({r,i})=>{const f=await assetDetails(ik,r);if(f)out[i]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),tags:r.tags??[],caption:r.caption??''};});
+      const items=out.filter(Boolean);
       return json({items,nextSkip:rows.length===24?skip+24:null,usage:await usageFor(a)});
     }
     if(id){

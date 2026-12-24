@@ -7,8 +7,9 @@ import {allFiles} from '@/lib/library';
 import {UUID,FILE_ID,validBoardMutation,isPersonalPath,PERSONAL_ROOT} from '@/lib/board-policy';
 import {logEvent} from '@/lib/log';
 import {clientIp} from '@/lib/ip';
-import {filesIn} from '@/lib/walk';
+import {filesIn,pool} from '@/lib/walk';
 import {canSee} from '@/lib/users';
+import {rootPlan} from '@/lib/media-organise';
 import {takeRateLimit,limited} from '@/lib/rate-limit';
 export const runtime='nodejs',dynamic='force-dynamic',maxDuration=60;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -34,7 +35,7 @@ export async function GET(req:NextRequest){
     if(!folder.startsWith('/')||isTrashPath(folder)||!canSee(v.folders,folder))return fail('Folder unavailable',403);
     const ik=ikClient();if(!ik)return fail('Storage unavailable',503);
     const page=await filesIn(ik,folder,{skip,limit:500});
-    const items=page.files.filter(f=>folderOf(f.filePath)===folder).map(f=>({fileId:f.fileId,path:f.filePath,name:f.name,size:f.size??null,private:f.isPrivateFile??null,plannedBasename:f.name}));
+    const items=page.files.filter(f=>folderOf(f.filePath)===folder).map(f=>({fileId:f.fileId,path:f.filePath,name:f.name,size:f.size??null,private:f.isPrivateFile??null,plannedBasename:f.name,proposedRootPath:rootPlan(f.fileId,f.name),logicalFolder:folder,rollbackPath:f.filePath}));
     return json({folder,skip,items,nextSkip:page.raw===500?skip+500:null,readOnly:true,note:'Page of provider inventory; does not authorise a move. Paths and IDs must remain stable until ACL and link migration is validated.'});
   }
   if(mode==='matches'){
@@ -70,6 +71,23 @@ export async function POST(req:NextRequest){
   const v=await getViewer(req);if(v?.role!=='admin')return fail('Forbidden',403);
   await ensureBoardTables();
   const b=await req.json() as Record<string,unknown>,id=String(b.id),file=String(b.fileId);
+  if(b.op==='validate_plan'){
+    const rate=await takeRateLimit('board-migration-validate',v.username,8,60);if(!rate.allowed)return limited(rate.retryAfter);
+    const input=b.items;
+    if(!Array.isArray(input)||!input.length||input.length>10)return fail('Validate 1–10 manifest entries at a time');
+    const parsed=input.map(x=>x&&typeof x==='object'?{fileId:x.fileId,path:x.path,proposedRootPath:x.proposedRootPath}:null);
+    if(parsed.some(x=>!x||typeof x.fileId!=='string'||!FILE_ID.test(x.fileId)||typeof x.path!=='string'||!x.path.startsWith('/')||isTrashPath(x.path)||typeof x.proposedRootPath!=='string'))return fail('Invalid manifest entry');
+    const ik=ikClient();if(!ik)return fail('Storage unavailable',503);
+    const results:{fileId:string;status:string;proposedRootPath:string}[]=[];
+    await pool(parsed,3,async e=>{
+      if(!e)return;
+      const f=await ikx(ik).getFileDetails(e.fileId).catch(()=>null) as IKFile|null;
+      if(!f||f.fileId!==e.fileId||f.filePath!==e.path||!canSee(v.folders,folderOf(f.filePath))){results.push({fileId:e.fileId,status:'changed-or-unavailable',proposedRootPath:e.proposedRootPath});return;}
+      const expected=rootPlan(f.fileId,f.name);
+      results.push({fileId:e.fileId,status:expected===e.proposedRootPath?'source-verified':'plan-mismatch',proposedRootPath:expected});
+    });
+    return json({results,readOnly:true,note:'Source identity only. Target conflicts, folder ACL remapping, shares and rollback are not certified. No moves authorised.'});
+  }
   if(b.op==='repair_quota'){
     const owner=String(b.ownerKey||'');if(!/^(u:[0-9]+|a:[^\s]{1,100})$/.test(owner))return fail('Invalid account');
     // Increase-only: a concurrent reservation cannot be lost and unresolved sessions still count.

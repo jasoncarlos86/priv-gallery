@@ -6,7 +6,7 @@ export const MAX_VERIFY_BYTES = 32 * 1024 * 1024;
 
 /** Never infer byte identity from a perceptual hash or sampled video bytes. */
 export async function digestOriginal(ik: ImageKit, file: IKFile): Promise<string> {
-  const res = await fetch(signedUrl(ik, file.filePath, [{ original: 'true' }]), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  const res = await fetch(signedUrl(ik, file.filePath, [{ original: 'true' }]), { cache: 'no-store', signal: AbortSignal.timeout(12000), redirect: 'error' });
   if (!res.ok || !res.body) throw new Error('Could not read original file');
   const reader = res.body.getReader();
   const hash = createHash('sha256');

@@ -9,6 +9,7 @@ import {pool} from '@/lib/walk';
 import {mayContribute} from '@/lib/social-policy';
 import {forYou} from '@/lib/recommend';
 import {lockedIdsFor} from '@/lib/filelocks';
+import {literalLike} from '@/lib/media-organise';
 import {mediaAccessFor} from '@/lib/media-access';
 export const runtime='nodejs',dynamic='force-dynamic',maxDuration=60;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -25,7 +26,7 @@ export async function GET(req:NextRequest){
   const a=actorFor(v);if(!a.writable)return fail('Member access required',403);
   await ensureBoardTables();
   const rate=await takeRateLimit('social-read',a.key,90,60);if(!rate.allowed)return limited(rate.retryAfter);
-  const p=req.nextUrl.searchParams,mode=p.get('mode')||'discover',skip=Math.max(0,Math.min(10000,parseInt(p.get('skip')||'0',10)||0)),term='%'+str(p.get('q'))+'%';
+  const p=req.nextUrl.searchParams,mode=p.get('mode')||'discover',skip=Math.max(0,Math.min(10000,parseInt(p.get('skip')||'0',10)||0)),term=literalLike(p.get('q')||'');
   if(mode==='targets'){
     const rows=await q<Board>`SELECT b.* FROM boards b WHERE NOT b.hidden AND b.deleted_at IS NULL AND (b.owner_key=${a.key} OR (b.visibility='shared' AND EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.member_key=${a.key} AND m.editor))) ORDER BY b.updated_at DESC LIMIT 200`;
     const visible=(await Promise.all(rows.map(async b=>b.owner_key===a.key||await ownerActive(b)?b:null))).filter((b):b is Board=>!!b);
@@ -46,8 +47,9 @@ export async function GET(req:NextRequest){
   // A direct owner publication is required. Select one source per asset to avoid repetitive pins.
   // SQL filters inactive registered owners before pagination; environment admins are checked below.
   const pageSize=mode==='foryou'?12:24;
+  const tag=str(p.get('tag'),40).toLowerCase();
   const kind=p.get('kind')==='video'?'video':p.get('kind')==='image'?'image':'all';
-  const legacyWork=mode==='foryou'?(async()=>{
+  const legacyWork=mode==='foryou'&&!tag?(async()=>{
     const locked=await lockedIdsFor(v);
     const picks=(await forYou(ik,v.username,v.folders??null,kind,locked,'board-discovery')).filter(p=>p.file.name.toLowerCase().includes(str(req.nextUrl.searchParams.get('q')).toLowerCase()));
     const access=await mediaAccessFor(v,ik);
@@ -57,16 +59,18 @@ export async function GET(req:NextRequest){
     return {items:result.filter(Boolean),more:skip+pageSize<picks.length};
   })().catch(e=>{console.error('[legacy discovery]',e);return {items:[],more:false};}):Promise.resolve({items:[],more:false});
   const rows=await q<Published>`
-   WITH candidates AS (
+   WITH interests AS (SELECT DISTINCT unnest(tags) AS tag FROM (SELECT tags FROM board_assets WHERE owner_key=${a.key} AND NOT hidden ORDER BY created_at DESC,file_id LIMIT 200) mine), candidates AS (
       SELECT DISTINCT ON (a.file_id) a.*, b.id::text AS origin,b.name AS board_name,
         EXISTS(SELECT 1 FROM board_follows f WHERE f.follower_key=${a.key} AND (f.target_key=a.owner_key OR f.target_key='b:'||b.id::text)) AS followed,
-        EXISTS(SELECT 1 FROM board_items si JOIN boards sb ON sb.id=si.board_id WHERE si.file_id=a.file_id AND sb.owner_key=${a.key} AND sb.deleted_at IS NULL AND NOT sb.hidden) AS saved
+        EXISTS(SELECT 1 FROM board_items si JOIN boards sb ON sb.id=si.board_id WHERE si.file_id=a.file_id AND sb.owner_key=${a.key} AND sb.deleted_at IS NULL AND NOT sb.hidden) AS saved,
+        (SELECT count(*) FROM interests t WHERE t.tag=ANY(a.tags)) AS interest_matches
       FROM board_assets a JOIN board_items i ON i.file_id=a.file_id AND i.source='personal' AND i.origin_board_id IS NULL
       JOIN boards b ON b.id=i.board_id AND b.owner_key=a.owner_key
       WHERE a.audience='community' AND NOT a.hidden AND b.visibility='community' AND NOT b.hidden AND b.deleted_at IS NULL
         AND (a.owner_key LIKE 'a:%' OR EXISTS(SELECT 1 FROM gallery_users u WHERE 'u:'||u.id::text=a.owner_key AND u.status='active' AND NOT u.restricted AND (u.expires_at IS NULL OR u.expires_at>now())))
         AND (${kind==='all'} OR a.media=${kind})
-        AND (a.name ILIKE ${term} OR b.name ILIKE ${term} OR b.description ILIKE ${term} OR a.owner_name ILIKE ${term})
+        AND (${tag===''} OR a.tags @> ARRAY[${tag}]::text[])
+        AND (a.name ILIKE ${term} OR b.name ILIKE ${term} OR b.description ILIKE ${term} OR a.owner_name ILIKE ${term} OR a.caption ILIKE ${term} OR array_to_string(a.tags,' ') ILIKE ${term})
       ORDER BY a.file_id,followed DESC,i.added_at DESC,b.id
    ), ranked AS (
      SELECT *,row_number() OVER(PARTITION BY owner_key ORDER BY followed DESC,saved ASC,created_at DESC,file_id) AS creator_rank,
@@ -74,14 +78,14 @@ export async function GET(req:NextRequest){
      FROM candidates WHERE (${mode!=='following'} OR followed)
    ) SELECT * FROM ranked
    ORDER BY CASE WHEN ${mode==='foryou'} THEN
-     (CASE WHEN followed THEN 0 ELSE 3 END)+(CASE WHEN saved THEN 5 ELSE 0 END)+least(creator_rank,100)*2+least(visual_rank-1,100)*8
+     (CASE WHEN followed THEN 0 ELSE 3 END)+(CASE WHEN saved THEN 5 ELSE 0 END)+least(creator_rank,100)*2+least(visual_rank-1,100)*8-least(interest_matches,4)*2
      ELSE 0 END,created_at DESC,file_id LIMIT ${pageSize} OFFSET ${skip}`;
   const items:(Record<string,unknown>|null)[]=rows.map(()=>null);
   await pool(rows.map((r,i)=>({r,i})),4,async({r,i})=>{
     // Revalidate publication and provider state before signing a delivery URL.
     const original=await publishedAsset(r.file_id,r.origin);if(!original)return;
     const f=await assetDetails(ik,original);if(!f)return;
-    items[i]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),originBoard:r.origin,creator:r.owner_name,boardName:r.board_name,reason:r.followed?'From a member or board you follow':r.saved?'Previously saved':'Community discovery'};
+    items[i]={...boardMedia(ik,f,r.name,'personal',r.audience,Number(r.size)),tags:original.tags??[],caption:original.caption??'',originBoard:r.origin,creator:r.owner_name,boardName:r.board_name,reason:r.followed?'From a member or board you follow':r.saved?'Previously saved':'Community discovery'};
   });
   const legacy=await legacyWork;
   const community=items.filter(Boolean),mixed:unknown[]=[];
