@@ -5,7 +5,7 @@ import { ikClient, mediaOf, folderOf } from '@/lib/imagekit';
 import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
 import { ensureEmbedTable, currentModel, decodeQuery } from '@/lib/embeds';
-import { lockShaper } from '@/lib/filelocks';
+import { lockShaper, lockedIdsFor } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,6 +47,7 @@ export async function GET(req: NextRequest) {
 
     const best = Number(rows[0].sim);
     const folders = v.folders ?? null;
+    const locked = await lockedIdsFor(v); // what a locked picture shows is secret too
     const vinfo = await versionInfo();
     const byId = new Map((await allFiles(ik)).map(f => [f.fileId, f]));
     const hits = rows
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
       .map(r => byId.get(r.file_id))
       .filter((f): f is NonNullable<typeof f> =>
         !!f && (mediaOf(f) === 'image' || mediaOf(f) === 'video') &&
-        !vinfo.hidden.has(f.fileId) && canSee(folders, folderOf(f.filePath))
+        !vinfo.hidden.has(f.fileId) && !locked.has(f.fileId) && canSee(folders, folderOf(f.filePath))
       );
 
     if (sp.get('count') === '1') return NextResponse.json({ total: hits.length }, noStore);

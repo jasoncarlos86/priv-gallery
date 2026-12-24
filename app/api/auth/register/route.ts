@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { q } from '@/lib/db';
 import { isEnvAdmin } from '@/lib/users';
 import { hashPassword } from '@/lib/hash';
-import { createSession, COOKIE, cookieOptions } from '@/lib/auth';
+import { startSession, COOKIE, cookieOptions } from '@/lib/auth';
 import { ensureAccountTables, passwordProblem } from '@/lib/account';
 import { signupSettings, ensureSignupSchema } from '@/lib/settings';
 import { clientIp } from '@/lib/ip';
@@ -79,7 +79,7 @@ export async function POST(req: Request) {
     // with guest folders to see, they go straight in; otherwise they wait for approval
     if (sg.guestFolders.length) {
       const res = NextResponse.json({ ok: true, guest: true }, noStore);
-      res.cookies.set(COOKIE, await createSession({ u: username, r: 'user', id: row.id, v: row.session_version }), cookieOptions);
+      res.cookies.set(COOKIE, await startSession({ u: username, r: 'user', id: row.id, v: row.session_version }), cookieOptions);
       return res;
     }
     return NextResponse.json({ ok: true, guest: false }, noStore);

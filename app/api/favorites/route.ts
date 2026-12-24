@@ -1,3 +1,4 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -106,6 +107,8 @@ export async function POST(req: NextRequest) {
     if (!v) return fail('unauthorized', 401);
     if (!process.env.DATABASE_URL) return fail('Collections need the database', 500);
     await ensureSchema();
+    const quota = await takeRateLimit('favorites-write', v.username, 120, 60);
+    if (!quota.allowed) return limited(quota.retryAfter);
     const owner = v.username;
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;

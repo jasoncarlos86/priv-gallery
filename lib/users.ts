@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { isPersonalPath } from './board-policy';
 import { COOKIE, readSession } from './auth';
@@ -85,6 +86,13 @@ export const findEnvAdmin = (name: string) => envUsers().find(u => u.username ==
 export const isEnvAdmin = (name: string) =>
   envUsers().some(u => u.username.toLowerCase() === name.toLowerCase());
 
+/** Ties an admin session to the password it was made with (never the hash itself). */
+export function adminKey(name: string): string | null {
+  const a = findEnvAdmin(name);
+  if (!a || !a.hash) return null;
+  return createHmac('sha256', process.env.SESSION_SECRET || '').update(`admin:${a.username}:${a.salt}:${a.hash}`).digest('hex').slice(0, 32);
+}
+
 /* ---------- expiry: applied lazily whenever a user is touched ---------- */
 export async function settle(row: UserRow): Promise<UserRow | null> {
   if (!row.expires_at || new Date(row.expires_at).getTime() > Date.now()) return row;
@@ -126,7 +134,9 @@ export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   if (!s) return null;
 
   if (s.r === 'admin') {
-    return isEnvAdmin(s.u)
+    // a session made with an older admin password is no longer good
+    const key = adminKey(s.u);
+    return key && s.k === key
       ? { username: s.u, role: 'admin', restricted: false, folders: null, baseFolders: null, lockedOut: [], waiting: [] }
       : null;
   }

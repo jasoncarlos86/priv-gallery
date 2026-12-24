@@ -1,3 +1,4 @@
+import { purgeTrashed } from '@/lib/trash';
 import { NextResponse, type NextRequest } from 'next/server';
 import type ImageKit from 'imagekit';
 import { q, ensureSchema } from '@/lib/db';
@@ -40,18 +41,7 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
   );
 }
 
-async function purgeOne(ik: ImageKit, row: TrashRow): Promise<void> {
-  const x = ikx(ik);
-  try {
-    await x.deleteFolder(`${TRASH}/${row.file_id}/`);
-  } catch (e1) {
-    try { await x.deleteFile(row.file_id); }
-    catch { throw new Error(errMsg(e1)); }
-  }
-  await q`DELETE FROM trash WHERE file_id = ${row.file_id}`;
-  await q`DELETE FROM fav_items WHERE file_id = ${row.file_id}`; // gone for good: drop it from collections
-  try { await q`DELETE FROM file_tags WHERE file_id = ${row.file_id}`; } catch { /* no tags table yet */ }
-}
+const purgeOne = (ik: ImageKit, row: TrashRow) => purgeTrashed(ik, row.file_id);
 
 async function restoreOne(ik: ImageKit, row: TrashRow): Promise<void> {
   const x = ikx(ik);

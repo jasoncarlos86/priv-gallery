@@ -1,8 +1,9 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
 import { mediaAccessFor } from '@/lib/media-access';
-import { mediaOf, errMsg } from '@/lib/imagekit';
+import { mediaOf } from '@/lib/imagekit';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
 import { notifyComment, adminNames } from '@/lib/notify';
 import { logEvent } from '@/lib/log';
@@ -81,6 +82,8 @@ export async function POST(req: NextRequest) {
     if (!v) return fail('unauthorized', 401);
     if (!process.env.DATABASE_URL) return fail('Needs the database', 500);
     await ensureEngageTables();
+    const quota = await takeRateLimit('engage-write', v.username, 60, 60);
+    if (!quota.allowed) return limited(quota.retryAfter);
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const op = String(body?.op ?? '');
@@ -193,6 +196,6 @@ export async function POST(req: NextRequest) {
     return fail('Unknown operation');
   } catch (e) {
     console.error('[engage post]', e);
-    return fail(errMsg(e), 500);
+    return fail('Could not save that — try again', 500);
   }
 }

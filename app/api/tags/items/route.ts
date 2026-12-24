@@ -5,7 +5,7 @@ import { ikClient, urlsFor, folderOf, isTrashPath, dim, type Media } from '@/lib
 import { ensureTagTables } from '@/lib/tags';
 import { ensureArchiveTables } from '@/lib/archive';
 import { versionInfo } from '@/lib/versions';
-import { lockShaper } from '@/lib/filelocks';
+import { lockShaper, lockedIdsFor } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,9 +44,10 @@ export async function GET(req: NextRequest) {
        LIMIT 5000`;
 
     const folders = v.folders ?? null;
+    const locked = await lockedIdsFor(v); // a tag would give away what a locked file shows
     const vinfo = await versionInfo();
     const visible = rows.filter(r =>
-      !isTrashPath(r.file_path) && canSee(folders, folderOf(r.file_path)) && !vinfo.hidden.has(r.file_id)
+      !isTrashPath(r.file_path) && canSee(folders, folderOf(r.file_path)) && !vinfo.hidden.has(r.file_id) && !locked.has(r.file_id)
     );
 
     if (sp.get('count') === '1') return NextResponse.json({ total: visible.length }, noStore);

@@ -1,7 +1,8 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer, canSee, type UserRow, type Viewer } from '@/lib/users';
-import { COOKIE, createSession, cookieOptions } from '@/lib/auth';
+import { COOKIE, cookieOptions, readSession, createSession, startSession, signedInRecently } from '@/lib/auth';
 import { hashPassword, checkPassword } from '@/lib/hash';
 import {
   ensureAccountTables, passwordProblem, questionsProblem, normAnswer, NAG_DAYS, type QA
@@ -69,9 +70,11 @@ async function loadRow(id: number): Promise<Row | null> {
 }
 
 /** A fresh cookie for this device after the session version moved on. */
-async function withNewSession(body: unknown, username: string, id: number, v: number) {
+async function withNewSession(body: unknown, username: string, id: number, v: number, signedInAt?: number) {
   const res = NextResponse.json(body, noStore);
-  res.cookies.set(COOKIE, await createSession({ u: username, r: 'user', id, v }), cookieOptions);
+  res.cookies.set(COOKIE, signedInAt === undefined
+    ? await startSession({ u: username, r: 'user', id, v })
+    : await createSession({ u: username, r: 'user', id, v, a: signedInAt }), cookieOptions);
   return res;
 }
 
@@ -107,6 +110,7 @@ export async function GET(req: NextRequest) {
       passwordSetAt: iso(row.password_set_at),
       sqSetAt: iso(row.sq_set_at),
       questions: qs.map(x => x.question),
+      needsCurrent: !!row.password_set_at || !signedInRecently(await readSession(req.cookies.get(COOKIE)?.value)),
       welcomeSeen: !!row.welcome_seen_at,
       showNag,
       justApproved: row.status === 'active' && !!row.approved_at && !row.approved_seen_at
@@ -132,10 +136,14 @@ export async function POST(req: NextRequest) {
     const op = String(body?.op ?? '');
     const ip = clientIp(req);
 
-    // once someone has set their own password, changes need it; before that, being signed in is enough
-    const needsCurrent = !!row.password_set_at;
+    // changes need the current password, except right after signing in with the one the admin gave
+    const needsCurrent = !!row.password_set_at || !signedInRecently(await readSession(req.cookies.get(COOKIE)?.value));
+    if (op === 'password' || op === 'questions') {
+      const quota = await takeRateLimit('account-security', String(row.id), 8, 15 * 60);
+      if (!quota.allowed) return limited(quota.retryAfter);
+    }
     const currentOk = async () =>
-      checkPassword(String(body?.current ?? ''), row.salt, row.hash);
+      checkPassword(String(body?.current ?? '').slice(0, 1024), row.salt, row.hash);
 
     if (op === 'welcome_seen') {
       await q`UPDATE gallery_users SET welcome_seen_at = now() WHERE id = ${row.id}`;
@@ -157,7 +165,7 @@ export async function POST(req: NextRequest) {
       const next = String(body?.next ?? '');
       const problem = passwordProblem(next, row.username);
       if (problem) return fail(problem);
-      if (needsCurrent && !(await currentOk())) return fail('Your current password is wrong', 403);
+      if (needsCurrent && !(await currentOk())) return fail(body?.current ? 'Your current password is wrong' : 'Type your current password to change this', 403);
       if (await checkPassword(next, row.salt, row.hash)) return fail('That is already your password');
 
       const { salt, hash } = await hashPassword(next);
@@ -179,7 +187,7 @@ export async function POST(req: NextRequest) {
         }));
       const problem = questionsProblem(items);
       if (problem) return fail(problem);
-      if (needsCurrent && !(await currentOk())) return fail('Your current password is wrong', 403);
+      if (needsCurrent && !(await currentOk())) return fail(body?.current ? 'Your current password is wrong' : 'Type your current password to change this', 403);
 
       const hashed = await Promise.all(items.map(it => hashPassword(normAnswer(it.answer))));
       await q`DELETE FROM security_answers WHERE user_id = ${row.id}`;
@@ -198,7 +206,9 @@ export async function POST(req: NextRequest) {
         UPDATE gallery_users SET session_version = session_version + 1 WHERE id = ${row.id}
         RETURNING session_version`;
       await logEvent({ actor: row.username, action: 'sessions_signout_others', ip });
-      return withNewSession({ ok: true }, row.username, row.id, u.session_version);
+      // no password was typed here, so this doesn't count as signing in again
+      const now = await readSession(req.cookies.get(COOKIE)?.value);
+      return withNewSession({ ok: true }, row.username, row.id, u.session_version, now?.a ?? 0);
     }
 
     return fail('Unknown operation');

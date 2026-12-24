@@ -49,3 +49,23 @@ export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): 
   await invalidateCounts();
   return d;
 }
+
+export const TRASH_DAYS = 30;
+
+/** Delete one trashed file for good, with everything that pointed at it. */
+export async function purgeTrashed(ik: ImageKit, fileId: string): Promise<void> {
+  const x = ikx(ik);
+  try {
+    await x.deleteFolder(`${TRASH}/${fileId}/`);
+  } catch (first) {
+    try { await x.deleteFile(fileId); }
+    catch (second) {
+      // already gone at ImageKit: just tidy our side
+      if ((second as { status?: number }).status !== 404) throw first;
+    }
+  }
+  await q`DELETE FROM trash WHERE file_id = ${fileId}`;
+  await q`DELETE FROM fav_items WHERE file_id = ${fileId}`;
+  await q`DELETE FROM file_tags WHERE file_id = ${fileId}`.catch(() => []);
+  await q`DELETE FROM image_embeds WHERE file_id = ${fileId}`.catch(() => []);
+}

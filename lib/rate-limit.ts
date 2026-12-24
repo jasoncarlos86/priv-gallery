@@ -46,3 +46,14 @@ export function limited(retryAfter: number): Response {
   return Response.json({ error: 'Too many requests. Please try again shortly.' },
     { status: 429, headers: { 'Retry-After': String(retryAfter), 'Cache-Control': 'no-store' } });
 }
+
+/** Per-instance fallback for the moments the database can't be reached. */
+const local = new Map<string, { start: number; hits: number }>();
+export function takeLocalLimit(key: string, max: number, seconds: number, now = Date.now()) {
+  const { start, retryAfter } = rateWindow(now, seconds);
+  const cur = local.get(key);
+  const hits = cur && cur.start === start ? cur.hits + 1 : 1;
+  local.set(key, { start, hits });
+  if (local.size > 5000) for (const [k, v] of local) if (v.start !== start) local.delete(k);
+  return { allowed: hits <= max, retryAfter };
+}

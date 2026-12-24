@@ -260,9 +260,9 @@ export function urlsFor(ik: ImageKit, filePath: string, media: Media) {
     // videos use our own JPG thumbnail; if it isn't made yet the gallery falls back to the video itself
     thumb:
       media === 'image'
-        ? signedUrl(ik, filePath, [{ width: '320', quality: '55' }])
+        ? signedUrl(ik, filePath, [{ width: '480', quality: '65' }])
         : media === 'video'
-          ? signedUrl(ik, posterPath(filePath), [{ width: '320', quality: '60' }])
+          ? signedUrl(ik, posterPath(filePath), [{ width: '480', quality: '65' }])
           : '',
     view:
       media === 'image'

@@ -1,3 +1,4 @@
+import { isUnder } from '@/lib/access-policy';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest) {
 
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const folder = cleanPath(String(body?.folder ?? ''));
-    if (folder && (!folder.startsWith(root) || isTrashPath(folder))) return fail('Bad folder');
+    if (folder && (!isUnder(folder, root) || isTrashPath(folder))) return fail('Bad folder');
 
     if (op === 'done') {
       const renamed = Math.max(0, Number(body?.renamed) || 0);
@@ -109,6 +110,7 @@ export async function POST(req: NextRequest) {
             const dir = folderOf(f.filePath);
             const newPath = dir === '/' ? `/${name}` : `${dir}/${name}`;
             await q`UPDATE fav_items SET file_name = ${name}, file_path = ${newPath} WHERE file_id = ${f.fileId}`;
+            await q`UPDATE file_tags SET file_name = ${name}, file_path = ${newPath} WHERE file_id = ${f.fileId}`.catch(() => []);
             await q`UPDATE reports   SET file_name = ${name}, file_path = ${newPath} WHERE file_id = ${f.fileId}`;
           }
         } catch (e) {

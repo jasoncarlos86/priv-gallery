@@ -1,3 +1,4 @@
+import { isUnder } from '@/lib/access-policy';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
     const op = String(body?.op ?? '');
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const path = cleanPath(String(body?.path ?? ''));
-    if (!path || !path.startsWith(root) || isTrashPath(path)) return fail('Bad folder');
+    if (!path || !isUnder(path, root) || isTrashPath(path)) return fail('Bad folder');
     const name = path.split('/').pop() || path;
 
     if (op === 'set') {

@@ -1,3 +1,4 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
@@ -189,6 +190,8 @@ export async function POST(req: NextRequest) {
     if (!v) return fail('unauthorized', 401);
     if (!process.env.DATABASE_URL) return NextResponse.json({ since: new Date().toISOString() }, noStore);
     await ensureSeenTable();
+    const quota = await takeRateLimit('seen-write', v.username, 60, 60);
+    if (!quota.allowed) return limited(quota.retryAfter);
 
     const body = (await req.json().catch(() => null)) as { op?: unknown; ids?: unknown } | null;
 

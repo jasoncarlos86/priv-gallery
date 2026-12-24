@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
+import { takeRateLimit } from '@/lib/rate-limit';
 import { getViewer, canSee } from '@/lib/users';
 import { cleanPath } from '@/lib/imagekit';
 import { ensureLockTables, codeMatches, MAX_FAILS, FAIL_WINDOW_MIN } from '@/lib/locks';
@@ -39,6 +40,10 @@ export async function POST(req: NextRequest) {
     if ((recent?.n ?? 0) >= MAX_FAILS) {
       return fail(`Too many wrong codes — try again in ${FAIL_WINDOW_MIN} minutes`, 429);
     }
+
+    // one atomic counter: guesses sent at the same moment all count
+    const quota = await takeRateLimit('folder-code', `${v.username}|${path}`, MAX_FAILS, FAIL_WINDOW_MIN * 60);
+    if (!quota.allowed) return fail(`Too many tries — try again in ${Math.ceil(quota.retryAfter / 60)} minutes`, 429);
 
     const ok = codeMatches(code, lock.salt, lock.hash);
     await q`INSERT INTO lock_attempts (username, path, ok) VALUES (${v.username}, ${path}, ${ok})`;

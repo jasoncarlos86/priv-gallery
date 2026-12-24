@@ -148,7 +148,7 @@ export async function GET(req: NextRequest) {
         const media = mediaOf(file);
         if (media !== 'image' && media !== 'video') return;
         const currentPath = media === 'video' ? posterPath(file.filePath) : file.filePath;
-        safeCovers.set(path, signedUrl(ik, currentPath, [{ width: '120', height: '120', focus: 'auto' }]));
+        safeCovers.set(path, signedUrl(ik, currentPath, [{ width: '320', height: '380', focus: 'auto', quality: '70' }]));
       });
 
       const out = list.map((f, i) => ({

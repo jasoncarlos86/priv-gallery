@@ -25,6 +25,8 @@ async function load(token: string): Promise<ShareRow | null> {
 
 /** Public: what state is this link in? (Never the file itself — that needs a tap.) */
 export async function GET(req: NextRequest, ctx: Ctx) {
+  const quota = await takeRateLimit('share-state', clientIp(req), 120, 60).catch(() => ({ allowed: true, retryAfter: 0 }));
+  if (!quota.allowed) return limited(quota.retryAfter);
   const { token } = await ctx.params;
   const r = await load(token).catch(() => null);
 

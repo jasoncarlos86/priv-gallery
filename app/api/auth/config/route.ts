@@ -12,6 +12,9 @@ export const dynamic = 'force-dynamic';
 
 /** Public: whether people can sign up, and the pictures the admin chose for the sign-in page. */
 export async function GET() {
+  // only when nobody at all could sign in yet: tell the person setting it up what is missing (names, never values)
+  const setup = ['SESSION_SECRET', 'USERS'].filter(k => !process.env[k]?.trim());
+  if (setup.length) return NextResponse.json({ signups: false, photos: [], setup }, { headers: { 'Cache-Control': 'no-store' } });
   try {
     const sg = await signupSettings();
     let photos: string[] = [];
@@ -36,7 +39,7 @@ export async function GET() {
           if (!file || file.fileId !== row.file_id || mediaOf(file) !== 'image' || !sharePathAllowed(file, paths, false)) return;
           results[row.file_id] = ik.url({
             path: file.filePath, signed: true, expireSeconds: 300,
-            transformation: [{ width: '240', quality: '55', ...(blur ? { blur: '25' } : {}) }]
+            transformation: [{ width: '360', quality: '60', ...(blur ? { blur: '25' } : {}) }]
           });
         });
         photos = rows.map(row => results[row.file_id]).filter(Boolean);

@@ -1,3 +1,4 @@
+import { isUnder } from '@/lib/access-policy';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -16,7 +17,7 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 function folderOk(raw: unknown): string | null {
   const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
   const f = cleanPath(String(raw ?? ''));
-  return f && f.startsWith(root) && f !== root && !isTrashPath(f) ? f : null;
+  return f && isUnder(f, root) && f !== root && !isTrashPath(f) ? f : null;
 }
 
 /** ?folder= → that folder's groups with how many files each. */

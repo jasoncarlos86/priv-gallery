@@ -53,7 +53,7 @@ test('tile server markup has a full-size native activation button without depend
     assert.match(html, /class="tile-activate"/);
     assert.match(html, /position:absolute;inset:0;z-index:1;width:100%;height:100%/);
     assert.match(html, /aria-label="Sample image"/);
-    assert.match(html, /class="tile-fav"/);
+    assert.match(html, /aria-label="Add to Favourites"/);
     assert.match(html, /<\/button>.*<button/s);
   } finally {
     if (old) require.extensions['.css']=old; else delete require.extensions['.css'];

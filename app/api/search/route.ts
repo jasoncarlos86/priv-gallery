@@ -3,7 +3,7 @@ import { getViewer, canSee } from '@/lib/users';
 import { ikClient, mediaOf, folderOf } from '@/lib/imagekit';
 import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
-import { lockShaper } from '@/lib/filelocks';
+import { lockShaper, lockedIdsFor } from '@/lib/filelocks';
 import { promptsMap } from '@/lib/inbox';
 
 export const runtime = 'nodejs';
@@ -38,7 +38,10 @@ export async function GET(req: NextRequest) {
       isAdmin ? promptsMap().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>())
     ]);
 
+    // a locked file's name is secret, so it must not be findable by it
+    const locked = await lockedIdsFor(v);
     const hits = files.filter(f => {
+      if (locked.has(f.fileId)) return false;
       if (vinfo.hidden.has(f.fileId)) return false;
       if (!canSee(folders, folderOf(f.filePath))) return false;
       if (kind !== 'all' && mediaOf(f) !== kind) return false;

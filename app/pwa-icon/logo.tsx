@@ -1,68 +1,9 @@
-/** The app icon, drawn with plain shapes so it renders anywhere ImageResponse runs. */
+/** The app icon: the same mark as in the app (components/Mark.tsx), on a full square so phones can round it. */
 export function Logo({ size }: { size: number }) {
-  const s = (f: number) => Math.round(size * f);
-  return (
-    <div
-      style={{
-        width: size,
-        height: size,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'linear-gradient(135deg, #1f6feb 0%, #a371f7 100%)'
-      }}
-    >
-      {/* picture frame */}
-      <div
-        style={{
-          width: s(0.56),
-          height: s(0.44),
-          border: `${Math.max(3, s(0.035))}px solid #ffffff`,
-          borderRadius: s(0.07),
-          display: 'flex',
-          position: 'relative',
-          overflow: 'hidden'
-        }}
-      >
-        {/* sun */}
-        <div
-          style={{
-            position: 'absolute',
-            top: s(0.06),
-            right: s(0.08),
-            width: s(0.09),
-            height: s(0.09),
-            borderRadius: '50%',
-            background: '#ffffff',
-            display: 'flex'
-          }}
-        />
-        {/* hills */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: -s(0.14),
-            left: -s(0.04),
-            width: s(0.36),
-            height: s(0.3),
-            borderRadius: '50%',
-            background: '#ffffff',
-            display: 'flex'
-          }}
-        />
-        <div
-          style={{
-            position: 'absolute',
-            bottom: -s(0.18),
-            right: -s(0.08),
-            width: s(0.36),
-            height: s(0.3),
-            borderRadius: '50%',
-            background: '#ffffffcc',
-            display: 'flex'
-          }}
-        />
-      </div>
-    </div>
-  );
+  const blades = [0, 60, 120, 180, 240, 300]
+    .map(a => `<path d="M20 11.4 25 20" transform="rotate(${a} 20 20)"/>`).join('');
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#d2233a"/>` +
+    `<g fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"><circle cx="20" cy="20" r="9"/>${blades}</g></svg>`;
+  return <img width={size} height={size} alt="" src={`data:image/svg+xml;base64,${btoa(svg)}`} />;
 }

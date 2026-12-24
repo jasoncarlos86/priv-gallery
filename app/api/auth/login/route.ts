@@ -1,9 +1,9 @@
-import { takeRateLimit, limited } from '@/lib/rate-limit';
+import { takeRateLimit, takeLocalLimit, limited } from '@/lib/rate-limit';
 import { NextResponse } from 'next/server';
-import { createSession, COOKIE, cookieOptions, type Session } from '@/lib/auth';
+import { startSession, COOKIE, cookieOptions, type Session } from '@/lib/auth';
 import { checkPassword } from '@/lib/hash';
 import { q, ensureSchema } from '@/lib/db';
-import { findEnvAdmin, settle, type UserRow } from '@/lib/users';
+import { findEnvAdmin, adminKey, settle, type UserRow } from '@/lib/users';
 import { clientIp } from '@/lib/ip';
 import { logEvent } from '@/lib/log';
 import { signupSettings } from '@/lib/settings';
@@ -19,7 +19,7 @@ const bad = () => NextResponse.json({ error: 'Wrong username or password' }, { s
 
 async function withSession(s: Session) {
   const res = NextResponse.json({ ok: true }, { headers: noStore });
-  res.cookies.set(COOKIE, await createSession(s), cookieOptions);
+  res.cookies.set(COOKIE, await startSession(s), cookieOptions);
   return res;
 }
 
@@ -88,9 +88,15 @@ export async function POST(req: Request) {
   try {
     const quota = await takeRateLimit('login', ip, 60, 15 * 60);
     if (!quota.allowed) return limited(quota.retryAfter);
+    // counted before the password is checked, so guesses sent at the same moment can't slip past
+    const pair = await takeRateLimit('login-pair', `${key}|${ip}`, 12, LOCK_MINUTES * 60);
+    if (!pair.allowed) return limited(pair.retryAfter);
   } catch (e) {
     console.warn('[login quota unavailable]', e);
     if (!findEnvAdmin(username)) return NextResponse.json({ error: 'Sign-in temporarily unavailable' }, { status: 503, headers: noStore });
+    // the admin can still get in while the database is down, but guesses stay limited
+    const local = takeLocalLimit(`login|${ip}`, 8, LOCK_MINUTES * 60);
+    if (!local.allowed) return limited(local.retryAfter);
   }
   // check the lock before doing any expensive hashing
   const lock = await lockState(key, ip);
@@ -114,7 +120,7 @@ export async function POST(req: Request) {
       if (!(await checkPassword(password, admin.salt, admin.hash))) return fail();
       await record(key, ip, true);
       await logEvent({ actor: admin.username, action: 'login', ip, detail: 'admin' });
-      return withSession({ u: admin.username, r: 'admin' });
+      return withSession({ u: admin.username, r: 'admin', k: adminKey(admin.username) ?? undefined });
     }
 
     // 2. regular users, from the database

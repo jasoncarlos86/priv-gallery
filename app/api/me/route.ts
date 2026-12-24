@@ -1,4 +1,5 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse, after, type NextRequest } from 'next/server';
+import { maybeCaretake } from '@/lib/caretaker';
 import { getViewer } from '@/lib/users';
 import { touchDevice } from '@/lib/devices';
 
@@ -22,6 +23,8 @@ export async function GET(req: NextRequest) {
 
     // never let device bookkeeping break the access check
     try { await touchDevice(req, res, v.username); } catch (e) { console.warn('[device]', e); }
+    // nightly job missed? this visit starts it, after the answer has been sent
+    after(() => maybeCaretake().catch(e => console.warn('[caretaker]', e)));
     return res;
   } catch (e) {
     console.error('[me]', e);

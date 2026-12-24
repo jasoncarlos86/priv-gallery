@@ -5,7 +5,7 @@ import { ikClient, mediaOf, folderOf } from '@/lib/imagekit';
 import { allFiles, toItem } from '@/lib/library';
 import { versionInfo } from '@/lib/versions';
 import { ensureEmbedTable, currentModel } from '@/lib/embeds';
-import { lockShaper } from '@/lib/filelocks';
+import { lockShaper, lockedIdsFor } from '@/lib/filelocks';
 import { mediaAccessFor } from '@/lib/media-access';
 
 export const runtime = 'nodejs';
@@ -48,13 +48,14 @@ export async function GET(req: NextRequest) {
     }
 
     const folders = v.folders ?? null;
+    const locked = await lockedIdsFor(v); // what a locked picture shows is secret too
     const vinfo = await versionInfo();
     const byId = new Map((await allFiles(ik)).map(f => [f.fileId, f]));
     const hits = rows
       .map(r => ({ f: byId.get(r.file_id), sim: Number(r.sim) }))
       .filter((h): h is { f: NonNullable<typeof h.f>; sim: number } =>
         !!h.f && h.sim >= MIN_ALIKE && (mediaOf(h.f) === 'image' || mediaOf(h.f) === 'video') &&
-        !vinfo.hidden.has(h.f.fileId) && canSee(folders, folderOf(h.f.filePath))
+        !vinfo.hidden.has(h.f.fileId) && !locked.has(h.f.fileId) && canSee(folders, folderOf(h.f.filePath))
       );
 
     if (sp.get('count') === '1') return NextResponse.json({ total: hits.length }, noStore);

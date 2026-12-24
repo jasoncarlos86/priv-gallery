@@ -1,3 +1,4 @@
+import { takeRateLimit } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -47,6 +48,8 @@ export async function POST(req: NextRequest) {
     if (!process.env.DATABASE_URL) return ok();
     await ensureTrackingTables();
 
+    const quota = await takeRateLimit('track', v.username, 40, 60);
+    if (!quota.allowed) return ok(); // quietly dropped
     const body = (await req.json().catch(() => null)) as
       { op?: unknown; ids?: unknown; items?: unknown; info?: unknown } | null;
     const device = deviceIdOf(req);

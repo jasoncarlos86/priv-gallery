@@ -7,10 +7,12 @@ The admin uploads and organises media; invited users browse only what they're al
 ## Features
 
 **Browsing**
-- Folder cards with covers, masonry or grid layout, month headings, infinite scroll
-- Lightbox with swipe and keyboard, slideshow, versions, comments with replies and @mentions
-- Favourites and private collections, likes and "not for me"
-- "New since your last visit", a notification bell, and a short intro tour
+- A pin wall that opens on "For you", with a folder shelf, pins, grid or list, and infinite scroll
+- Press a picture and keep going: "More like this" under every picture, with a trail back
+- Today's reel: ten pictures you haven't opened yet, new each day
+- One-press Save to the last board you used, boards you can keep private or share, favourites
+- Light, dark or automatic theme
+- A guided tour that lights up one part at a time, for the gallery, boards and admin. Replay it from the ? button
 
 **Finding things**
 - Search by name and folder
@@ -31,6 +33,7 @@ The admin uploads and organises media; invited users browse only what they're al
 - Dashboard, users, activity log, reports
 - Upload, move, rename, trash and archive; duplicate finder and nightly auto-clean
 - Video thumbnails generated in the browser
+- Self-care: a nightly clean-up that also runs on the next visit if a night is missed (Settings, System health)
 - JSON backups
 
 ## Stack
@@ -118,7 +121,13 @@ vercel.json         cron schedule
 
 ## Security
 
-Sessions are signed JWTs in httpOnly cookies; failed sign-ins, lock codes and security answers are rate-limited; all media links are signed and expire. If you find a security issue, please report it privately rather than opening a public issue.
+- Sessions are signed JWTs in httpOnly cookies. They end after 180 days, and an admin's end as soon as the admin password in `USERS` changes.
+- `middleware.ts` requires a session for every page and API that isn't public, refuses writes from other sites, and gives each page a one-time script key (Content Security Policy).
+- Sign-ins, lock codes, security answers, account changes and share links are limited with atomic counters, so parallel guesses don't get extra tries.
+- Changing a password needs the current one, except in the first 15 minutes after signing in with one the admin gave.
+- All media links are signed and expire.
+
+ If you find a security issue, please report it privately rather than opening a public issue.
 
 ## Documentation
 

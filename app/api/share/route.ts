@@ -1,3 +1,4 @@
+import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest) {
     if (!v) return fail('unauthorized', 401);
     if (v.restricted) return fail('View-only accounts can’t share', 403);
     if (!process.env.DATABASE_URL) return fail('Sharing needs the database', 500);
+    const quota = await takeRateLimit('share-create', v.username, 20, 600);
+    if (!quota.allowed) return limited(quota.retryAfter);
 
     const body = (await req.json().catch(() => null)) as { fileId?: unknown; mode?: unknown } | null;
     const fileId = String(body?.fileId ?? '');

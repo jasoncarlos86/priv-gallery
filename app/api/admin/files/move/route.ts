@@ -1,3 +1,4 @@
+import { isUnder } from '@/lib/access-policy';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => null)) as { ids?: unknown; to?: unknown } | null;
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const to = cleanPath(String(body?.to ?? ''));
-    if (!to || !to.startsWith(root) || isTrashPath(to) || !isValidFolderPath(to)) {
+    if (!to || !isUnder(to, root) || isTrashPath(to) || !isValidFolderPath(to)) {
       return fail('Pick a folder with a plain name (letters, numbers, "-" and "_")');
     }
     const ids = [...new Set((Array.isArray(body?.ids) ? body!.ids : [])

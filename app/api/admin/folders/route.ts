@@ -1,3 +1,7 @@
+import { ensureGroupTables } from '@/lib/groups';
+import { ensureArchiveTables } from '@/lib/archive';
+import { signupSettings, setSetting } from '@/lib/settings';
+import { isUnder } from '@/lib/access-policy';
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, parseFolders } from '@/lib/users';
@@ -86,7 +90,7 @@ export async function POST(req: NextRequest) {
       const name = String(body?.name ?? '').trim();
       if (!isValidFolderName(name)) return fail('Folder names may only use letters, numbers, "-" and "_"');
       const parent = cleanPath(String(body?.parent ?? '')) || root;
-      if (parent && (!parent.startsWith(root) || isTrashPath(parent))) return fail('Bad parent folder');
+      if (parent && (!isUnder(parent, root) || isTrashPath(parent))) return fail('Bad parent folder');
       const path = `${parent}/${name}`;
       if (isTrashPath(path)) return fail('That name is reserved');
       await x.createFolder({ folderName: name, parentFolderPath: parent || '/' });
@@ -98,7 +102,7 @@ export async function POST(req: NextRequest) {
 
     /* ---- rename (start / step / finish) ---- */
     const from = cleanPath(String(body?.from ?? ''));
-    if (!from || !from.startsWith(root) || isTrashPath(from)) return fail('Bad folder');
+    if (!from || !isUnder(from, root) || isTrashPath(from)) return fail('Bad folder');
 
     const toName = String(body?.to ?? '').trim();
     if (!isValidFolderName(toName)) return fail('New name may only use letters, numbers, "-" and "_"');
@@ -111,6 +115,23 @@ export async function POST(req: NextRequest) {
       const subs = (await ik.listFiles({ path: from, type: 'folder', limit: 5 } as never)) as unknown as IKFile[];
       if (subs.some(s => s.type === 'folder')) {
         return fail('This folder has subfolders. Move them out in ImageKit first, then rename.');
+      }
+      // Protect the new folder BEFORE anything moves into it. Moving takes several requests and can be
+      // interrupted; without this, a locked folder's files sat in an open one until the last step.
+      if (process.env.DATABASE_URL) {
+        await ensureLockTables();
+        await q`
+          INSERT INTO folder_locks (path, salt, hash, created_by, created_at, changed_at)
+          SELECT ${toPath}, salt, hash, created_by, created_at, changed_at FROM folder_locks WHERE path = ${from}
+          ON CONFLICT (path) DO NOTHING`;
+        await q`
+          INSERT INTO folder_grants (path, username, via, granted_by, at)
+          SELECT ${toPath}, username, via, granted_by, at FROM folder_grants WHERE path = ${from}
+          ON CONFLICT (path, username) DO NOTHING`;
+        await q`
+          INSERT INTO folder_schedules (path, opens_at, hidden, created_by, created_at)
+          SELECT ${toPath}, opens_at, hidden, created_by, created_at FROM folder_schedules WHERE path = ${from}
+          ON CONFLICT (path) DO UPDATE SET opens_at = greatest(folder_schedules.opens_at, EXCLUDED.opens_at)`;
       }
       await x.createFolder({ folderName: toName, parentFolderPath: parent || '/' }).catch(() => {});
       return NextResponse.json({ ok: true, to: toPath }, noStore);
@@ -160,9 +181,19 @@ export async function POST(req: NextRequest) {
            WHERE starts_with(file_path, ${from + '/'}::text)`;
         // locks, schedules and tags follow the new name
         await ensureLockTables();
-        await q`UPDATE folder_locks SET path = ${toPath} WHERE path = ${from}`;
-        await q`UPDATE folder_grants SET path = ${toPath} WHERE path = ${from}`;
-        await q`UPDATE folder_schedules SET path = ${toPath} WHERE path = ${from}`;
+        await q`DELETE FROM folder_locks WHERE path = ${from}`;      // copied to the new name at the start
+        await q`DELETE FROM folder_grants WHERE path = ${from}`;
+        await q`DELETE FROM folder_schedules WHERE path = ${from}`;
+        // groups, covers, archived files and guest folders follow the new name too
+        await ensureGroupTables();
+        await q`UPDATE file_groups SET folder = ${toPath} WHERE rtrim(folder, '/') = ${from}`;
+        await ensureArchiveTables();
+        await q`UPDATE archive SET original_path = ${toPath} WHERE original_path = ${from}`;
+        await q`DELETE FROM folder_covers WHERE path = ${from}`.catch(() => []);
+        const sg = await signupSettings();
+        if (sg.guestFolders.includes(from)) {
+          await setSetting('signups', { ...sg, guestFolders: sg.guestFolders.map(p => (p === from ? toPath : p)) });
+        }
         await ensureTagTables();
         await q`
           UPDATE file_tags
