@@ -4,22 +4,25 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^0.10.4",
     "@imagekit/nodejs": "^7.15.0",
+    "@neondatabase/serverless": "^0.10.4",
     "jose": "^5.9.6",
+    "lucide-react": "^0.468.0",
     "next": "^15.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "lucide-react": "^0.468.0",
     "sharp": "^0.33.5"
   },
   "devDependencies": {
     "@types/node": "^20.17.6",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.2"
   }
 }
