@@ -1,36 +1,21 @@
-/* Admin stats drawer in the lightbox (shares the drawer frame with comments). */
-.fs-body {
-  flex: 1; overflow-y: auto; overscroll-behavior: contain;
-  padding: 12px; display: grid; gap: 16px; align-content: start; font-size: 13px;
-}
-.fs-file { display: grid; gap: 3px; }
-.fs-file b { word-break: break-all; }
-.fs-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.fs-num { display: grid; gap: 1px; padding: 8px; background: #1e1e1e; border-radius: 9px; }
-.fs-num .k { display: flex; gap: 5px; align-items: center; font-size: 11px; opacity: .65; }
-.fs-num .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.fs-num .s { font-size: 10px; opacity: .5; }
-.fs-num.warn .v { color: #ff9b93; }
-.fs-sec h4 {
-  display: flex; gap: 6px; align-items: center;
-  margin: 0 0 6px; font-size: 12px; font-weight: 600; opacity: .75;
-}
-.fs-bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; }
-.fs-bars i { flex: 1; min-height: 2px; background: #1f6feb; border-radius: 2px 2px 0 0; }
-.fs-bars i.z { background: #ffffff14; }
-.fs-axis { display: flex; justify-content: space-between; font-size: 10px; opacity: .45; margin-top: 3px; }
-.fs-people { display: grid; gap: 4px; }
-.fs-person {
-  display: flex; gap: 8px; align-items: center; padding: 5px 8px;
-  background: #1a1a1a; border-radius: 7px; color: inherit; text-decoration: none;
-}
-.fs-person:hover { background: #242424; }
-.fs-person .n { margin-left: auto; font-size: 11px; opacity: .6; white-space: nowrap; }
-.fs-av {
-  flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
-  display: grid; place-items: center; color: #fff; font: 700 10px system-ui;
-  background: linear-gradient(135deg, #1f6feb, #a371f7);
-}
-.fs-empty { font-size: 12px; opacity: .5; }
-.fs-rep { padding: 6px 8px; background: #1a1a1a; border-radius: 7px; display: grid; gap: 2px; }
-.fs-rep b { color: #e3b341; font-weight: 600; }
+/* Admin: who saw this file. */
+.fs-body { display: grid; gap: 20px; align-content: start; font-size: 15px; }
+.fs-file { display: none; }
+.fs-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fs-num { display: grid; gap: 1px; padding: 12px; background: var(--muted); border-radius: 16px; }
+.fs-num .k { display: flex; gap: 5px; align-items: center; color: var(--muted-foreground); font-size: 13px; }
+.fs-num .v { font: 700 24px var(--display); font-variant-numeric: tabular-nums; }
+.fs-num .s { color: var(--muted-foreground); font-size: 12px; }
+.fs-num.warn .v { color: var(--destructive); }
+.fs-sec h4 { display: flex; gap: 7px; align-items: center; margin: 0 0 8px; font-size: 16px; }
+.fs-bars { display: flex; align-items: flex-end; gap: 3px; height: 60px; }
+.fs-bars i { flex: 1; min-height: 3px; background: var(--lens); border-radius: 3px 3px 0 0; }
+.fs-bars i.z { background: var(--secondary); }
+.fs-axis { display: flex; justify-content: space-between; color: var(--muted-foreground); font-size: 12px; margin-top: 4px; }
+.fs-people { display: grid; gap: 2px; }
+.fs-person { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 14px; text-decoration: none; }
+.fs-person:hover { background: var(--secondary); }
+.fs-person .n { margin-left: auto; color: var(--muted-foreground); font-size: 13px; white-space: nowrap; }
+.fs-empty { color: var(--muted-foreground); font-size: 14px; }
+.fs-rep { padding: 10px 12px; background: var(--gold-soft); border-radius: 14px; display: grid; gap: 2px; }
+.fs-rep b { color: var(--gold); }

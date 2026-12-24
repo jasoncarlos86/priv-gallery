@@ -3,22 +3,12 @@
 import { useEffect, useState } from 'react';
 import { Clock, FileImage, FileVideo, FileAudio, File } from 'lucide-react';
 import { useParams } from 'next/navigation';
+import Mark from '../../components/Mark';
+import ThemeSwitch from '../../components/ThemeSwitch';
+import './share.css';
 
 type State = 'loading' | 'ready' | 'mine' | 'used' | 'expired' | 'revoked' | 'missing' | 'open' | 'error';
 type Opened = { url: string; media: string; name: string | null; expiresAt: string };
-
-const wrap: React.CSSProperties = {
-  minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 16,
-  background: 'radial-gradient(ellipse at top, #26344d, #101216 60%)', color: '#eee', fontFamily: 'system-ui'
-};
-const card: React.CSSProperties = {
-  width: 'min(420px, 100%)', padding: '36px 26px', borderRadius: 18, textAlign: 'center',
-  background: '#191e27', border: '1px solid #ffffff1f', boxShadow: '0 20px 60px #000a'
-};
-const btn: React.CSSProperties = {
-  marginTop: 16, padding: '12px 22px', borderRadius: 12, border: 0, background: '#a8baff',
-  color: '#15203e', font: '600 15px system-ui', cursor: 'pointer'
-};
 
 const GONE: Record<string, { title: string; text: string }> = {
   used: { title: 'This link has already been used', text: 'It could only be opened once.' },
@@ -106,25 +96,25 @@ export default function SharedPage() {
 
   if (state === 'open' && opened) {
     return (
-      <main style={{ ...wrap, alignContent: 'center', gap: 12 }}>
-        <div style={{ maxWidth: '100%', display: 'grid', placeItems: 'center' }}>
+      <main className="shared open">
+        <div className="shared-media">
           {opened.media === 'image' && (
-            <img src={opened.url} alt={opened.name || "Shared picture"} referrerPolicy="no-referrer" style={{ maxWidth: 'min(1100px, 100%)', maxHeight: '82dvh', borderRadius: 12 }} />
+            <img src={opened.url} alt={opened.name || "Shared picture"} referrerPolicy="no-referrer" />
           )}
           {opened.media === 'video' && (
             <video
               src={opened.url} controls autoPlay playsInline
-              style={{ maxWidth: 'min(1100px, 100%)', maxHeight: '82dvh', borderRadius: 12 }}
+             
             />
           )}
           {opened.media === 'audio' && (
             <audio src={opened.url} controls autoPlay />
           )}
           {opened.media === 'other' && (
-            <a rel="noreferrer" href={opened.url} style={{ color: '#8ab4f8' }}>Open the file</a>
+            <a rel="noreferrer" href={opened.url} className="btn">Open the file</a>
           )}
         </div>
-        <p style={{ margin: 0, fontSize: 13, color: '#999', textAlign: 'center' }}>
+        <p className="shared-time"><Clock size={17} aria-hidden /> 
           {timeUp ? 'This link has expired.' : `This link stops working in ${left(opened.expiresAt, now)}`}
         </p>
       </main>
@@ -132,27 +122,29 @@ export default function SharedPage() {
   }
 
   return (
-    <main style={wrap}>
-      <div style={card}>
-        {state === 'loading' && <p style={{ margin: 0, color: '#999' }}>Loading…</p>}
+    <main className="shared">
+      <div className="shared-theme"><ThemeSwitch /></div>
+      <div className="shared-card">
+        <Mark size={40} />
+        {state === 'loading' && <p>Loading…</p>}
 
         {(state === 'ready' || state === 'mine') && (
           <>
-            <MediaIcon size={44} color="#a8baff" strokeWidth={1.5} aria-hidden />
-            <h1 style={{ fontSize: 20, margin: '12px 0 6px' }}>{what} was shared with you</h1>
-            <p style={{ margin: 0, color: '#aaa', fontSize: 14 }}>
+            <span className="shared-ico"><MediaIcon size={34} aria-hidden /></span>
+            <h1>{what} was shared with you</h1>
+            <p>
               {state === 'mine' ? 'You opened this already — you can look again until it expires.' : mode === 'open' ? 'Anyone with this link can view it until it expires.' : 'It can be opened once, on this device.'}
             </p>
-            <button style={btn} onClick={() => void open()} disabled={busy}>{busy ? 'Opening…' : 'Tap to view'}</button>
-            {expiresAt && <p style={{ margin: '14px 0 0', color: '#aab4c5', fontSize: 12 }}>Expires in {left(expiresAt, now)}</p>}
+            <button className="btn btn-primary" onClick={() => void open()} disabled={busy}>{busy ? 'Opening…' : 'Open it'}</button>
+            {expiresAt && <p className="shared-time"><Clock size={16} aria-hidden /> Expires in {left(expiresAt, now)}</p>}
           </>
         )}
 
         {GONE[state] && (
           <>
-            <Clock size={40} color="#a8baff" strokeWidth={1.5} aria-hidden />
-            <h1 style={{ fontSize: 20, margin: '12px 0 6px' }}>{GONE[state].title}</h1>
-            <p style={{ margin: 0, color: '#aaa', fontSize: 14 }}>{GONE[state].text}</p>
+            <span className="shared-ico gone"><Clock size={34} aria-hidden /></span>
+            <h1>{GONE[state].title}</h1>
+            <p>{GONE[state].text}</p>
           </>
         )}
       </div>

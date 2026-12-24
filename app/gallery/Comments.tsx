@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { X, Send, Trash2, Ban, MessageCircle, Reply, CornerDownRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { X, Send, Trash2, Ban, Reply, CornerDownRight } from 'lucide-react';
 import './comments.css';
 
 export type C = {
@@ -57,25 +57,13 @@ function Body({ text }: { text: string }) {
   );
 }
 
-/** The side panel's top part, shared by the panel and its loading state. */
-export function CommentsHead({ count, onClose }: { count?: number; onClose: () => void }) {
-  return (
-    <div className="cmts-head">
-      <MessageCircle size={16} /> Comments {!!count && <span className="muted">{count}</span>}
-      <button className="x" onClick={onClose} aria-label="Close comments"><X size={16} /></button>
-    </div>
-  );
-}
-
-export default function Comments({ fileId, comments, muted, canModerate, onChange, onClose, top }: {
+export default function Comments({ fileId, comments, muted, canModerate, onChange, title = true }: {
   fileId: string;
   comments: C[];
   muted: boolean;
   canModerate: boolean;
   onChange: (list: C[]) => void;
-  onClose: () => void;
-  /** Shown under the heading, above the comments (the admin's prompt box). */
-  top?: ReactNode;
+  title?: boolean;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -199,14 +187,12 @@ export default function Comments({ fileId, comments, muted, canModerate, onChang
   );
 
   return (
-    <div className="cmts" onClick={e => e.stopPropagation()}>
-      <CommentsHead count={comments.length} onClose={onClose} />
-
-      {top && <div className="cmts-top">{top}</div>}
+    <div className="cmts">
+      {title && <h3 className="cmts-head">{comments.length ? `${comments.length} comment${comments.length === 1 ? '' : 's'}` : 'Comments'}</h3>}
 
       <div className="cmts-list" ref={listRef}>
         {threads.length === 0 ? (
-          <p className="cmts-empty">No comments yet{muted ? '.' : ' — be the first.'}</p>
+          <p className="cmts-empty">{muted ? 'No comments yet.' : 'What do you see? Leave the first comment.'}</p>
         ) : (
           threads.map(t => [row(t.root, false), ...t.replies.map(r => row(r, true))])
         )}
@@ -243,7 +229,7 @@ export default function Comments({ fileId, comments, muted, canModerate, onChang
               ref={boxRef}
               value={text}
               onChange={e => onType(e.target.value)}
-              placeholder={replyTo ? 'Write a reply…' : 'Add a comment… type @ to mention'}
+              placeholder={replyTo ? 'Write a reply…' : 'Add a comment'}
               rows={1}
               onKeyDown={e => {
                 e.stopPropagation(); // keep arrows, F, P and Esc from steering the viewer
@@ -254,7 +240,7 @@ export default function Comments({ fileId, comments, muted, canModerate, onChang
                   if (e.key === 'Escape') { setSuggest(null); return; }
                 }
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
-                if (e.key === 'Escape') { if (replyTo) setReplyTo(null); else onClose(); }
+                if (e.key === 'Escape') { if (replyTo) setReplyTo(null); else boxRef.current?.blur(); }
               }}
             />
             <button className="send" onClick={() => void send()} disabled={busy || !text.trim()} aria-label="Send">

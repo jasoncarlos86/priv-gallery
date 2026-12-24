@@ -81,7 +81,7 @@ export default function PostersPanel() {
         <button className="btn" disabled={running || loading} onClick={() => void refresh()}>Refresh</button>
       </div>
 
-      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+      <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         ImageKit won't make video thumbnails on this plan, so your browser makes them: it reads the start of each
         video and saves a frame as a small picture. New uploads get one automatically. Keep this tab open while it runs.
       </p>

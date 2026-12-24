@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, KeyRound, ShieldQuestion, MonitorSmartphone, Compass } from 'lucide-react';
-import '../../features.css';
+import { KeyRound, ShieldQuestion, MonitorSmartphone, Route, SunMoon, ShieldCheck } from 'lucide-react';
+import Rail from '../../components/Rail';
+import { ThemePicker } from '../../components/ThemeSwitch';
+import './profile.css';
 import { SecurityFields, emptyQA, qaItems, qaProblem, QUESTIONS, CUSTOM, type QAState } from '../SecurityFields';
 
 type Acc = {
@@ -16,6 +18,8 @@ type Acc = {
   sqSetAt?: string | null;
   questions?: string[];
   signups?: boolean;
+  /** The server wants the current password before any change. */
+  needsCurrent?: boolean;
 };
 
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -30,11 +34,6 @@ async function post(body: Record<string, unknown>) {
   if (!r.ok) throw new Error((d as { error?: string }).error || `Could not save (${r.status})`);
   return d;
 }
-
-const card: React.CSSProperties = {
-  border: '1px solid #ffffff1a', borderRadius: 14, background: '#151515', padding: 16, display: 'grid', gap: 10
-};
-const head: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, margin: 0, fontSize: 16 };
 
 export default function ProfilePage() {
   const [acc, setAcc] = useState<Acc | null>(null);
@@ -53,55 +52,65 @@ export default function ProfilePage() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <main className="wrap" style={{ maxWidth: 640 }}>
-      <div className="top">
-        <Link href="/gallery" className="btn btn-ic"><ArrowLeft size={15} /> Gallery</Link>
-        <h1 style={{ marginLeft: 6 }}>Your account</h1>
-      </div>
+    <div className="with-rail">
+    <Rail spot="profile" onTour={() => { window.location.href = '/gallery?tour=1'; }} />
+    <main className="you">
+      <header className="you-head">
+        <span className="profile-face">{(acc?.username?.[0] ?? '').toUpperCase()}</span>
+        <div>
+          <h1>{acc?.username ?? 'Your account'}</h1>
+          {acc?.role === 'user' && <p className="muted">
+            Member since {day(acc.createdAt)}
+            {acc.expiresAt ? ` · access until ${day(acc.expiresAt)}` : ''}
+            {acc.restricted ? ' · can look, not save' : ''}
+          </p>}
+          {acc?.role === 'admin' && <p className="muted">You run this gallery</p>}
+        </div>
+      </header>
 
       {err && <p className="gm-err">{err}</p>}
       {!acc ? <p className="muted">Loading…</p> : acc.role === 'admin' ? (
-        <div style={card}>
-          <p style={{ margin: 0 }}>
-            You’re signed in as the admin <b>{acc.username}</b>. The admin password lives in the Vercel settings
-            (the <code>USERS</code> value), so it isn’t changed here.
-          </p>
+        <div className="you-grid">
+          <section className="you-card">
+            <h2><ShieldCheck size={21} /> Admin password</h2>
+            <p className="muted">It lives in Vercel, in the <code>USERS</code> value, so it can’t be changed or stolen from here. Changing it there signs out every admin session.</p>
+            <div><Link className="btn" href="/admin">Open admin</Link></div>
+          </section>
+          <Look />
         </div>
       ) : (
-        <div style={{ display: 'grid', gap: 14 }}>
-          <div style={card}>
-            <h2 style={head}>{acc.username}</h2>
-            <span className="muted">
-              Member since {day(acc.createdAt)}
-              {acc.expiresAt ? ` · access until ${day(acc.expiresAt)}` : ''}
-              {acc.restricted ? ' · view-only' : ''}
-            </span>
-          </div>
-
+        <div className="you-grid">
           <PasswordCard acc={acc} onDone={load} />
           {acc.signups && <QuestionsCard acc={acc} onDone={load} />}
 
-          <div style={card}>
-            <h2 style={head}><MonitorSmartphone size={17} /> Other devices</h2>
-            <span className="muted">Signed in somewhere you don’t use any more? This signs out every other device. This one stays signed in.</span>
+          <section className="you-card">
+            <h2><MonitorSmartphone size={21} /> Other devices</h2>
+            <p className="muted">Signed in on a phone or computer you don’t use any more? This signs out all of them except this one.</p>
             <SignOutOthers />
-          </div>
-
-          <div style={card}>
-            <h2 style={head}><Compass size={17} /> The tour</h2>
-            <span className="muted">See the one-minute introduction to the gallery again.</span>
-            <div>
-              <button
-                className="btn"
-                onClick={() => { try { localStorage.removeItem('g.tour.v1'); } catch {} window.location.href = '/gallery'; }}
-              >
-                Show the tour again
-              </button>
-            </div>
-          </div>
+          </section>
+          <Look />
         </div>
       )}
     </main>
+    </div>
+  );
+}
+
+/** Light, dark or automatic, and the way back to the tour. */
+function Look() {
+  return (
+    <>
+      <section className="you-card">
+        <h2><SunMoon size={21} /> Light table or darkroom</h2>
+        <p className="muted">Auto follows your device.</p>
+        <div><ThemePicker /></div>
+      </section>
+      <section className="you-card">
+        <h2><Route size={21} /> The tour</h2>
+        <p className="muted">Two minutes, and you get to try things.</p>
+        <div><a className="btn" href="/gallery?tour=1">Show me around again</a></div>
+      </section>
+    </>
   );
 }
 
@@ -112,7 +121,7 @@ function PasswordCard({ acc, onDone }: { acc: Acc; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
-  const needsCurrent = !!acc.passwordSetAt;
+  const needsCurrent = acc.needsCurrent ?? !!acc.passwordSetAt;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -133,25 +142,25 @@ function PasswordCard({ acc, onDone }: { acc: Acc; onDone: () => void }) {
   }
 
   return (
-    <form style={card} onSubmit={save}>
-      <h2 style={head}><KeyRound size={17} /> Password</h2>
+    <form className="you-card" onSubmit={save}>
+      <h2><KeyRound size={21} /> Password</h2>
       <span className="muted">
         {acc.passwordSetAt ? `You set your own password on ${day(acc.passwordSetAt)}.` : 'You’re still using the password you were given.'}
       </span>
       {needsCurrent && (
-        <div className="field" style={{ margin: 0 }}>
-          <label>Current password</label>
+        <label className="field">
+          <span>Current password</span>
           <input type="password" value={cur} onChange={e => setCur(e.target.value)} autoComplete="current-password" disabled={busy} />
-        </div>
+        </label>
       )}
-      <div className="field" style={{ margin: 0 }}>
-        <label>New password</label>
+      <label className="field">
+        <span>New password</span>
         <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" disabled={busy} />
-      </div>
-      <div className="field" style={{ margin: 0 }}>
-        <label>Type it again</label>
+      </label>
+      <label className="field">
+        <span>Type it again</span>
         <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" disabled={busy} />
-      </div>
+      </label>
       {err && <p className="gm-err" style={{ margin: 0 }}>{err}</p>}
       {ok && <p className="okmsg" style={{ margin: 0 }}>{ok}</p>}
       <div><button className="btn btn-primary" disabled={busy || !pw || (needsCurrent && !cur)}>{busy ? 'Saving…' : 'Change password'}</button></div>
@@ -172,7 +181,7 @@ function QuestionsCard({ acc, onDone }: { acc: Acc; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
-  const needsCurrent = !!acc.passwordSetAt;
+  const needsCurrent = acc.needsCurrent ?? !!acc.passwordSetAt;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -195,12 +204,12 @@ function QuestionsCard({ acc, onDone }: { acc: Acc; onDone: () => void }) {
   }
 
   return (
-    <form style={card} onSubmit={save}>
-      <h2 style={head}><ShieldQuestion size={17} /> Security questions</h2>
+    <form className="you-card" onSubmit={save}>
+      <h2><ShieldQuestion size={21} /> Security questions</h2>
       {acc.sqSetAt && !editing ? (
         <>
           <span className="muted">Set on {day(acc.sqSetAt)}. Your answers are stored so that nobody can read them — not even the admin.</span>
-          <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4, fontSize: 14 }}>
+          <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4, fontSize: 15 }}>
             {acc.questions?.map(qn => <li key={qn}>{qn}</li>)}
           </ol>
           {ok && <p className="okmsg" style={{ margin: 0 }}>{ok}</p>}
@@ -211,10 +220,10 @@ function QuestionsCard({ acc, onDone }: { acc: Acc; onDone: () => void }) {
           <span className="muted">If you forget your password, answering these lets you choose a new one yourself.</span>
           <SecurityFields value={qa} onChange={setQa} disabled={busy} />
           {needsCurrent && (
-            <div className="field" style={{ margin: 0 }}>
-              <label>Your current password</label>
+            <label className="field">
+              <span>Your current password</span>
               <input type="password" value={cur} onChange={e => setCur(e.target.value)} autoComplete="current-password" disabled={busy} />
-            </div>
+            </label>
           )}
           {err && <p className="gm-err" style={{ margin: 0 }}>{err}</p>}
           <div style={{ display: 'flex', gap: 8 }}>

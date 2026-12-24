@@ -66,7 +66,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
         <button className="btn" onClick={() => void refresh()}>Refresh</button>
       </div>
 
-      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+      <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         <b>Lock</b> a folder with a code, or <b>Schedule</b> it to open on its own at a set time.
         <b> Fix file names</b> cleans names or renames files camera-style.
       </p>

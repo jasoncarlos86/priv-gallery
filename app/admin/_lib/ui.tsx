@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Play } from 'lucide-react';
+import { FileText, Music, Play } from 'lucide-react';
 
 export type Media = 'image' | 'video' | 'audio' | 'other';
 export type Folder = { name: string; path: string };
@@ -99,7 +99,7 @@ export function MiniThumb({ media, thumb, view }: { media: Media; thumb: string;
   if (media === 'audio' || media === 'other' || (!thumb && media !== 'video')) {
     return (
       <div className={`ph${media === 'audio' ? ' ph-audio' : ''}`}>
-        <span className="ph-ico">{media === 'audio' ? '♪' : '📄'}</span>
+        <span className="ph-ico">{media === 'audio' ? <Music size={24} /> : <FileText size={24} />}</span>
       </div>
     );
   }
@@ -115,19 +115,16 @@ export function FileTile({ f, badge, title }: { f: FileInfo; badge?: string; tit
   if (!f) {
     return (
       <div className="bp-tile" title="Deleted or in trash" style={{ cursor: 'default' }}>
-        <span className="muted" style={{ fontSize: 10 }}>gone</span>
+        <span className="muted" style={{ fontSize: 13 }}>gone</span>
       </div>
     );
   }
   return (
     <a className="bp-tile" href={f.view} target="_blank" rel="noopener noreferrer" title={title || `${f.name} · ${f.folder}`}>
-      {f.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span className="muted" style={{ fontSize: 10 }}>{f.media}</span>}
+      {f.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span className="muted" style={{ fontSize: 13 }}>{f.media}</span>}
       {f.media === 'video' && <span className="bp-play"><Play size={12} fill="currentColor" /></span>}
       {badge && (
-        <span style={{
-          position: 'absolute', left: 4, bottom: 4, background: '#000c', color: '#fff',
-          borderRadius: 4, padding: '1px 5px', font: '700 10px system-ui'
-        }}>{badge}</span>
+        <span className="bp-badge">{badge}</span>
       )}
     </a>
   );

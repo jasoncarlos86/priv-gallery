@@ -120,7 +120,7 @@ export default function UsersPage() {
                     <Link href={profile} style={{ color: 'inherit', textDecoration: 'none' }}>{u.username}</Link>
                     <span className={`pill pill-${u.status}`}>{u.status === 'active' ? 'Active' : u.status === 'pending' ? 'Pending' : 'Suspended'}</span>
                     {u.restricted && <span className="pill pill-vo">View-only</span>}
-                    {risk && <span className="pill" style={{ background: '#da363326', color: '#ff9b93' }}>possible sharing</span>}
+                    {risk && <span className="pill" style={{ background: 'var(--destructive-soft)', color: 'var(--destructive)' }}>possible sharing</span>}
                   </div>
                   <div className="umeta">
                     {u.status === 'active'

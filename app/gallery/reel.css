@@ -1,0 +1,26 @@
+/* Today's reel: always a dark room, whatever the theme. */
+.reel {
+  --secondary: rgb(255 255 255 / .16); --hover: rgb(255 255 255 / .28); --foreground: #fff; --popover: #1f1718; --muted-foreground: #d9cfcd;
+  position: fixed; inset: 0; z-index: 1050; overflow: hidden; background: #0f0a0b; color: #fff; display: grid; place-items: center; outline: 0; animation: fade .25s;
+}
+.reel-glow { position: absolute; inset: -12%; width: 124%; height: 124%; max-width: none; object-fit: cover; filter: blur(60px) saturate(1.3) brightness(.45); animation: fade 1s; }
+.reel-pic { position: relative; max-width: min(1100px, calc(100vw - 32px)); max-height: calc(100dvh - 196px); border-radius: 24px; object-fit: contain; animation: rise .5s var(--ease); box-shadow: 0 30px 80px -20px #000; user-select: none; }
+.reel-bars { position: absolute; z-index: 3; top: calc(14px + env(safe-area-inset-top)); left: 16px; right: 16px; display: flex; gap: 5px; }
+.reel-bars i { flex: 1; height: 4px; border-radius: 2px; background: rgb(255 255 255 / .28); overflow: hidden; }
+.reel-bars i.done { background: #fff; }
+.reel-bars b { display: block; height: 100%; background: #fff; transform-origin: 0 0; animation: reel-run linear both; }
+@keyframes reel-run { from { transform: scaleX(0); } }
+.reel-x { position: absolute; z-index: 3; top: calc(28px + env(safe-area-inset-top)); right: 14px; }
+.reel-tap { position: absolute; z-index: 1; top: 80px; bottom: 100px; width: 50%; border: 0; background: transparent; touch-action: manipulation; -webkit-touch-callout: none; }
+.reel-tap.l { left: 0; cursor: w-resize; }
+.reel-tap.r { right: 0; cursor: e-resize; }
+.reel-foot { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 18px 16px calc(20px + env(safe-area-inset-bottom)); }
+.reel-foot > div { display: grid; margin-right: auto; min-width: 0; }
+.reel-foot b { font: 700 20px/1.2 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reel-foot small { color: #d9cfcd; font-size: 14px; }
+.reel .red { color: #ff645b; }
+.reel-end { position: relative; z-index: 2; text-align: center; padding: 24px; max-width: 460px; }
+.reel-end h2 { font-size: 36px; margin: 0 0 8px; }
+.reel-end p { margin: 0 0 22px; color: #d9cfcd; }
+.reel-end > div:last-child { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .reel-bars b { animation-duration: 5s !important; } }

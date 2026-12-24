@@ -1,12 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import '../features.css';
-import './gallery-head.css';
-import './groups.css';
-import './viewbars.css';
 import './gallery-refresh.css';
+import './groups.css';
 import { ArrowUp, Images, SearchX, RefreshCw } from 'lucide-react';
+import Rail from '../components/Rail';
+import Tour from '../components/Tour';
+import { galleryTour } from './tourSteps';
+import SearchBox from './SearchBox';
+import Reel from './Reel';
+import { boardPost } from './boards/client';
+import { lastBoard, setLastBoard, type LastBoard } from './lastBoard';
 import {
   type Item, type VItem, type Folder, type Collection, type Tag, type Kind, type Sort, type View, type Density,
   NEW, STALE_MS, KIND_KEYS, SORT_KEYS, NOUN,
@@ -16,7 +20,6 @@ import Tile from './Tile';
 import Lightbox from './Lightbox';
 import BellPanel, { type Note } from './BellPanel';
 import FolderBar, { FORYOU } from './FolderBar';
-import BoardRail from './BoardRail';
 import UploadSheet from './UploadSheet';
 import LinkSheet from './LinkSheet';
 import ReportSheet from './ReportSheet';
@@ -27,7 +30,6 @@ import { BulkTagSheet, loadAllTags } from './TagSheets';
 import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
 import { GroupSheet } from './GroupSheets';
 import { FileInboxSheet } from './InboxSheets';
-import IntroTour from './IntroTour';
 import Account from './Account';
 import GalleryHeader from './GalleryHeader';
 import ViewBars from './ViewBars';
@@ -71,6 +73,15 @@ export default function GalleryPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState('');
+  const [toastAct, setToastAct] = useState<{ label: string; run: () => void } | null>(null);
+  /** Pictures followed from "More like this"; the last one is on screen. */
+  const [trail, setTrail] = useState<Item[]>([]);
+  const [reel, setReel] = useState<Item[]>([]);
+  const [reelOpen, setReelOpen] = useState(false);
+  const [reelSeen, setReelSeen] = useState(true);
+  const reelDay = useRef('');
+  const [board, setBoard] = useState<LastBoard | null>(null);
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
 
   const [smart, setSmart] = useState(false);
   const [smartMsg, setSmartMsg] = useState('');
@@ -169,7 +180,7 @@ export default function GalleryPage() {
   }, [kick, reloadLists]);
 
   /* ---------------- the list on screen ---------------- */
-  const onReset = useCallback(() => { setOpen(null); setSelected(new Set()); }, []);
+  const onReset = useCallback(() => { setOpen(null); setTrail([]); setSelected(new Set()); }, []);
   const onRestoreOpen = useCallback((i: number) => setOpen(i), []);
   const {
     items, setItems, total, busy, done, err, restoring, reloadTick,
@@ -184,16 +195,18 @@ export default function GalleryPage() {
 
   const currentId = open !== null ? items[open]?.id : undefined;
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
-  const shownItem: Item | null = alt ?? (open !== null ? items[open] ?? null : null);
+  const following = trail.length > 0;
+  const viewing = open !== null || following;
+  const shownItem: Item | null = trail[trail.length - 1] ?? alt ?? (open !== null ? items[open] ?? null : null);
 
   const bell = useBell({ kick, me, isNewView, shownItem });
   const counts = useAdminCounts(isAdmin, reloadTick);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(''), 2600);
+    const t = setTimeout(() => { setToast(''); setToastAct(null); }, toastAct ? 5000 : 2800);
     return () => clearTimeout(t);
-  }, [toast]);
+  }, [toast, toastAct]);
 
   /* first load: kind, sort, layout, smart search, and a version asked for in the link */
   useEffect(() => {
@@ -206,7 +219,8 @@ export default function GalleryPage() {
     setDensity(remember<Density>('g.density', 'balanced', ['compact', 'balanced', 'large']));
     setDetails(remember('g.details', '0', ['0', '1']) === '1');
     setGroupMonths(remember('g.groupMonths', '0', ['0', '1']) === '1');
-    setFoldersHidden(remember('g.foldersHidden', '0', ['0', '1']) === '1');
+    setFoldersHidden(remember('g.shelfHidden', '0', ['0', '1']) === '1');
+    setBoard(lastBoard());
     setSmart(remember<'1' | '0'>('g.smart', '0', ['1', '0']) === '1');
     wantVersionRef.current = p.get('vv');
   }, []);
@@ -250,7 +264,7 @@ export default function GalleryPage() {
   /* ---------------- signed links age: refresh them quietly ---------------- */
   useEffect(() => {
     const check = () => {
-      if (document.hidden || endedRef.current || open !== null || restoringRef.current) return;
+      if (document.hidden || endedRef.current || viewing || restoringRef.current) return;
       if (Date.now() - loadedAtRef.current < STALE_MS) return;
       refreshInPlace();
       loadFavIds();
@@ -264,7 +278,25 @@ export default function GalleryPage() {
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('focus', check);
     };
-  }, [open, loadFavIds, refreshInPlace, endedRef, restoringRef, loadedAtRef]);
+  }, [viewing, loadFavIds, refreshInPlace, endedRef, restoringRef, loadedAtRef]);
+
+  /* ---------------- today's reel ---------------- */
+  useEffect(() => {
+    fetch('/api/reel')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { day?: string; items?: Item[] } | null) => {
+        if (!d?.items) return;
+        reelDay.current = d.day || '';
+        setReel(d.items);
+        try { setReelSeen(localStorage.getItem('g.reel') === d.day); } catch {}
+      })
+      .catch(() => {});
+  }, []);
+  const openReel = () => {
+    setReelOpen(true);
+    setReelSeen(true);
+    try { localStorage.setItem('g.reel', reelDay.current); } catch {}
+  };
 
   /* ---------------- first folder list ---------------- */
   useEffect(() => {
@@ -307,6 +339,7 @@ export default function GalleryPage() {
     if (!it || endedRef.current) return;
     if (it.locked) { setUnlockFile(it); return; }
     enterAtEndRef.current = false;
+    setTrail([]);
     setOpen(i);
     void checkAccess();
     if (!lbPushedRef.current) {
@@ -316,6 +349,7 @@ export default function GalleryPage() {
   };
 
   const close = useCallback(() => {
+    setTrail([]);
     if (lbPushedRef.current) {
       lbPushedRef.current = false;
       window.history.back();
@@ -330,6 +364,7 @@ export default function GalleryPage() {
     const onPop = () => {
       if (!new URLSearchParams(window.location.search).get('v')) {
         lbPushedRef.current = false;
+        setTrail([]);
         setOpen(null);
       }
     };
@@ -361,12 +396,14 @@ export default function GalleryPage() {
 
   function showTag(t: { id: string; name: string }) {
     lbPushedRef.current = false;
+    setTrail([]);
     setOpen(null);
     setFolder(TAG + t.id);
   }
 
   function showSimilar(it: Item) {
     lbPushedRef.current = false;
+    setTrail([]);
     setOpen(null);
     setSimFrom(it);
     setFolder(SIM + it.id);
@@ -490,6 +527,12 @@ export default function GalleryPage() {
 
   /** Arrows, keys and swipes: a picture's versions first, then the next picture. */
   const stepView = useCallback((d: number) => {
+    // on a trail: back is where you came from, forward is the closest picture you haven't followed yet
+    if (trail.length) {
+      if (d < 0) setTrail(t => t.slice(0, -1));
+      else window.dispatchEvent(new Event('gallery:follow'));
+      return;
+    }
     if (open !== null && vItems.length > 1) {
       const showing = alt ?? items[open];
       const idx = vItems.findIndex(v => v.id === showing?.id);
@@ -502,12 +545,46 @@ export default function GalleryPage() {
     }
     enterAtEndRef.current = d < 0;
     step(d);
-  }, [open, vItems, alt, items, step]);
+  }, [open, vItems, alt, items, step, trail.length]);
+
+  /* ---------------- save to a board ---------------- */
+  const boardMark = useCallback((id: string, b: LastBoard) => {
+    setBoard(b);
+    setSavedIds(s => new Set(s).add(id));
+  }, []);
+  /** One press goes to the board used last; without one, ask. */
+  const quickSave = useCallback(async (it: Item) => {
+    const b = lastBoard();
+    if (!b || savedIds.has(it.id)) { setSaveFor(it); return; }
+    setSavedIds(s => new Set(s).add(it.id));
+    try {
+      await boardPost({ op: 'add', id: b.id, fileId: it.id });
+      setToast(`Saved to ${b.name}`);
+      setToastAct({ label: 'Change', run: () => setSaveFor(it) });
+    } catch (e) {
+      setSavedIds(s => { const n = new Set(s); n.delete(it.id); return n; });
+      if (/not found/i.test((e as Error).message)) { setLastBoard(null); setBoard(null); setSaveFor(it); } // that board was deleted
+      else setToast((e as Error).message);
+    }
+  }, [savedIds]);
+
+  const hideItem = async (it: Item) => {
+    try {
+      const r = await fetch('/api/engage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'dislike', fileId: it.id, on: true }) });
+      if (!r.ok) throw new Error();
+      dropItems(new Set([it.id]));
+      setToast('Got it. Fewer like this.');
+      setToastAct({ label: 'Undo', run: () => {
+        void fetch('/api/engage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'dislike', fileId: it.id, on: false }) }).then(() => reload());
+      } });
+    } catch { setToast('Could not save that. Try again.'); }
+  };
 
   /* ---------------- remove items from the visible list ---------------- */
   const dropItems = useCallback((gone: Set<string>) => {
     if (!gone.size) return;
     dropFromFeed(gone);
+    setTrail(t => t.filter(x => !gone.has(x.id)));
     setItems(prev => {
       const remaining = prev.filter(i => !gone.has(i.id));
       setOpen(o => {
@@ -636,7 +713,7 @@ export default function GalleryPage() {
   async function doDelete(ids: string[]) {
     setDeleting(true);
     setDelErr('');
-    const known = new Map([...items, ...vItems].map(i => [i.id, i]));
+    const known = new Map([...items, ...vItems, ...trail].map(i => [i.id, i]));
     const files = ids.map(id => {
       const it = known.get(id);
       return { id, urls: it ? [it.original, it.thumb, it.view].filter(Boolean).map(bareUrl) : [] };
@@ -671,6 +748,7 @@ export default function GalleryPage() {
   /* ---------------- collections ---------------- */
   function onSaveClosed(r: SaveResult) {
     setSaveFor(null);
+    if (r.board) { boardMark(r.itemId, r.board); setToast(`Saved to ${r.board.name}`); }
     loadFavIds();
     void reloadLists();
     if (favId && r.removedFrom.includes(favId)) dropItems(new Set([r.itemId]));
@@ -714,20 +792,20 @@ export default function GalleryPage() {
 
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
-    if (open === null) return;
+    if (!viewing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirm || reportFor || saveFor || e.defaultPrevented || document.querySelector('.gm')) return;
+      if (confirm || reportFor || saveFor || e.defaultPrevented || document.querySelector('.gm, .menu')) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input,textarea,select,video,audio,[contenteditable="true"]')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (['Escape', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Delete'].includes(e.key)) e.preventDefault();
-      const main = items[open];
-      const showing = alt ?? main;
-      if (e.key === 'Escape') close();
+      if (['Escape', 'ArrowLeft', 'ArrowRight', 'Delete'].includes(e.key)) e.preventDefault();
+      const main = open !== null ? items[open] : undefined;
+      const showing = shownItem;
+      if (e.key === 'Escape') { if (trail.length > (open === null ? 1 : 0)) setTrail(t => t.slice(0, -1)); else close(); }
       else if (e.key === 'ArrowRight') stepView(1);
       else if (e.key === 'ArrowLeft') stepView(-1);
       else if (e.key.toLowerCase() === 'f' && showing) void toggleFav(showing);
-      else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && vItems.length > 1) {
+      else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && vItems.length > 1 && !trail.length && e.shiftKey) {
         e.preventDefault();
         const idx = vItems.findIndex(v => v.id === showing?.id);
         const next = vItems[(idx + (e.key === 'ArrowDown' ? 1 : -1) + vItems.length) % vItems.length];
@@ -744,7 +822,7 @@ export default function GalleryPage() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, close, stepView, confirm, reportFor, saveFor, isAdmin, items, vItems, alt, toggleFav]);
+  }, [viewing, open, close, stepView, confirm, reportFor, saveFor, isAdmin, items, vItems, shownItem, trail, toggleFav]);
 
   useEffect(() => {
     if (!confirm) return;
@@ -797,7 +875,7 @@ export default function GalleryPage() {
 
   if (ended) {
     return (
-      <main className="wrap">
+      <main className="home">
         <div className="gm" style={{ zIndex: 2000 }}>
           <div className="gm-sheet" style={{ textAlign: 'center' }}>
             <h3>Your access has ended</h3>
@@ -810,11 +888,11 @@ export default function GalleryPage() {
     );
   }
 
-  const current = open !== null ? items[open] : null;
-  const shown = alt ?? current;
+  const current = open !== null ? items[open] ?? null : trail[0] ?? null;
+  const shown = shownItem;
   const noun = NOUN[kind];
-  const countLabel = total !== null ? `${items.length.toLocaleString()} of ${total.toLocaleString()} ${noun}` : `${items.length.toLocaleString()} ${noun} loaded`;
-  const contextTitle = isSearch || isSmart ? 'Search results' : isForYou ? 'For you' : isNewView ? 'Recently added' : isInbox ? 'Inbox' : isLockedView ? 'Locked files' : isSimView ? 'Similar media' : currentTag?.name || currentCol?.name || folders.find(f => f.path === folder)?.name || 'Your library';
+  const countLabel = total !== null ? `${total.toLocaleString()} ${noun}` : items.length ? `${items.length.toLocaleString()} ${noun}` : '';
+  const contextTitle = isSearch || isSmart ? `“${searchText}”` : isForYou ? 'For you' : isNewView ? 'New for you' : isInbox ? 'Inbox' : isLockedView ? 'Locked files' : isSimView ? 'Lookalikes' : isTagView ? `#${currentTag?.name ?? 'tag'}` : currentCol?.name || folders.find(f => f.path === folder)?.name.replace(/[-_]+/g, ' ') || 'Everything else';
   const position = `${(open ?? 0) + 1} / ${total ?? items.length}`;
   const confirmItems = confirm
     ? (confirm.ids.map(id => items.find(i => i.id === id) || vItems.find(v => v.id === id)).filter(Boolean) as Item[])
@@ -823,6 +901,16 @@ export default function GalleryPage() {
   const sinceLabel = bell.newSince ? new Date(bell.newSince).toLocaleDateString() : '';
   const bellCount = bell.newCount + bell.notes.unread;
   const fixedOrder = isNewView || isSearch || isTagView || ranked || isInbox;
+
+  const canBoard = !!me && !restricted;
+  const uploadTo = isAdmin && isPlainFolder ? () => setUploadOpen(true) : undefined;
+  /** Open a picture and bring what is like it into view. */
+  const followFrom = (i: number) => {
+    openAt(i);
+    setTimeout(() => document.querySelector('.lb-more')?.scrollIntoView({ behavior: 'smooth' }), 700);
+  };
+  const adminDot = counts.openReports + counts.pendingSignups;
+  const adminHref = counts.pendingSignups > 0 ? '/admin/settings?tab=system&sub=signups' : counts.openReports > 0 ? '/admin/reports' : '/admin';
 
   const renderCell = (it: Item, i: number, ratio?: number) => (
     <Tile
@@ -834,9 +922,16 @@ export default function GalleryPage() {
       fav={favIds.has(it.id)}
       isNew={bell.isNewItem(it)}
       details={details || view === 'list'}
+      saved={savedIds.has(it.id)}
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
-      onBoard={me && !restricted ? () => setSaveFor(it) : undefined}
+      onSave={canBoard ? () => void quickSave(it) : undefined}
+      menu={isInbox ? undefined : {
+        onSaveTo: () => setSaveFor(it),
+        onSimilar: it.media === 'image' || it.media === 'video' ? () => followFrom(i) : undefined,
+        onHide: isForYou ? () => void hideItem(it) : undefined,
+        onReport: isAdmin ? undefined : () => setReportFor(it)
+      }}
     />
   );
 
@@ -847,8 +942,8 @@ export default function GalleryPage() {
     : isSimView ? 'No pictures close enough to this one.'
     : isTagView ? 'Nothing with this tag that you can see.'
     : isLockedView ? 'Nothing is locked here.'
-    : isInbox ? 'The inbox is empty. Send files from Grok with the script’s 📤 gallery button.'
-    : favId ? 'Nothing here yet — tap the heart on any tile to add it.'
+    : isInbox ? 'The inbox is empty. Files sent in from outside wait here until you file them.'
+    : favId ? 'Press the heart on any picture and it lands here.'
     : `No ${noun} in this folder.`;
 
   const loadingText = restoring ? `Restoring your place… ${items.length}`
@@ -859,49 +954,22 @@ export default function GalleryPage() {
     : 'Loading…';
 
   return (
-    <main className={`wrap gallery-refresh density-${density}${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
+    <div className="with-rail">
+    <Rail
+      spot="home" me={me} adminDot={adminDot} adminHref={adminHref}
+      bell={{ open: bell.bellOpen, count: bellCount, title: bell.notes.unread ? `${bell.notes.unread} replies and mentions` : bell.newCount ? `${bell.newCount} new` : 'Nothing new', onClick: () => void bell.openBell() }}
+      onUpload={uploadTo} uploadLabel={`Upload to ${contextTitle}`}
+      onSignOut={() => void signOut()}
+      onTour={() => window.dispatchEvent(new Event('gallery:tour'))}
+    />
+    <main className={`home density-${density}${selecting ? ' selecting' : ''}${shield ? ' shielded' : ''}`}>
       {me && !ended && <Account me={me} />}
       {restricted && <div className="wm wm-page" style={{ backgroundImage: wmUrl }} />}
 
-      <GalleryHeader
-        countLabel={countLabel}
-        contextTitle={contextTitle}
-        searchScope={isSearch || isSmart ? 'search' : folder || ''}
-        density={density}
-        onDensity={updateDensity}
-        details={details}
-        onDetails={() => togglePreference('g.details', !details, setDetails)}
-        foldersHidden={foldersHidden}
-        onFoldersHidden={() => togglePreference('g.foldersHidden', !foldersHidden, setFoldersHidden)}
-        me={me}
-        isAdmin={isAdmin}
-        bellOpen={bell.bellOpen}
-        bellCount={bellCount}
-        bellTitle={bell.notes.unread ? `${bell.notes.unread} replies & mentions` : bell.newCount ? `${bell.newCount} new` : 'Nothing new'}
-        onBell={() => void bell.openBell()}
-        pendingSignups={counts.pendingSignups}
-        openReports={counts.openReports}
-        onSignOut={() => void signOut()}
-        groupMonths={groupMonths}
-        onGroupMonths={() => togglePreference('g.groupMonths', !groupMonths, setGroupMonths)}
-        searchText={searchText}
-        smart={smart}
-        onSearch={onSearch}
-        onToggleSmart={toggleSmart}
-        kind={kind}
-        onKind={setKind}
-        showSort={!fixedOrder}
-        favMode={!!favId}
-        sort={sort}
-        onSort={setSort}
-        view={view}
-        onView={setView}
-        showAdminTools={isAdmin && !selecting && !isInbox}
-        canUpload={isPlainFolder}
-        canSelect={items.length > 0}
-        onUpload={() => setUploadOpen(true)}
-        onSelect={() => setSelecting(true)}
-      />
+      <div className="searchbar">
+        <SearchBox scope={isSearch || isSmart ? 'search' : folder || ''} value={searchText} smart={smart} folders={folders} tags={tags}
+          onSearch={onSearch} onToggleSmart={toggleSmart} onPick={pickFolder} />
+      </div>
 
       {bell.bellOpen && (
         <BellPanel
@@ -919,22 +987,30 @@ export default function GalleryPage() {
         />
       )}
 
-      <div className={`gallery-workspace${foldersHidden ? ' rail-hidden' : ''}`}>
-        {!foldersHidden && <aside className="gallery-rail" aria-label="Browse library">
-          {me && !restricted && <BoardRail folder={isPlainFolder ? folder || '/' : null}/>}
-          <FolderBar folders={folders} collections={collections} tags={tags} current={folder}
-            newCount={bell.newCount} showNew={bell.newCount > 0 || isNewView}
-            lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : 0}
-            onPick={pickFolder} onNew={() => viewNew()} />
-        </aside>}
-        <div className="gallery-feed">
+      <FolderBar folders={folders} collections={collections} tags={tags} current={folder}
+        newCount={bell.newCount} showNew={bell.newCount > 0 || isNewView}
+        lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : 0}
+        reel={reel} reelSeen={reelSeen} hideShelf={foldersHidden || isSearch || isSmart} onReel={openReel}
+        onPick={pickFolder} onNew={() => viewNew()} />
+
+      <GalleryHeader
+        title={contextTitle} count={countLabel}
+        kind={kind} onKind={setKind}
+        showSort={!fixedOrder} favMode={!!favId} sort={sort} onSort={setSort}
+        view={view} onView={setView} density={density} onDensity={updateDensity}
+        details={details} onDetails={() => togglePreference('g.details', !details, setDetails)}
+        groupMonths={groupMonths} onGroupMonths={() => togglePreference('g.groupMonths', !groupMonths, setGroupMonths)}
+        foldersHidden={foldersHidden} onFoldersHidden={() => togglePreference('g.shelfHidden', !foldersHidden, setFoldersHidden)}
+        onRefresh={isForYou ? reload : undefined}
+        showAdminTools={isAdmin && !selecting && !isInbox} canUpload={isPlainFolder} canSelect={items.length > 0}
+        onUpload={() => setUploadOpen(true)} onSelect={() => setSelecting(true)}
+      />
+
       <ViewBars
         isNewView={isNewView}
         sinceLabel={sinceLabel}
         newCount={bell.newCount}
         onMarkAllSeen={() => void markAllSeen()}
-        isForYou={isForYou}
-        onRefreshPicks={reload}
         isSmart={isSmart}
         searchText={searchText}
         isSimView={isSimView}
@@ -955,7 +1031,6 @@ export default function GalleryPage() {
         total={total}
         onPickLockGroup={id => setFolder(LOCKED + id)}
         onUnlockAll={() => void unlockAllLocked()}
-        tagName={isTagView ? (currentTag ? currentTag.name : 'Tag') : null}
         collection={currentCol}
         onRenameCollection={() => void renameCollection()}
         onDeleteCollection={() => void deleteCollection()}
@@ -982,23 +1057,22 @@ export default function GalleryPage() {
       {!busy && done && !items.length && !err && !noFolders && (
         <div className="gallery-empty">
           {isSearch || isSmart ? <SearchX size={32} /> : <Images size={32} />}
-          <h2>{isSearch || isSmart ? 'No results' : 'Nothing to display'}</h2>
+          <h2>{isSearch || isSmart ? 'No matches' : 'Nothing here yet'}</h2>
           <p>{emptyText}</p>
           {(isSearch || isSmart) && <button className="btn" onClick={() => onSearch('')}>Clear search</button>}
           {kind !== 'all' && <button className="btn" onClick={() => setKind('all')}>Show all media</button>}
+          {isForYou && folders.some(canOpen) && <button className="btn btn-primary" onClick={() => setFolder(folders.find(canOpen)!.path)}>Open a folder</button>}
           {isAdmin && isPlainFolder && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>Upload files</button>}
         </div>
       )}
-      {busy && !restoring && !items.length && !err && <div className="feed-skeleton" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <span key={i} />)}</div>}
-      {(busy || restoring) && <p className="muted page-note" role="status">{loadingText}</p>}
+      {busy && !restoring && !items.length && !err && <div className="feed-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <span key={i} />)}</div>}
+      {(busy || restoring) && <p className={items.length ? 'muted page-note' : 'sr'} role="status">{loadingText}</p>}
       {done && items.length > 0 && !busy && !restoring && (
-        <p className="muted page-note">All {items.length} {noun} loaded</p>
+        <p className="muted page-note">You’ve seen all {items.length} {noun}</p>
       )}
 
-      {showTop && !selecting && !shown && <button className="gallery-top" aria-label="Back to top" title="Back to top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={20} /></button>}
+      {showTop && !selecting && !shown && <button className="icon-btn gallery-top" aria-label="Back to top" title="Back to top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={20} /></button>}
       <div ref={sentinel} className="sentinel" />
-        </div>
-      </div>
 
       {selecting && !isInbox && (
         <SelectBar
@@ -1024,8 +1098,8 @@ export default function GalleryPage() {
           shown={shown}
           alt={alt}
           position={position}
-          hasPrev={open !== null && (open > 0 || versionIndex > 0)}
-          hasNext={open !== null && (open < items.length - 1 || (versionIndex >= 0 && versionIndex < vItems.length - 1))}
+          hasPrev={following || (open !== null && (open > 0 || versionIndex > 0))}
+          hasNext={following || (open !== null && (open < items.length - 1 || (versionIndex >= 0 && versionIndex < vItems.length - 1)))}
           vItems={vItems}
           isAdmin={isAdmin}
           restricted={restricted}
@@ -1043,6 +1117,15 @@ export default function GalleryPage() {
           onVersionAction={(op, id) => void versionAction(op, id)}
           onTag={showTag}
           onSimilar={showSimilar}
+          trail={trail}
+          start={current}
+          onFollow={it => setTrail(t => [...t, it].slice(-30))}
+          onRewind={i => { if (i < 0 && open === null) close(); else setTrail(t => t.slice(0, i + 1)); }}
+          onSave={canBoard ? it => void quickSave(it) : undefined}
+          isSaved={id => savedIds.has(id)}
+          boardName={board?.name ?? ''}
+          isFav={id => favIds.has(id)}
+          onFavItem={it => void toggleFav(it)}
         />
       )}
 
@@ -1144,9 +1227,14 @@ export default function GalleryPage() {
       )}
 
       {reportFor && <ReportSheet item={reportFor} onClose={() => setReportFor(null)} />}
-      {saveFor && <SaveSheet item={saveFor} onClose={onSaveClosed} />}
-      {me && !ended && <IntroTour me={me} />}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {saveFor && <SaveSheet item={saveFor} boards={canBoard} onClose={onSaveClosed} />}
+      {reelOpen && (
+        <Reel items={reel} isFav={id => favIds.has(id)} onFav={it => void toggleFav(it)} onSave={canBoard ? it => void quickSave(it) : undefined}
+          onOpen={it => { setReelOpen(false); setTrail([it]); }} onClose={() => setReelOpen(false)} />
+      )}
+      {me && !ended && <Tour name="home" steps={galleryTour(me, items)} ready={!busy && folder !== null} />}
+      {toast && <div className="toast" role="status">{toast}{toastAct && <button onClick={() => { const a = toastAct; setToast(''); setToastAct(null); a.run(); }}>{toastAct.label}</button>}</div>}
     </main>
+    </div>
   );
 }

@@ -2,6 +2,10 @@
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
+import Mark from '../components/Mark';
+import ThemeSwitch from '../components/ThemeSwitch';
+import { safeNext } from '@/lib/safe-next';
 import '../gallery/account.css';
 import './login.css';
 
@@ -22,7 +26,10 @@ function Backdrop({ photos }: { photos: string[] }) {
     pool.forEach((p, i) => out[i % 8].push(p));
     return out;
   }, [photos]);
-  if (!cols.length) return null;
+  if (!cols.length) {
+    // no pictures chosen yet: blank prints on the table
+    return <div className="lg-backdrop blank" aria-hidden>{Array.from({ length: 18 }, (_, i) => <i key={i} />)}</div>;
+  }
   return (
     <div className="lg-backdrop" aria-hidden>
       <div className="wl-cols">
@@ -51,6 +58,7 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [peek, setPeek] = useState(false);
   const [questions, setQuestions] = useState<string[] | null>(null);
   const [noQuestions, setNoQuestions] = useState(false);
   const [answers, setAnswers] = useState(['', '', '']);
@@ -74,7 +82,7 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: String(fd.get('username') || ''), password: String(fd.get('password') || '') })
       });
-      if (res.ok) { router.replace(next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/gallery'); return; }
+      if (res.ok) { router.replace(safeNext(next, window.location.origin)); return; }
       const d = await res.json().catch(() => ({} as { error?: string }));
       setErr(d.error || 'Sign in failed');
     } catch {
@@ -124,8 +132,8 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
         <h1>Forgot your password?</h1>
         {!questions ? (
           <>
-            <p className="sub">Enter your username. If you set security questions, you can choose a new password here.</p>
-            <input className="lg-input" value={username} onChange={e => { setUsername(e.target.value); setNoQuestions(false); }} placeholder="Username" autoComplete="username" autoFocus required />
+            <p className="sub">Type your username, then answer your three security questions.</p>
+            <input className="lg-input" value={username} onChange={e => { setUsername(e.target.value); setNoQuestions(false); }} placeholder="Username" aria-label="Username" autoComplete="username" autoFocus required />
             {noQuestions && <p className="lg-note warn">There are no security questions for this account. Ask the admin to reset your password.</p>}
             <button type="submit" className="lg-btn" disabled={busy || !username.trim()}>{busy ? 'Checking…' : 'Continue'}</button>
           </>
@@ -137,12 +145,12 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
                 <input className="lg-input" value={answers[i]} onChange={e => setAnswers(a => a.map((x, j) => (j === i ? e.target.value : x)))} autoComplete="off" spellCheck={false} autoFocus={i === 0} />
               </label>
             ))}
-            <input className="lg-input" type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="New password" autoComplete="new-password" />
-            <input className="lg-input" type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="New password again" autoComplete="new-password" />
+            <input className="lg-input" type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="New password" aria-label="New password" autoComplete="new-password" />
+            <input className="lg-input" type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="New password again" aria-label="New password again" autoComplete="new-password" />
             <button type="submit" className="lg-btn" disabled={busy}>{busy ? 'Checking…' : 'Set new password'}</button>
           </>
         )}
-        {err && <p className="lg-err">{err}</p>}
+        {err && <p className="lg-err" role="alert">{err}</p>}
         <button type="button" className="lg-link" onClick={() => back()}>← Back to sign in</button>
       </form>
     );
@@ -150,14 +158,18 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
 
   return (
     <form className={cls} onSubmit={submit}>
+      <Mark size={46} />
       <h1>Welcome back</h1>
-      <p className="sub">Sign in to your gallery.</p>
+      <p className="sub">Your pictures are right where you left them.</p>
       {ended && <p className="lg-note warn">Your access has ended. Contact the admin if you think this is a mistake.</p>}
       {msg && <p className="lg-note good">{msg}</p>}
-      <input className="lg-input" name="username" placeholder="Username" autoComplete="username" required value={username} onChange={e => setUsername(e.target.value)} />
-      <input className="lg-input" name="password" type="password" placeholder="Password" autoComplete="current-password" required />
+      <input className="lg-input" name="username" placeholder="Username" aria-label="Username" autoComplete="username" required value={username} onChange={e => setUsername(e.target.value)} />
+      <span className="lg-pass">
+        <input className="lg-input" name="password" type={peek ? 'text' : 'password'} placeholder="Password" aria-label="Password" autoComplete="current-password" required />
+        <button type="button" className="icon-btn" onClick={() => setPeek(x => !x)} aria-label={peek ? 'Hide password' : 'Show password'} aria-pressed={undefined}>{peek ? <EyeOff size={20} /> : <Eye size={20} />}</button>
+      </span>
       <button type="submit" className="lg-btn" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
-      {err && <p className="lg-err">{err}</p>}
+      {err && <p className="lg-err" role="alert">{err}</p>}
       {signups && (
         <>
           <button type="button" className="lg-link" onClick={() => { setMode('forgot'); setErr(''); setMsg(''); }}>Forgot password?</button>
@@ -204,17 +216,17 @@ function Join({ show, onSent }: { show: boolean; onSent: (message: string) => vo
   return (
     <form className={`lg-side color${show ? ' show' : ''}`} onSubmit={submit}>
       <h1>New here?</h1>
-      <p className="sub">Create an account — it only takes a moment. The admin approves new accounts.</p>
-      <input className="lg-input" value={username} onChange={e => setUsername(e.target.value)} placeholder="Choose a username" autoComplete="username" required />
-      <input className="lg-input" type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="Password (8+ characters)" autoComplete="new-password" required />
-      <input className="lg-input" type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="Confirm password" autoComplete="new-password" required />
+      <p className="sub">Pick a name and a password. The admin approves new accounts.</p>
+      <input className="lg-input" value={username} onChange={e => setUsername(e.target.value)} placeholder="Choose a username" aria-label="Choose a username" autoComplete="username" required />
+      <input className="lg-input" type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="Password (8+ characters)" aria-label="Password, at least 8 characters" autoComplete="new-password" required />
+      <input className="lg-input" type="password" value={pw2} onChange={e => setPw2(e.target.value)} placeholder="Confirm password" aria-label="Confirm password" autoComplete="new-password" required />
       <label className="lg-check">
         <input type="checkbox" checked={adult} onChange={e => setAdult(e.target.checked)} required />
         <span>I confirm I am 18 years of age or older.</span>
       </label>
       <input className="lg-trap" value={trap} onChange={e => setTrap(e.target.value)} name="website" tabIndex={-1} autoComplete="off" aria-hidden />
       <button type="submit" className="lg-btn light" disabled={busy || !adult}>{busy ? 'Creating…' : 'Create account'}</button>
-      {err && <p className="lg-err">{err}</p>}
+      {err && <p className="lg-err" role="alert">{err}</p>}
     </form>
   );
 }
@@ -247,13 +259,13 @@ function Panels({ signups }: { signups: boolean }) {
 }
 
 export default function LoginPage() {
-  const [cfg, setCfg] = useState<{ signups: boolean; photos: string[] }>({ signups: false, photos: [] });
+  const [cfg, setCfg] = useState<{ signups: boolean; photos: string[]; setup: string[] }>({ signups: false, photos: [], setup: [] });
 
   useEffect(() => {
     fetch('/api/auth/config', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
-      .then((d: { signups?: boolean; photos?: string[] } | null) => {
-        if (d) setCfg({ signups: !!d.signups, photos: d.photos ?? [] });
+      .then((d: { signups?: boolean; photos?: string[]; setup?: string[] } | null) => {
+        if (d) setCfg({ signups: !!d.signups, photos: d.photos ?? [], setup: d.setup ?? [] });
       })
       .catch(() => {});
   }, []);
@@ -261,6 +273,13 @@ export default function LoginPage() {
   return (
     <main className={`lg-page${cfg.photos.length ? ' has-photos' : ''}`}>
       <Backdrop photos={cfg.photos} />
+      <div className="lg-theme"><ThemeSwitch /></div>
+      {cfg.setup.length > 0 && (
+        <div className="lg-setup" role="alert">
+          <AlertTriangle size={22} />
+          <div><b>Almost ready.</b> Add {cfg.setup.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} in Vercel, under Settings, Environment Variables. Then redeploy. The readme shows how to make each value.</div>
+        </div>
+      )}
       <Suspense fallback={null}>
         <Panels signups={cfg.signups} />
       </Suspense>

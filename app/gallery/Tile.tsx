@@ -1,11 +1,14 @@
 'use client';
 
-import { Heart, Play, Music, Layers, Lock, FileText, BookmarkPlus } from 'lucide-react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { Heart, Play, Music, Layers, Lock, MoreHorizontal, FolderPlus, Images, EyeOff, Flag, Check } from 'lucide-react';
 import Thumb from './Thumb';
-import { fmtSize, type Item } from './types';
+import { fmtSize, prettyName, type Item } from './types';
 import './tile.css';
 
-export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, onActivate, onFav, onPrompt, onBoard }: {
+export type TileMenu = { onSaveTo?: () => void; onSimilar?: () => void; onHide?: () => void; onReport?: () => void };
+
+export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, saved, onActivate, onFav, onSave, menu }: {
   it: Item;
   ratio?: number;
   selecting: boolean;
@@ -13,89 +16,73 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
   fav: boolean;
   isNew: boolean;
   details?: boolean;
+  /** Already put on a board during this visit. */
+  saved?: boolean;
   onActivate: () => void;
   onFav: () => void;
-  onBoard?: () => void;
-  /** Admin: open the prompt panel for this file. */
-  onPrompt?: () => void;
+  /** One press: onto the board used last. */
+  onSave?: () => void;
+  menu?: TileMenu;
 }) {
   // the aspect ratio is per tile, so it stays inline
   const style = ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined;
-  const hasPrompt = !!(it as Item & { prompt?: string }).prompt;
-
-  const keys = (e: React.KeyboardEvent) => {
-    if (e.target !== e.currentTarget) return;
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onActivate(); }
-  };
+  const title = prettyName(it.name);
 
   /* locked for this person: heavy blur, a lock in the middle, tap to unlock */
   if (it.locked) {
     return (
-      <div
-        role="button"
-        tabIndex={0}
-        className="cell locked"
-        style={style}
-        onClick={onActivate}
-        onKeyDown={keys}
-        title="Locked — tap to unlock"
-        aria-label="Locked file. Tap to unlock"
-      >
+      <button type="button" className="cell locked" style={style} onClick={onActivate} aria-label="Locked file. Press to unlock">
         {it.thumb && <img className="t-blur" src={it.thumb} alt="" draggable={false} loading="lazy" />}
-        <span className="t-lockover">
-          <span className="ring"><Lock size={26} /></span>
-          <b>Locked</b>
-          <small>Tap to unlock</small>
-        </span>
-      </div>
+        <span className="t-lockover"><span className="ring"><Lock size={24} /></span><b>Locked</b></span>
+      </button>
     );
   }
 
+  const hasMenu = !!menu && Object.values(menu).some(Boolean);
   return (
-    <div
-      className={`cell${details ? ' with-details' : ''}${selected ? ' sel' : ''}`}
-      style={style}
-      title={it.reason ? `${it.name} — ${it.reason}` : it.name}
-      onClick={e => { if (!(e.target as HTMLElement).closest('button')) onActivate(); }}
-    >
+    <div className={`cell${details ? ' with-details' : ''}${selected ? ' sel' : ''}${selecting ? ' picking' : ''}`} style={style}>
       <Thumb it={it} />
-      <button type="button" className="tile-activate" aria-label={it.name}
-        style={{ position: 'absolute', inset: 0, zIndex: 1, width: '100%', height: '100%', border: 0, padding: 0, background: 'transparent', cursor: 'pointer', borderRadius: 'inherit' }}
-        aria-pressed={selecting ? selected : undefined} onClick={onActivate} />
-      {it.media === 'video' && <span className="badge"><Play size={10} fill="currentColor" /></span>}
-      {it.media === 'audio' && <span className="badge"><Music size={10} /></span>}
-      {it.versions && it.versions > 1 ? <span className="badge-v"><Layers size={10} /> {it.versions}</span> : null}
-      {!selecting && isNew && <span className="badge-new">NEW</span>}
-      {it.lockMark && (
-        <span className={`t-lockmark${!selecting && isNew ? ' below-new' : ''}`} title="Locked for others">
-          <Lock size={12} />
+      {/* Inline on purpose: the picture stays pressable even if the stylesheet fails to load. */}
+      <button type="button" className="tile-activate" style={{ position: 'absolute', inset: 0, zIndex: 1, width: '100%', height: '100%' }} aria-label={it.reason ? `${title}. ${it.reason}` : title} aria-pressed={selecting ? selected : undefined} onClick={onActivate} />
+
+      <span className="t-marks">
+        {!selecting && isNew && <span className="t-mark new">New</span>}
+        {it.media === 'video' && <span className="t-mark"><Play size={12} fill="currentColor" /></span>}
+        {it.media === 'audio' && <span className="t-mark"><Music size={12} /></span>}
+        {!!it.versions && it.versions > 1 && <span className="t-mark"><Layers size={12} /> {it.versions}</span>}
+        {it.lockMark && <span className="t-mark gold" title="Locked for others"><Lock size={12} /></span>}
+      </span>
+
+      {!selecting && (
+        <>
+          {onSave && <button type="button" className={`tile-save${saved ? ' done' : ''}`} onClick={onSave}>{saved ? <><Check size={17} /> Saved</> : 'Save'}</button>}
+          <span className="tile-tools">
+            <button type="button" className={`tile-ic${fav ? ' on' : ''}`} aria-label={fav ? 'Remove from Favourites' : 'Add to Favourites'} aria-pressed={fav} onClick={onFav}>
+              <Heart size={18} strokeWidth={2.3} fill={fav ? 'currentColor' : 'none'} />
+            </button>
+            {hasMenu && (
+              <Menu.Root modal={false}>
+                <Menu.Trigger asChild><button type="button" className="tile-ic more" aria-label={`More for ${title}`}><MoreHorizontal size={18} /></button></Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Content className="menu" align="end" sideOffset={8} collisionPadding={12}>
+                    {menu?.onSaveTo && <Menu.Item className="menu-item" onSelect={menu.onSaveTo}><FolderPlus size={19} /> Choose a board</Menu.Item>}
+                    {menu?.onSimilar && <Menu.Item className="menu-item" onSelect={menu.onSimilar}><Images size={19} /> More like this</Menu.Item>}
+                    {menu?.onHide && <Menu.Item className="menu-item" onSelect={menu.onHide}><EyeOff size={19} /> Not for me</Menu.Item>}
+                    {menu?.onReport && <Menu.Item className="menu-item" onSelect={menu.onReport}><Flag size={19} /> Report a problem</Menu.Item>}
+                  </Menu.Content>
+                </Menu.Portal>
+              </Menu.Root>
+            )}
+          </span>
+        </>
+      )}
+      {(details || it.reason) && !selecting && (
+        <span className="tile-info">
+          {details && <strong>{title}</strong>}
+          <small>{details ? it.reason || [it.media, fmtSize(it.size)].filter(Boolean).join(' · ') : it.reason}</small>
         </span>
       )}
-      {!selecting && it.reason && <span className="t-reason">{it.reason}</span>}
-      {!selecting && hasPrompt && onPrompt && (
-        <button
-          type="button"
-          className={`t-prompt${it.reason ? ' raised' : ''}`}
-          aria-label="Show the prompt"
-          onClick={e => { e.stopPropagation(); onPrompt(); }}
-        >
-          <FileText size={11} /> Prompt
-        </button>
-      )}
-      {!selecting && (
-        <button
-          type="button"
-          className={`tile-fav${fav ? ' on' : ''}`}
-          aria-label={fav ? 'Remove from Favourites' : 'Add to Favourites'}
-          aria-pressed={fav}
-          onClick={e => { e.stopPropagation(); onFav(); }}
-        >
-          <Heart size={16} strokeWidth={2.2} fill={fav ? 'currentColor' : 'none'} />
-        </button>
-      )}
-      {!selecting && onBoard && <button type="button" className="tile-board" title="Save to board" aria-label="Save to board" onClick={e=>{e.stopPropagation();onBoard();}}><BookmarkPlus size={16}/></button>}
-      {details && !selecting && <span className="tile-info"><strong title={it.name}>{it.name}</strong><small>{[it.media, fmtSize(it.size)].filter(Boolean).join(' · ')}</small></span>}
-      {selecting && <span className="check">{selected ? '✓' : ''}</span>}
+      {selecting && <span className="check">{selected && <Check size={18} strokeWidth={3} />}</span>}
     </div>
   );
 }

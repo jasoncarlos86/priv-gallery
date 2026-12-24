@@ -52,14 +52,14 @@ export default function LinkSheet({ picked, onClose, onLinked }: {
               onClick={() => setMain(p.id)}
               disabled={busy}
               title={p.width && p.height ? `${p.name} · ${p.width}×${p.height}` : p.name}
-              style={main === p.id ? { outline: '3px solid #2ea043', outlineOffset: -3 } : { opacity: .75 }}
+              style={main === p.id ? { outline: '3px solid var(--ok)', outlineOffset: -3 } : { opacity: .75 }}
             >
               {p.thumb
                 ? <img src={p.thumb} alt="" draggable={false} />
                 : p.media === 'audio' ? <Music size={20} /> : <FileText size={20} />}
               {main === p.id && (
                 <span style={{
-                  position: 'absolute', top: 4, left: 4, background: '#2ea043', color: '#fff',
+                  position: 'absolute', top: 4, left: 4, background: 'var(--ok)', color: 'var(--background)',
                   borderRadius: 4, padding: '1px 5px', font: '700 9px system-ui'
                 }}>MAIN</span>
               )}

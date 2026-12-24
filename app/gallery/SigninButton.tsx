@@ -22,7 +22,7 @@ export default function SigninButton({ fileId }: { fileId: string }) {
 
   return (
     <button
-      className={`lb-icon${on ? ' on' : ''}`}
+      className={`icon-btn${on ? ' on' : ''}`}
       disabled={busy}
       aria-pressed={on}
       title={on ? 'On the sign-in page — click to take it off' : 'Show on the sign-in page (anyone can see it there)'}

@@ -55,7 +55,7 @@ export default function FileLocksPanel() {
 
   return (
     <>
-      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+      <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         Lock files from the gallery: <b>Select → Lock…</b>. They stay where they are; others see them blurred with a lock
         and need the code. <b>Select → Unlock</b> takes the lock off — no code needed for you.
       </p>
@@ -97,7 +97,7 @@ export default function FileLocksPanel() {
       {groups.length === 0 ? <p className="muted">Nothing is locked yet.</p> : (
         <div style={{ display: 'grid', gap: 12 }}>
           {groups.map(g => (
-            <div key={g.id} style={{ border: '1px solid #ffffff1a', borderRadius: 12, padding: 12, background: '#151515', display: 'grid', gap: 10 }}>
+            <div key={g.id} style={{ borderRadius: 20, padding: 12, background: 'var(--muted)', display: 'grid', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <Lock size={15} /> <b>{g.name}</b>
                 <span className="muted">· {g.files} file{g.files === 1 ? '' : 's'}{g.hasCode ? '' : ' · no code yet'}</span>

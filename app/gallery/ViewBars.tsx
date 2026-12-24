@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  Bookmark, Check, Compass, FolderInput, Hash, Heart, Images, Inbox, Lock, LockOpen, Pencil, Sparkles, Trash2
+  Bookmark, Check, FolderInput, Heart, Images, Inbox, Lock, LockOpen, Pencil, Sparkles, Trash2
 } from 'lucide-react';
 import type { Collection } from './types';
 import './viewbars.css';
@@ -14,8 +14,6 @@ export default function ViewBars(p: {
   sinceLabel: string;
   newCount: number;
   onMarkAllSeen: () => void;
-  isForYou: boolean;
-  onRefreshPicks: () => void;
   isSmart: boolean;
   searchText: string;
   isSimView: boolean;
@@ -36,7 +34,6 @@ export default function ViewBars(p: {
   total: number | null;
   onPickLockGroup: (id: string) => void;
   onUnlockAll: () => void;
-  tagName: string | null;
   collection: Collection | null;
   onRenameCollection: () => void;
   onDeleteCollection: () => void;
@@ -52,18 +49,10 @@ export default function ViewBars(p: {
         </div>
       )}
 
-      {p.isForYou && (
-        <div className="newbar">
-          <span className="nb-title"><Compass size={15} /> For you</span>
-          <span className="muted">A mix of unseen media, your interests and recent additions.</span>
-          <span className="push" /><button className="btn" onClick={p.onRefreshPicks}>Refresh picks</button>
-        </div>
-      )}
-
       {p.isSmart && (
         <div className="newbar">
           <span className="nb-title"><Sparkles size={15} /> “{p.searchText}”</span>
-          <span className="muted">smart search — pictures that match your description, best first</span>
+          <span className="muted">pictures that match your description, best first</span>
         </div>
       )}
 
@@ -78,7 +67,7 @@ export default function ViewBars(p: {
       {p.isInbox && (
         <div className="newbar">
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          <span className="muted">sent from Grok, grouped by send · only you see these</span>
+          <span className="muted">sent in from outside · only you see these</span>
           <span className="push" />
           {!p.selecting && <button className="btn" onClick={p.onStartSelect} disabled={!p.itemsCount}>Select</button>}
           {p.selecting && (
@@ -113,13 +102,6 @@ export default function ViewBars(p: {
           <button className="btn btn-ic" disabled={!p.itemsCount} onClick={p.onUnlockAll}>
             <LockOpen size={14} /> Unlock all {p.total ?? ''}
           </button>
-        </div>
-      )}
-
-      {p.tagName !== null && (
-        <div className="newbar">
-          <span className="nb-title"><Hash size={15} /> {p.tagName}</span>
-          <span className="muted">from every folder you can see</span>
         </div>
       )}
 

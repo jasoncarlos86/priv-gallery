@@ -178,7 +178,7 @@ export default function AutoTagPanel() {
   const donePct = s && s.total ? Math.round((s.done / s.total) * 100) : 0;
   const inputStyle = {
     width: '100%', fontFamily: 'ui-monospace, monospace', fontSize: 12, lineHeight: 1.5, padding: 10,
-    borderRadius: 10, border: '1px solid #3a3a3a', background: '#0f0f0f', color: '#eee'
+    borderRadius: 10, border: '1px solid var(--border)', background: 'var(--input)', color: 'var(--foreground)'
   } as const;
 
   return (
@@ -200,7 +200,7 @@ export default function AutoTagPanel() {
         <button className="btn btn-danger btn-ic" disabled={busy || !s?.autoTags} onClick={() => void act('clear')}><Trash2 size={13} /> Remove all auto tags</button>
       </div>
 
-      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+      <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         An image model (CLIP) runs <b>in this browser</b> — your pictures never leave your device.
         Use <b>Preview</b> to try your labels on a few pictures first; nothing is saved until you press <b>Tag</b>.
         A tag is only added when one label clearly wins its group (by at least {pct(MARGIN)}) — and never a <code>~</code> label.
@@ -276,7 +276,7 @@ export default function AutoTagPanel() {
       {preview && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 10, marginTop: 14 }}>
           {preview.map(({ p, scores, error }) => (
-            <div key={p.id} style={{ border: '1px solid #ffffff1a', borderRadius: 12, overflow: 'hidden', background: '#151515' }}>
+            <div key={p.id} style={{ borderRadius: 20, overflow: 'hidden', background: 'var(--muted)' }}>
               <img src={p.thumb} alt="" style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', display: 'block' }} />
               <div style={{ padding: 8, display: 'grid', gap: 4, fontSize: 12 }}>
                 {error && <span className="gm-err">{error}</span>}
@@ -286,7 +286,7 @@ export default function AutoTagPanel() {
                     <div key={g.group} title={g.ranked.map(r => `${r.none ? '~' : ''}${r.tag} ${pct(r.p)}`).join(' · ')}>
                       <span className="muted">{g.group}: </span>
                       {g.chosen
-                        ? <b style={{ color: '#7ee787' }}>#{g.chosen.tag} {pct(g.chosen.p)}</b>
+                        ? <b style={{ color: 'var(--ok)' }}>#{g.chosen.tag} {pct(g.chosen.p)}</b>
                         : <span style={{ opacity: 0.6 }}>— ({a?.none ? '~' : ''}{a?.tag} {a ? pct(a.p) : ''})</span>}
                       {b && <span className="muted"> · {b.none ? '~' : ''}{b.tag} {pct(b.p)}</span>}
                     </div>

@@ -93,7 +93,7 @@ export default function Account({ me }: { me: Me }) {
   return (
     <>
       {acc.pending && (
-        <div className="acct-nag" role="status" style={{ background: '#1f6feb', color: '#fff' }}>
+        <div className="acct-nag info" role="status">
           <Hourglass size={16} />
           <span className="grow">
             Your account is waiting for the admin’s approval. Until then you can look around a few folders.
@@ -173,8 +173,8 @@ function Approved({ username, onClose }: { username: string; onClose: () => void
           <p>
             The admin approved your account. The folders shared with you are open now — have a look around.
           </p>
-          <p style={{ fontSize: 13, color: '#999' }}>
-            A folder with a 🔒 still needs its own code.
+          <p style={{ fontSize: 14 }}>
+            A folder with a lock still needs its own code.
           </p>
           <div className="wl-acts" style={{ justifyContent: 'center' }}>
             <button className="btn btn-primary" onClick={onClose} autoFocus>Let’s go</button>
@@ -195,6 +195,9 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
   onClose: (s: { sq: boolean }) => void;
 }) {
   const [step, setStep] = useState<'hello' | 'setup' | 'done'>('hello');
+  const [current, setCurrent] = useState('');
+  /** Set once the server says too long has passed since signing in. */
+  const [askCurrent, setAskCurrent] = useState(false);
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [withQs, setWithQs] = useState(withQuestions);
@@ -218,11 +221,13 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
     }
     setBusy(true);
     try {
-      if (withQs) { await post({ op: 'questions', items: qaItems(qa) }); setSavedQs(true); }
-      if (!ownPassword) await post({ op: 'password', next: pw });
+      if (withQs) { await post({ op: 'questions', items: qaItems(qa), current }); setSavedQs(true); }
+      if (!ownPassword) await post({ op: 'password', next: pw, current });
       setStep('done');
     } catch (x) {
-      setErr((x as Error).message);
+      const m = (x as Error).message;
+      if (/current password/i.test(m)) setAskCurrent(true);
+      setErr(m);
     } finally {
       setBusy(false);
     }
@@ -236,12 +241,12 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
         <div className="wl-card">
           {step === 'hello' && (
             <>
-              <h2>Welcome, {username} 👋</h2>
+              <h2>Welcome, {username}</h2>
               <p>
                 This is your private gallery.
                 {ownPassword
                   ? withQuestions && ' You can pick three security questions now, so you can reset your password yourself if you ever forget it.'
-                  : ` The password you were given was chosen for you — would you like to set your own?${withQuestions ? ' You can also pick three security questions, so you can reset it yourself if you ever forget it.' : ''}`}
+                  : ` The password you were given was chosen for you. Would you like to set your own?${withQuestions ? ' You can also pick three security questions, so you can reset it yourself if you ever forget it.' : ''}`}
               </p>
               <div className="wl-acts">
                 {nothingToSet ? (
@@ -286,7 +291,13 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
                 </>
               )}
 
-              {err && <p className="gm-err" style={{ marginTop: 10 }}>{err}</p>}
+              {askCurrent && (
+                <label className="field">
+                  <span>The password you signed in with</span>
+                  <input type="password" value={current} onChange={e => setCurrent(e.target.value)} autoComplete="current-password" autoFocus disabled={busy} />
+                </label>
+              )}
+              {err && <p role="alert" className="gm-err" style={{ marginTop: 10 }}>{err}</p>}
               <div className="wl-acts">
                 <button type="button" className="btn" onClick={() => onClose({ sq: false })} disabled={busy}>Skip for now</button>
                 <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
@@ -296,10 +307,10 @@ function Welcome({ username, withQuestions, ownPassword, onClose }: {
 
           {step === 'done' && (
             <>
-              <h2>All set ✓</h2>
+              <h2>All set</h2>
               <p>
                 {ownPassword ? 'Your security questions are saved.' : `Your password is saved${savedQs ? ', and so are your security questions' : ''}.`}
-                {' '}You can change them any time — tap your name at the top of the gallery.
+                {' '}You can change them any time from your account page.
               </p>
               <div className="wl-acts">
                 <button className="btn btn-primary" onClick={() => onClose({ sq: savedQs })} autoFocus>Start exploring</button>

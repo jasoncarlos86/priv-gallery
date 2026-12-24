@@ -54,7 +54,7 @@ function Pairs({ title, icon, rows, empty, applied, onNot }: {
       ) : (
         <div style={{ display: 'grid', gap: 8 }}>
           {rows.map(e => (
-            <div key={`${e.id}-${e.keep.id}`} style={{ display: 'flex', gap: 10, alignItems: 'center', background: '#141414', borderRadius: 8, padding: 8 }}>
+            <div key={`${e.id}-${e.keep.id}`} style={{ display: 'flex', gap: 10, alignItems: 'center', background: 'var(--muted)', borderRadius: 16, padding: 10 }}>
               <Pic thumb={e.thumb} view={e.view} label={e.name} />
               <span className="muted">→ keeps</span>
               <Pic thumb={e.keepLook.thumb} view={e.keepLook.view} label={e.keep.name} />

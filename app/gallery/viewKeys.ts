@@ -23,7 +23,7 @@ export const isTagKey = (f: string | null): boolean => !!f && f.startsWith(TAG);
 export const isSimKey = (f: string | null): boolean => !!f && f.startsWith(SIM);
 export const isLockedKey = (f: string | null): boolean => !!f && f.startsWith(LOCKED);
 
-/** Where to land: the asked-for place if it opens, else the first folder that does. */
+/** Where to land: the asked-for place if it opens, else the For you feed. */
 export function pickStart(want: string | null, list: Folder[], cols: Collection[]): string {
   if (want !== null && (isSearchKey(want) || isSmartKey(want)) && want.length > SMART.length + 1) return want;
   if (want !== null && isTagKey(want) && /^\d+$/.test(want.slice(TAG.length))) return want;
@@ -32,8 +32,7 @@ export function pickStart(want: string | null, list: Folder[], cols: Collection[
   if (want === INBOX) return want;
   const valid = new Set([NEW, FORYOU, ...list.filter(canOpen).map(f => f.path), ...cols.map(c => `fav:${c.id}`)]);
   if (want !== null && valid.has(want)) return want;
-  const first = list.find(canOpen)?.path;
-  return first ?? (cols.length ? `fav:${cols[0].id}` : FORYOU);
+  return FORYOU; // home is a mix from everywhere
 }
 
 /** The address that lists one page of a view. Smart search needs its packed vector. */

@@ -1,44 +1,14 @@
-/* Admin: the prompt at the top of the comments panel — shown exactly as written. */
-
-/* the slot in the comments panel: never more than about half of it, scrolls on its own */
-.cmts-top {
-  flex: 0 0 auto; max-height: 48%; overflow: auto;
-  padding: 10px 14px 0; border-bottom: 1px solid #ffffff12;
-}
-.cmts-note.error { color: #ff7b72; }
-.lb-speed { margin: 0; font-size: 12px; }
-
-.pb { margin: 0 0 12px; }
+/* Admin: the prompt a picture came with, shown exactly as written. */
+.pb { margin: 0 0 16px; }
 .pb-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.pb-title { display: inline-flex; align-items: center; gap: 6px; font: 600 13px system-ui; color: #ddd; }
+.pb-title { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 15px; }
 .pb-head .grow { flex: 1; }
-
-.pb-copy {
-  display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px;
-  background: transparent; color: #bbb; cursor: pointer; transition: background .15s, color .15s, transform .15s;
-}
-.pb-copy:hover { background: #ffffff14; color: #fff; }
-.pb-copy.done { color: #7ee787; background: #2ea04326; transform: scale(1.08); }
-.pb-all {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 8px;
-  border: 1px solid #ffffff26; background: transparent; color: #ccc; font: 600 11px system-ui; cursor: pointer;
-}
-.pb-all:hover { background: #ffffff14; color: #fff; }
-.pb-all.done { border-color: #2ea04388; color: #7ee787; }
-
-/* exactly as written: spaces, tabs and line breaks kept */
-.pb-text {
-  margin: 0; padding: 10px 12px; border-radius: 9px; background: #0c0c0c; border: 1px solid #ffffff12;
-  font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #dedede;
-  white-space: pre-wrap; tab-size: 4; word-break: break-word; overflow: hidden; user-select: text;
-}
-.pb-text.clamped {
-  max-height: 220px;
-  -webkit-mask-image: linear-gradient(#000 75%, transparent);
-          mask-image: linear-gradient(#000 75%, transparent);
-}
-.pb-more {
-  margin-top: 6px; padding: 0; border: 0; background: none; color: #8ab4f8; font: 12px system-ui; cursor: pointer;
-}
-.pb-copied { margin-left: 4px; font: 600 11px system-ui; color: #7ee787; opacity: 0; transition: opacity .2s; }
+.pb-copy { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; }
+.pb-copy:hover, .pb-all:hover { background: var(--secondary); }
+.pb-copy.done, .pb-all.done { color: var(--ok); background: var(--ok-soft); }
+.pb-all { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); background: transparent; font-weight: 600; font-size: 13px; }
+.pb-text { margin: 0; padding: 14px 16px; border-radius: 16px; background: var(--muted); font: 13.5px/1.6 var(--mono); white-space: pre-wrap; tab-size: 4; overflow-wrap: anywhere; overflow: hidden; user-select: text; }
+.pb-text.clamped { max-height: 180px; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+.pb-more { margin-top: 6px; padding: 4px 0; border: 0; background: none; color: var(--lens); font-weight: 600; font-size: 14px; }
+.pb-copied { margin-left: 4px; color: var(--ok); font-weight: 600; font-size: 13px; opacity: 0; transition: opacity .2s; }
 .pb-copied.show { opacity: 1; }

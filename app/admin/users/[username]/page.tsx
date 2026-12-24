@@ -67,7 +67,7 @@ function Meter({ rows }: { rows: TasteRow[] }) {
         <div className="meter" key={r.name}>
           <span className="nm" title={r.name}>{r.name}</span>
           <span className="track">
-            <i style={{ width: `${Math.max(0, r.score / max) * 100}%`, background: r.score < 0 ? '#da3633' : undefined }} />
+            <i style={{ width: `${Math.max(0, r.score / max) * 100}%`, background: r.score < 0 ? 'var(--destructive)' : undefined }} />
           </span>
           <span className="num">
             {r.views}👁 {r.likes}♥
@@ -329,7 +329,7 @@ export default function UserProfilePage() {
                     const ipad = dev.os === 'macOS' && dev.info?.touch;
                     return (
                       <div className="urow" key={dev.id} style={{ padding: '10px 12px' }}>
-                        <div style={{ color: '#9ab' }}><KindIcon kind={ipad ? 'tablet' : dev.kind} /></div>
+                        <div style={{ color: 'var(--muted-foreground)' }}><KindIcon kind={ipad ? 'tablet' : dev.kind} /></div>
                         <div className="umain">
                           <div className="uname" style={{ fontSize: 13 }}>
                             {dev.browser ?? 'Unknown browser'} · {ipad ? 'iPadOS' : dev.os ?? 'Unknown OS'}

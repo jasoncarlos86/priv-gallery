@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass,
-  ChevronLeft, ChevronRight, Hourglass, Inbox
+  ChevronLeft, ChevronRight, Hourglass, Inbox, Play
 } from 'lucide-react';
-import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Tag } from './types';
+import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Item, type Tag } from './types';
 import './scrollrow.css';
 
 export const FORYOU = 'foryou';
@@ -15,7 +15,7 @@ export const FORYOU = 'foryou';
  * The first time it has more to show in a session, it nudges sideways and back,
  * so people notice there's more.
  */
-function ScrollRow({ className, label, children }: { className: string; label: string; children: ReactNode }) {
+function ScrollRow({ className, label, tour, children }: { className: string; label: string; tour?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const nudged = useRef(false);
   const [can, setCan] = useState({ l: false, r: false });
@@ -63,7 +63,7 @@ function ScrollRow({ className, label, children }: { className: string; label: s
   };
 
   return (
-    <div className={`srow${can.l ? ' fl' : ''}${can.r ? ' fr' : ''}`}>
+    <div data-tour={tour} className={`srow${can.l ? ' fl' : ''}${can.r ? ' fr' : ''}`}>
       {can.l && (
         <button className="srow-btn l" onClick={() => go(-1)} aria-label={`Scroll ${label} left`}>
           <ChevronLeft size={18} />
@@ -81,29 +81,24 @@ function ScrollRow({ className, label, children }: { className: string; label: s
 
 function Cover({ f }: { f: Folder }) {
   const [broken, setBroken] = useState(false);
-  if (f.approval) return <span className="fc-ico"><Hourglass size={18} /></span>;
-  if (isWaiting(f)) return <span className="fc-ico"><CalendarClock size={18} /></span>;
-  if (!canOpen(f)) return <span className="fc-ico"><Lock size={18} /></span>;
-  if (!f.cover || broken) return <span className="fc-ico"><FolderIcon size={18} /></span>;
+  if (f.approval) return <Hourglass size={26} />;
+  if (isWaiting(f)) return <CalendarClock size={26} />;
+  if (!canOpen(f)) return <Lock size={26} />;
+  if (!f.cover || broken) return <FolderIcon size={26} />;
   return <img src={f.cover} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} />;
 }
 
 function metaOf(f: Folder): string {
   if (f.approval) return 'After approval';
   if (isWaiting(f)) return `Opens ${fmtOpens(f.opensAt as string)}`;
-  if (!canOpen(f)) return 'Locked';
-  return typeof f.count === 'number' ? `${f.count} item${f.count === 1 ? '' : 's'}` : '\u00a0';
+  if (!canOpen(f)) return 'Needs a code';
+  return typeof f.count === 'number' ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Open folder';
 }
 
-function titleOf(f: Folder): string {
-  if (f.approval) return `${f.name} — opens once your account is approved`;
-  if (isWaiting(f)) return `${f.name} — opens ${fmtOpens(f.opensAt as string)}`;
-  if (!canOpen(f)) return `${f.name} — locked, enter the code to open`;
-  return f.name;
-}
+const spaced = (name: string) => name.replace(/[-_]+/g, ' ');
 
-/** Folder cards on one row; For you, New, Locked (admin), collections and tags on the next. */
-export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, inboxCount, onPick, onNew }: {
+/** Two rows: the shelf (today's reel, then every folder by its cover) and the filters (For you, New, collections, tags). */
+export default function FolderBar({ folders, collections, tags, current, newCount, showNew, lockedCount, inboxCount, reel, reelSeen, hideShelf, onReel, onPick, onNew }: {
   folders: Folder[];
   collections: Collection[];
   tags: Tag[];
@@ -112,107 +107,65 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
   showNew: boolean;
   /** Admin only: how many files are locked (0 hides the chip). */
   lockedCount?: number;
-  /** Admin only: files sent from Grok waiting to be filed (0 hides the chip). */
+  /** Admin only: files sent from outside waiting to be filed (0 hides the chip). */
   inboxCount?: number;
+  /** Today's ten pictures; fewer than three hides the card. */
+  reel: Item[];
+  reelSeen: boolean;
+  hideShelf: boolean;
+  onReel: () => void;
   onPick: (key: string) => void;
   onNew: () => void;
 }) {
   return (
     <>
-      <ScrollRow className="crow" label="Discover">
-        <span className="row-label">Discover</span>
-        <button className="chip new" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)} title="Picked for you">
-          <Compass size={13} /> For you
-        </button>
-        {!!inboxCount && (
-          <button className="chip new" aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent from Grok, waiting to be filed">
-            <Inbox size={13} /> Inbox <span className="cnt">{inboxCount}</span>
-          </button>
-        )}
-        {!!lockedCount && (
-          <button
-            className="chip"
-            aria-pressed={!!current?.startsWith('locked:')}
-            onClick={() => onPick('locked:all')}
-            title="Everything you’ve locked"
-            style={{ color: '#ffd76a' }}
-          >
-            <Lock size={12} /> Locked <span className="cnt">{lockedCount}</span>
-          </button>
-        )}
-        {showNew && (
-          <button className="chip new" aria-pressed={current === NEW} onClick={onNew}>
-            <Sparkles size={13} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}
-          </button>
-        )}
-      </ScrollRow>
-      <details className="legacy-library" open={!!current && (current.startsWith('/') || current.startsWith('fav:'))}>
-        <summary>Original library &amp; collections</summary>
-      {folders.length > 0 && (
-        <ScrollRow className="fcards" label="Original library">
-          <span className="row-label">Original library</span>
+      {!hideShelf && (folders.length > 0 || reel.length > 2) && (
+        <ScrollRow className="shelf" label="Folders" tour="shelf">
+          {reel.length > 2 && (
+            <button className={`reel-card${reelSeen ? ' seen' : ''}`} data-tour="reel" onClick={onReel}>
+              <span className="reel-stack">{reel.slice(0, 3).map(it => <img key={it.id} src={it.thumb} alt="" draggable={false} />)}<i><Play size={20} fill="currentColor" /></i></span>
+              <b>Today’s reel</b>
+              <small>{reel.length} you haven’t seen</small>
+            </button>
+          )}
           {folders.map(f => {
             const shut = !canOpen(f);
             const on = current === f.path;
             return (
-              <button
-                key={f.path}
-                className={`fcard${on ? ' on' : ''}${shut ? ' shut' : ''}`}
-                aria-pressed={on}
-                onClick={() => onPick(f.path)}
-                title={titleOf(f)}
-              >
+              <button key={f.path} className={`fcard${on ? ' on' : ''}${shut ? ' shut' : ''}`} aria-pressed={on} onClick={() => onPick(f.path)}>
                 <span className="fc-cover">
                   <Cover f={f} />
-                  {!shut && f.locked && <span className="fc-badge"><LockOpen size={10} /></span>}
-                  {!shut && f.opensAt && <span className="fc-badge" style={{ left: 2, right: 'auto' }}><CalendarClock size={10} /></span>}
+                  {!shut && f.locked && <span className="fc-badge" title="You have opened this lock"><LockOpen size={14} /></span>}
+                  {!shut && f.opensAt && <span className="fc-badge" title="On a schedule"><CalendarClock size={14} /></span>}
                 </span>
-                <span className="fc-text">
-                  <span className="fc-name">{f.name}</span>
-                  <span className="fc-meta">{metaOf(f)}</span>
-                </span>
+                <b>{spaced(f.name)}</b>
+                <small>{metaOf(f)}</small>
               </button>
             );
           })}
         </ScrollRow>
       )}
 
-      {(collections.length > 0 || tags.length > 0) && <ScrollRow className="crow" label="collections and tags">
-        {collections.length > 0 && (
-          <>
-            <span className="row-sep" aria-hidden />
-            <span className="row-label">Legacy collections</span>
-            {collections.map(c => (
-              <button
-                key={c.id}
-                className="chip fav"
-                aria-pressed={current === `fav:${c.id}`}
-                onClick={() => onPick(`fav:${c.id}`)}
-              >
-                {c.isDefault ? <Heart size={12} fill="currentColor" /> : <Bookmark size={12} />}
-                {c.name} <span className="cnt">{c.n}</span>
-              </button>
-            ))}
-          </>
+      <ScrollRow className="crow" label="Filters" tour="chips">
+        <button className="chip" aria-pressed={current === FORYOU} onClick={() => onPick(FORYOU)}><Compass size={17} /> For you</button>
+        {showNew && (
+          <button className="chip new" aria-pressed={current === NEW} onClick={onNew}><Sparkles size={17} /> New {newCount > 0 && <span className="cnt">{newCount}</span>}</button>
         )}
-        {tags.length > 0 && (
-          <>
-            <span className="row-sep" aria-hidden />
-            <span className="row-label">Tags:</span>
-            {tags.map(t => (
-              <button
-                key={t.id}
-                className="chip tagc"
-                aria-pressed={current === `tag:${t.id}`}
-                onClick={() => onPick(`tag:${t.id}`)}
-              >
-                <Hash size={11} />{t.name} <span className="cnt">{t.n}</span>
-              </button>
-            ))}
-          </>
+        {!!inboxCount && (
+          <button className="chip" aria-pressed={current === 'inbox'} onClick={() => onPick('inbox')} title="Sent in from outside, waiting to be filed"><Inbox size={17} /> Inbox <span className="cnt">{inboxCount}</span></button>
         )}
-      </ScrollRow>}
-      </details>
+        {!!lockedCount && (
+          <button className="chip" aria-pressed={!!current?.startsWith('locked:')} onClick={() => onPick('locked:all')} title="Everything you’ve locked"><Lock size={16} /> Locked <span className="cnt">{lockedCount}</span></button>
+        )}
+        {collections.map(c => (
+          <button key={c.id} className="chip" aria-pressed={current === `fav:${c.id}`} onClick={() => onPick(`fav:${c.id}`)}>
+            {c.isDefault ? <Heart size={16} className="red" fill="currentColor" /> : <Bookmark size={16} />} {c.name} <span className="cnt">{c.n}</span>
+          </button>
+        ))}
+        {tags.map(t => (
+          <button key={t.id} className="chip" aria-pressed={current === `tag:${t.id}`} onClick={() => onPick(`tag:${t.id}`)}><Hash size={15} />{t.name} <span className="cnt">{t.n}</span></button>
+        ))}
+      </ScrollRow>
     </>
   );
 }

@@ -1,0 +1,13 @@
+.you { max-width: 1120px; margin: 0 auto; padding: 40px var(--gutter) 70px; }
+.you-head { display: flex; align-items: center; gap: 24px; margin-bottom: 34px; }
+.you-head h1 { margin: 0; font-size: clamp(34px, 5vw, 56px); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.you-head p { margin: 4px 0 0; font-size: 16px; }
+.profile-face { display: grid; place-items: center; flex: none; width: 104px; height: 104px; border-radius: 50%; background: var(--lens-soft); color: var(--lens); font: 700 50px/1 var(--display); }
+.you-grid { columns: 2 380px; column-gap: 16px; }
+.you-card { break-inside: avoid; display: grid; gap: 14px; margin-bottom: 16px; padding: 26px; border-radius: var(--radius-lg); background: var(--card); }
+.you-card h2 { display: flex; align-items: center; gap: 11px; margin: 0; font-size: 23px; }
+.you-card p { margin: 0; }
+.you-card .muted { font-size: 15px; }
+.you-card .field { margin: 0; }
+.you-card .field > span { font-size: 14px; font-weight: 600; }
+@media (max-width: 760px) { .you { padding-top: 24px; } .profile-face { width: 74px; height: 74px; font-size: 36px; } .you-card { padding: 20px; } }

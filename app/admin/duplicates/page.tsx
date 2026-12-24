@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ScanSearch, RotateCcw, Trash2, Layers, X, Play, ArrowLeft, Settings } from 'lucide-react';
-import '../../features.css';
 import { clusterDuplicates, pairKey } from '@/lib/duplicate-clusters';
 
 type H = {

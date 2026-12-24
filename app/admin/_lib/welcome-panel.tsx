@@ -15,7 +15,7 @@ type U = {
 
 const Mark = ({ at }: { at: string | null }) =>
   at
-    ? <span title={new Date(at).toLocaleString()} style={{ color: '#7ee787' }}><Check size={15} /></span>
+    ? <span title={new Date(at).toLocaleString()} style={{ color: 'var(--ok)' }}><Check size={15} /></span>
     : <span style={{ opacity: 0.35 }}><Minus size={15} /></span>;
 
 export default function WelcomePanel() {
@@ -70,7 +70,7 @@ export default function WelcomePanel() {
         </span>
       </div>
 
-      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+      <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         Showing the welcome again doesn’t change anyone’s password or questions — it only opens the welcome
         screen the next time they open the gallery.
       </p>

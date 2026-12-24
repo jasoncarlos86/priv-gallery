@@ -48,16 +48,16 @@ export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardI
     setRunning(false);onDone();
   }
   return <section className="board-upload-card">
-    <div className="board-upload-top"><div><h2>Upload media</h2><p>Uploads start private. Choose a board or add them to your library.</p></div><span>{fmtBytes(usage.used)} / {fmtBytes(usage.quota)} reserved</span></div>
+    <div className="board-upload-top"><div><h2>Add your own pictures</h2><p>Only you can see them until you decide otherwise.</p></div><span>{fmtBytes(usage.used)} / {fmtBytes(usage.quota)} used</span></div>
     <select aria-label="Upload destination" value={board} onChange={e=>setBoard(e.target.value)} disabled={running}><option value="">My uploads only</option>{boards.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
     {!usage.enabled?<p role="status">Uploads are disabled by your administrator.</p>:<>
       <input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" hidden onChange={e=>{if(e.target.files)select(e.target.files);e.target.value='';}}/>
       <button className={`board-drop${drag?' dragging':''}`} disabled={running} onClick={()=>input.current?.click()} onDragOver={e=>{e.preventDefault();if(!running)setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!running)select(e.dataTransfer.files);}}>
-        <UploadCloud size={28}/><strong>Choose images or videos</strong><span>or drop files here · images up to 25 MiB, videos up to 100 MiB</span>
+        <UploadCloud size={28}/><strong>Choose images or videos</strong><span>or drop files here · pictures up to 25 MB, videos up to 100 MB</span>
       </button>
       <div className="board-upload-queue">{entries.map(e=><div key={e.id} className="board-upload-row"><span><strong>{e.file.name}</strong><small>{e.error||e.status} · {fmtBytes(e.file.size)}</small>{e.status==='uploading'&&<progress max={100} value={e.progress}/>}</span>{e.status==='done'?<CheckCircle2 size={18}/>:<button disabled={running} onClick={()=>setEntries(p=>p.filter(x=>x.id!==e.id))}>Remove</button>}</div>)}</div>
-      <button className="board-primary" disabled={running||!entries.some(e=>e.status==='queued'||(e.status==='error'&&e.fileId&&e.reservation))} onClick={()=>void start()}>{running?'Uploading…':'Upload selected / retry registration'}</button>
-      <small>Possible duplicates are flagged using a client checksum or matching name and size. No media is automatically deleted. Failed or unconfirmed upload reservations count towards your quota until reviewed. Failed registrations can be retried here without uploading again.</small>
+      <button className="board-primary" disabled={running||!entries.some(e=>e.status==='queued'||(e.status==='error'&&e.fileId&&e.reservation))} onClick={()=>void start()}>{running?'Uploading…':'Upload'}</button>
+      <small>If a picture looks like one you already have, you’ll be asked first. Uploads that never finish give their space back on their own within two days.</small>
     </>}
   </section>;
 }

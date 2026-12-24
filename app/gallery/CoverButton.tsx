@@ -39,7 +39,7 @@ export default function CoverButton({ fileId }: { fileId: string }) {
 
   return (
     <button
-      className={`lb-icon${info.pinned ? ' on' : ''}`}
+      className={`icon-btn${info.pinned ? ' on' : ''}`}
       onClick={() => void toggle()}
       disabled={busy}
       aria-pressed={info.pinned}

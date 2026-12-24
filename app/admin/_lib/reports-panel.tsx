@@ -153,7 +153,7 @@ export default function ReportsPanel() {
       )}
 
       {reports.length > 0 && (
-        <div className="tools" style={{ background: '#1a1a1a', border: '1px solid #2c2c2c', borderRadius: 10, padding: '8px 10px' }}>
+        <div className="tools" style={{ background: 'var(--muted)', borderRadius: 18, padding: '8px 10px' }}>
           <label className="check-row" style={{ margin: 0 }}>
             <input
               type="checkbox"
@@ -186,7 +186,7 @@ export default function ReportsPanel() {
           {reports.map(r => {
             const isOpen = r.open > 0;
             return (
-              <div className="rcard" key={r.fileId} style={picked.has(r.fileId) ? { borderColor: '#1f6feb' } : undefined}>
+              <div className="rcard" key={r.fileId} style={picked.has(r.fileId) ? { borderColor: 'var(--primary)' } : undefined}>
                 <div className="rmedia" style={{ position: 'relative' }}>
                   <MiniThumb media={r.media} thumb={r.thumb} view={r.view} />
                   <input

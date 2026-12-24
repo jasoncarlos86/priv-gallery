@@ -168,3 +168,14 @@ export function bestOf(list: Item[]): Item {
     (b.size || 0) - (a.size || 0)
   )[0];
 }
+
+/** A friendlier title than the file name: "Golden-hour-7.jpg" → "Golden hour 7", "IMG_20261220_143022.jpg" → its date. */
+export function prettyName(name: string): string {
+  const bare = name.replace(/\.[a-z0-9]{2,5}$/i, '');
+  const cam = /^(?:IMG|VID|AUD|PXL|DSC|MVIMG)[-_]?(\d{4})(\d{2})(\d{2})/i.exec(bare);
+  if (cam) {
+    const d = new Date(Number(cam[1]), Number(cam[2]) - 1, Number(cam[3]));
+    if (!Number.isNaN(d.getTime())) return d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+  return bare.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim() || name;
+}

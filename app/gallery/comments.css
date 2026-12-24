@@ -1,114 +1,29 @@
-/* Lightbox: dislike button state, the side drawer, threads, mentions and the docked desktop layout. */
-.lb-icon .cnt { font: 700 10px system-ui; margin-left: 3px; }
-.lb-icon.with-cnt { display: inline-flex; align-items: center; padding: 0 9px; }
-.lb-icon.lb-dis-on { color: #ffb35c; background: #b3610040; }
-.lb-icon.on { background: #1f6feb; }
-
-.cmts {
-  position: fixed; z-index: 5; right: 0;
-  top: calc(60px + env(safe-area-inset-top)); bottom: 0;
-  width: min(380px, 100vw);
-  display: flex; flex-direction: column;
-  background: #141414f7; border-left: 1px solid #ffffff1a;
-  backdrop-filter: blur(6px);
-}
-.cmts-head {
-  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-  border-bottom: 1px solid #ffffff12; font-weight: 600; font-size: 14px;
-}
-.cmts-head .x {
-  margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px;
-  background: transparent; border: 0; border-radius: 8px; color: #bbb; cursor: pointer;
-}
-.cmts-head .x:hover { background: #ffffff14; color: #fff; }
-.cmts-list {
-  flex: 1; overflow-y: auto; overscroll-behavior: contain;
-  padding: 10px 12px; display: grid; gap: 12px; align-content: start;
-}
-.cmts-empty { font-size: 13px; opacity: .6; text-align: center; margin-top: 20px; }
-.cmt { display: grid; gap: 3px; font-size: 13px; }
-.cmt.reply { margin: -4px 0 0 16px; padding-left: 10px; border-left: 2px solid #ffffff14; }
-.cmt .who { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
-.cmt .who b { font-weight: 600; }
-.cmt .who .me { color: #79b8ff; }
-.cmt .body { white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
-.cmt .mention { color: #79b8ff; font-weight: 600; }
-.cmt .acts { display: flex; gap: 12px; }
-.cmt .acts button {
-  display: inline-flex; align-items: center; gap: 4px;
-  background: none; border: 0; padding: 0; color: #888; font-size: 11px; cursor: pointer;
-}
-.cmt .acts button:hover { color: #ddd; }
-.cmt .acts button.danger:hover { color: #ff9b93; }
-.cmts-note { padding: 8px 12px; font-size: 12px; color: #e3b341; border-top: 1px solid #ffffff12; }
-
-.cmts-replying {
-  display: flex; align-items: center; gap: 6px; padding: 6px 12px 0;
-  font-size: 12px; color: #9ab;
-}
-.cmts-replying button {
-  margin-left: auto; display: grid; place-items: center; width: 22px; height: 22px;
-  border: 0; border-radius: 6px; background: transparent; color: #aaa; cursor: pointer;
-}
-.cmts-replying button:hover { background: #ffffff14; color: #fff; }
-
-.cmts-form {
-  position: relative;
-  display: flex; gap: 8px; align-items: flex-end;
-  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-  border-top: 1px solid #ffffff12;
-}
-.cmts-replying + .cmts-form { border-top: 0; padding-top: 6px; }
-.cmts-form textarea {
-  flex: 1; resize: none; min-height: 40px; max-height: 120px; padding: 9px 11px;
-  border-radius: 10px; border: 1px solid #3a3a3a; background: #0f0f0f; color: #eee; font: 14px system-ui;
-}
-.cmts-form .send {
-  display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto;
-  border: 0; border-radius: 10px; background: #1f6feb; color: #fff; cursor: pointer;
-}
-.cmts-form .send:disabled { opacity: .45; cursor: default; }
-
-/* @name suggestions, just above the text box */
-.mention-pop {
-  position: absolute; left: 12px; bottom: calc(100% - 4px); z-index: 2;
-  min-width: 180px; max-width: calc(100% - 24px);
-  display: grid; padding: 4px; border-radius: 10px;
-  background: #1c1c1c; border: 1px solid #333; box-shadow: 0 8px 24px #0008;
-}
-.mention-pop button {
-  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 0; border-radius: 7px;
-  background: transparent; color: #ddd; font: 13px system-ui; text-align: left; cursor: pointer;
-}
-.mention-pop button:hover, .mention-pop button.on { background: #1f6feb33; color: #fff; }
-.mention-pop .av {
-  width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
-  background: linear-gradient(135deg, #1f6feb, #a371f7); color: #fff; font: 700 10px system-ui;
-}
-
-/* phones: the drawer is a bottom sheet */
-@media (max-width: 640px) {
-  .cmts {
-    top: auto; left: 0; width: auto; height: 62dvh;
-    border-left: 0; border-top: 1px solid #ffffff1a; border-radius: 14px 14px 0 0;
-  }
-}
-
-/* larger screens: versions on the left, comments/stats docked on the right, picture in between.
-   ".lb.lb2" outranks the older lightbox rules in features.css. */
-@media (min-width: 641px) {
-  .lb.lb2 .vbar { left: 0; right: auto; border-left: 0; border-right: 1px solid #ffffff14; }
-  .lb.lb2.has-v .lb-media { margin-right: 0; margin-left: 112px; }
-  .lb.lb2.has-v .lb-prev { left: 112px; }
-  .lb.lb2.has-v .lb-next { right: 0; }
-  .lb.lb2.has-v .lb-media img,
-  .lb.lb2.has-v .lb-media video { max-width: calc(100vw - 124px); }
-
-  .lb.lb2.has-p .lb-media { margin-right: 380px; }
-  .lb.lb2.has-p .lb-next { right: 380px; }
-  .lb.lb2.has-p .lb-media img,
-  .lb.lb2.has-p .lb-media video { max-width: calc(100vw - 392px); }
-
-  .lb.lb2.has-p.has-v .lb-media img,
-  .lb.lb2.has-p.has-v .lb-media video { max-width: calc(100vw - 504px); }
-}
+/* Comments in the closeup panel. */
+.cmts { display: flex; flex-direction: column; flex: 1; min-height: 190px; }
+.cmts-head { margin: 4px 0 10px; font-size: 18px; }
+.cmts-list { display: grid; gap: 16px; align-content: start; max-height: 44dvh; overflow-y: auto; overscroll-behavior: auto; padding-right: 4px; }
+.cmts-empty { margin: 0; color: var(--muted-foreground); font-size: 15px; }
+.cmt { display: grid; gap: 2px; font-size: 15px; }
+.cmt.reply { margin-left: 18px; padding-left: 14px; border-left: 2px solid var(--border); }
+.cmt .who { display: flex; gap: 8px; align-items: baseline; }
+.cmt .who .muted { font-size: 13px; }
+.cmt .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.cmt .mention { color: var(--lens); font-weight: 700; }
+.cmt .acts { display: flex; gap: 14px; }
+.cmt .acts button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0; border: 0; background: none; color: var(--muted-foreground); font-size: 13px; font-weight: 600; }
+.cmt .acts button:hover { color: var(--foreground); }
+.cmt .acts button.danger:hover { color: var(--destructive); }
+.cmts-note { padding: 10px 14px; margin-top: 10px; border-radius: 14px; background: var(--gold-soft); color: var(--gold); font-size: 14px; }
+.cmts-note.error { background: var(--destructive-soft); color: var(--destructive); }
+.cmts-replying { display: flex; align-items: center; gap: 6px; padding: 10px 6px 0; color: var(--muted-foreground); font-size: 14px; }
+.cmts-replying button { margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; }
+.cmts-replying button:hover { background: var(--secondary); }
+.cmts-form { position: relative; display: flex; gap: 8px; align-items: flex-end; margin-top: 18px; }
+.cmts-form textarea { flex: 1; min-width: 0; resize: none; min-height: 50px; max-height: 140px; padding: 13px 18px; border: 2px solid transparent; border-radius: 25px; background: var(--secondary); font-size: 16px; line-height: 1.3; field-sizing: content; }
+.cmts-form textarea:focus { outline: 0; border-color: var(--ring); background: var(--input); }
+.cmts-form .send { display: grid; place-items: center; flex: none; width: 50px; height: 50px; border: 0; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); }
+.cmts-form .send:disabled { background: var(--secondary); color: var(--muted-foreground); opacity: 1; }
+.mention-pop { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 2; min-width: 200px; display: grid; padding: 6px; border-radius: 18px; background: var(--popover); box-shadow: var(--shadow), 0 0 0 1px var(--border); }
+.mention-pop button { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 12px; border: 0; border-radius: 12px; background: transparent; font-weight: 600; text-align: left; }
+.mention-pop button:hover, .mention-pop button.on { background: var(--secondary); }
+.mention-pop .av, .fs-av, .avatar { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--lens-soft); color: var(--lens); font: 700 14px/1 var(--display); }

@@ -1,27 +1,21 @@
-/* Bell: tabs for uploads vs replies & mentions, and the notification rows. */
-.bp-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 9px; background: #ffffff0d; }
-.bp-tabs button {
-  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 6px 8px; border: 0; border-radius: 7px; background: transparent;
-  color: #bbb; font: 600 12px system-ui; cursor: pointer;
-}
-.bp-tabs button[aria-pressed="true"] { background: #1f6feb; color: #fff; }
-.bp-tabs .n { min-width: 16px; padding: 0 5px; border-radius: 8px; background: #da3633; color: #fff; font-size: 10px; line-height: 16px; }
-
-.notes { display: grid; gap: 2px; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
-.note {
-  width: 100%; display: flex; gap: 10px; align-items: center; padding: 7px;
-  border: 0; border-radius: 9px; background: transparent; color: inherit;
-  font: inherit; text-align: left; cursor: pointer;
-}
-.note:hover { background: #ffffff0d; }
-.note.unread { background: #1f6feb1a; }
-.note .th {
-  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 7px; overflow: hidden;
-  background: #262626; display: grid; place-items: center; color: #888;
-}
-.note .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.note .tx { min-width: 0; display: grid; gap: 2px; font-size: 13px; }
-.note .tx .s { font-size: 12px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note .tx .t { font-size: 11px; opacity: .5; }
-.note .dotu { flex: 0 0 auto; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: #1f6feb; }
+/* Notifications: new uploads, replies and mentions. */
+.bp-head { display: flex; align-items: center; gap: 8px; }
+.bp-tabs { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--secondary); }
+.bp-tabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 999px; background: transparent; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.bp-tabs button[aria-pressed='true'] { background: var(--card); box-shadow: 0 1px 4px rgb(0 0 0 / .16); }
+.bp-tabs .n { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--primary); color: var(--primary-foreground); font: 700 12px/20px var(--font); }
+.bp-close { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; }
+.bp-close:hover { background: var(--secondary); }
+.bp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bp-empty { margin: 40px 0; color: var(--muted-foreground); text-align: center; }
+.bp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.notes { display: grid; gap: 2px; margin: 0 -8px; }
+.note { width: 100%; display: flex; gap: 12px; align-items: center; padding: 9px; border: 0; border-radius: 18px; background: transparent; text-align: left; }
+.note:hover { background: var(--secondary); }
+.note.unread { background: var(--primary-soft); }
+.note .th { flex: none; width: 54px; height: 54px; border-radius: 15px; overflow: hidden; background: var(--secondary); display: grid; place-items: center; color: var(--muted-foreground); }
+.note .th img { width: 100%; height: 100%; object-fit: cover; }
+.note .tx { min-width: 0; display: grid; font-size: 15px; line-height: 1.35; }
+.note .tx .s { color: var(--muted-foreground); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note .tx .t { color: var(--muted-foreground); font-size: 13px; }
+.note .dotu { flex: none; width: 10px; height: 10px; margin-left: auto; border-radius: 50%; background: var(--primary); }

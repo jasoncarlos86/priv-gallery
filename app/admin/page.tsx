@@ -109,29 +109,29 @@ export default function DashboardPage() {
       <div className="top">
         <h1>Dashboard</h1>
         <span style={{ marginLeft: 'auto' }} />
-        <Link className="btn" href="/admin/settings?tab=system&sub=health">Diagnostics</Link>
+        <Link className="btn" href="/admin/settings?tab=system&sub=health">Health</Link>
         <button className="btn" disabled={loading} onClick={() => void load()}>Refresh</button>
         <DaysPicker value={days} onChange={setDays} />
       </div>
 
       {due && (
         <Link href="/admin/settings?tab=usage" className="hint" style={{ display: 'flex', gap: 8, alignItems: 'center', textDecoration: 'none' }}>
-          <Gauge size={16} /> Monthly check: have a look at ImageKit, Neon and Vercel usage →
+          <Gauge size={16} /> Monthly check: see how much of your free ImageKit, Neon and Vercel plans you’ve used
         </Link>
       )}
 
-      <nav className="admin-shortcuts" aria-label="Common tasks">
-        <Link href="/admin/settings?tab=folders&sub=inbox"><strong>Grok inbox</strong><span>Review incoming media</span></Link>
-        <Link href="/admin/duplicates"><strong>Duplicate review</strong><span>Inspect matching files</span></Link>
-        <Link href="/admin/settings?tab=access&sub=signups"><strong>Access requests</strong><span>Manage sign-ups</span></Link>
-        <Link href="/admin/settings?tab=cleanup&sub=backup"><strong>Backup & recovery</strong><span>Manage library data</span></Link>
+      <nav className="admin-shortcuts" aria-label="Common tasks" data-tour="shortcuts">
+        <Link href="/admin/settings?tab=folders&sub=inbox"><strong>Inbox</strong><span>File what was sent in</span></Link>
+        <Link href="/admin/duplicates"><strong>Duplicates</strong><span>Clear out copies</span></Link>
+        <Link href="/admin/settings?tab=access&sub=signups"><strong>Access requests</strong><span>Let new people in</span></Link>
+        <Link href="/admin/settings?tab=cleanup&sub=backup"><strong>Backup</strong><span>Download your data</span></Link>
       </nav>
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
       {loading && !d && <p className="muted">Loading…</p>}
 
       {d && (
         <>
-          <div className="stats">
+          <div className="stats" data-tour="stats">
             <Link href="/admin/users" className="stat">
               <span className="k"><Users size={14} /> Active today</span>
               <span className="v">{d.active.today}</span>
@@ -215,7 +215,7 @@ export default function DashboardPage() {
                       <Avatar name={m.username} />
                       <span>{m.username}</span>
                       <span className="muted">{ago(m.last)}</span>
-                      <span className="n">{m.views} 👁 · {dur(m.ms)} · {m.likes} ♥ · {m.comments} 💬</span>
+                      <span className="n">{m.views} views · {dur(m.ms)} · {m.likes} likes</span>
                     </Link>
                   ))}
                 </div>

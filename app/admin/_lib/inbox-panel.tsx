@@ -66,7 +66,7 @@ export default function InboxPanel() {
 
   return (
     <>
-      <p className="hint" style={{ background: '#1f6feb14', borderColor: '#1f6feb40', color: '#a5c8ff' }}>
+      <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         The Grok script (v8) can send pictures and videos straight into a hidden <b>Inbox</b> here. Only you see it —
         open <b>📥 Inbox</b> in the gallery, select files, and <b>File them</b> into a folder.
       </p>

@@ -1,51 +1,64 @@
-/* Gallery tiles: locked look, admin marks, reason chip, and the admin's prompt button. */
+/* A picture on the wall. Its buttons show on hover, on keyboard focus, and always on touch screens. */
+.cell { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: var(--secondary); isolation: isolate; }
+.cell > img, .cell > video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.tile-activate { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: zoom-in; transition: background .18s; }
+.tile-activate:focus-visible { outline: 4px solid var(--ring); outline-offset: -4px; }
+.cell:is(:hover, :focus-within, .tour-peek) .tile-activate { background: rgb(12 8 9 / .3); }
 
-.cell.locked { overflow: hidden; background: #1a1a1a; }
-.t-blur {
-  width: 100%; height: 100%; object-fit: cover; display: block;
-  filter: blur(10px) saturate(1.2); transform: scale(1.15);
-}
-.t-lockover {
-  position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 6px;
-  background: rgba(0, 0, 0, .28); color: #fff; text-align: center; pointer-events: none;
-}
-.t-lockover .ring {
-  width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
-  background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
-}
-.t-lockover b { font: 600 12px system-ui; text-shadow: 0 1px 4px #000; }
-.t-lockover small { font: 11px system-ui; opacity: .85; text-shadow: 0 1px 4px #000; }
+.tile-save { position: absolute; z-index: 3; top: 12px; right: 12px; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 19px; border: 0; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-weight: 700; font-size: 16px; }
+.tile-save:hover { background: var(--primary-hover); }
+.tile-save.done { background: #14181d; color: #fff; }
+.tile-tools { position: absolute; z-index: 3; right: 12px; bottom: 12px; display: flex; gap: 7px; }
+.tile-ic { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: rgb(255 255 255 / .93); color: #14181d; }
+.tile-ic:hover { background: #fff; }
+.tile-ic.on { color: #d2233a; }
+.tile-ic:active, .tile-save:active { transform: scale(.92); }
+.tile-save, .tile-ic { opacity: 0; transition: opacity .15s, transform .15s var(--ease), background .15s; }
+.cell:is(:hover, :focus-within, .tour-peek) :is(.tile-save, .tile-ic), .tile-ic.on, .tile-ic[aria-expanded='true'] { opacity: 1; }
 
-.t-lockmark {
-  position: absolute; left: 6px; top: 6px; z-index: 2; display: grid; place-items: center;
-  width: 22px; height: 22px; border-radius: 6px; background: #000b; color: #ffd76a; pointer-events: none;
-}
-.t-lockmark.below-new { top: 30px; }
+.t-marks { position: absolute; z-index: 2; top: 12px; left: 12px; display: flex; gap: 5px; pointer-events: none; }
+.t-mark { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 9px; border-radius: 999px; background: rgb(255 255 255 / .93); color: #14181d; font-weight: 700; font-size: 13px; }
+.t-mark.new { background: #0b6a74; color: #fff; }
+.t-mark.gold { color: #7f5300; }
+.tile-info { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: grid; padding: 44px 104px 14px 15px; pointer-events: none; color: #fff; text-align: left; background: linear-gradient(transparent, rgb(12 8 9 / .72)); }
+.tile-info strong { font-size: 15px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-info small { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell:not(.with-details) .tile-info { opacity: 0; transition: opacity .15s; }
+.cell:not(.with-details):is(:hover, :focus-within) .tile-info { opacity: 1; }
 
-.t-reason {
-  position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 46px);
-  padding: 2px 7px; border-radius: 999px; background: #000b; color: #ddd;
-  font: 600 10px system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  pointer-events: none; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
-}
+/* selecting */
+.cell.picking .tile-activate { cursor: pointer; }
+.cell.sel { outline: 4px solid var(--primary); outline-offset: 3px; }
+.cell.sel > :is(img, video, .ph) { scale: .94; border-radius: 16px; }
+.cell > :is(img, video, .ph) { transition: scale .2s var(--ease); }
+.check { position: absolute; z-index: 2; top: 12px; right: 12px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 3px solid #fff; background: rgb(12 8 9 / .4); color: #fff; pointer-events: none; }
+.cell.sel .check { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
 
-/* admin only: the file's prompt — hover to read, tap to copy */
-.t-prompt {
-  position: absolute; left: 6px; bottom: 6px; z-index: 3; display: inline-flex; align-items: center; gap: 4px;
-  padding: 3px 8px; border: 0; border-radius: 999px; background: #000c; color: #cfd8ff;
-  font: 600 10px system-ui; cursor: pointer; opacity: 0; transition: opacity .15s;
-  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
-}
-.t-prompt.raised { bottom: 30px; }
-.cell:hover .t-prompt, .cell:focus-within .t-prompt { opacity: 1; }
-.t-prompt:hover { background: #1f6febdd; color: #fff; }
-.t-prompt.copied { background: #2ea043dd; color: #fff; }
-@media (hover: none) { .t-prompt { opacity: .9; } }
+/* locked for this person */
+.t-blur { filter: blur(12px) saturate(1.2); transform: scale(1.18); }
+.t-lockover { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 8px; background: rgb(12 8 9 / .34); color: #fff; }
+.t-lockover .ring { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #f3c469; color: #2b1d04; }
 
-/* The positioned native button covers the whole thumbnail. Secondary actions sit above it. */
-.cell .tile-activate:focus-visible { outline: 3px solid #b5c7ff; outline-offset: -3px; }
-.cell.with-details .badge-v { bottom: 51px; }
-.cell .tile-fav, .cell .t-prompt { z-index: 3; }
-.cell .tile-board{position:absolute;right:6px;top:44px;z-index:3;display:grid;place-items:center;width:31px;height:31px;border-radius:9px;border:1px solid #ffffff30;background:#111923c9;color:#fff;cursor:pointer;opacity:0;transition:opacity .15s}
-.cell:hover .tile-board,.cell:focus-within .tile-board{opacity:1}
-@media(hover:none){.cell .tile-board{opacity:1}}
+/* list layout */
+.media-list .cell { display: flex; align-items: center; height: 88px; aspect-ratio: auto; background: transparent; border-radius: 18px; }
+.media-list .cell:hover { background: var(--secondary); }
+.media-list .cell > :is(img, video, .ph) { width: 112px; height: 76px; margin: 6px; border-radius: 14px; flex: none; }
+.media-list .cell .tile-activate { background: transparent !important; }
+.media-list .tile-info { inset: 0 230px 0 134px; padding: 0; align-content: center; background: none; color: var(--foreground); }
+.media-list .tile-info small { color: var(--muted-foreground); }
+.media-list .tile-tools { bottom: 25px; right: 108px; }
+.media-list .tile-ic { background: transparent; color: var(--foreground); }
+.media-list .tile-save { top: 22px; }
+.media-list .check { top: 28px; right: 20px; }
+
+@media (hover: none), (max-width: 760px) {
+  .tile-save { display: none; }                         /* one thumb-sized menu instead of a crowded picture */
+  .tile-ic { opacity: 1; width: 36px; height: 36px; }
+  .cell { border-radius: 16px; }
+  .tile-tools { right: 8px; bottom: 8px; gap: 5px; }
+  .t-marks { top: 8px; left: 8px; }
+  .cell:not(.with-details) .tile-info { display: none; }
+  .tile-info { padding: 40px 88px 12px 12px; }
+  .media-list .tile-info { inset: 0 96px 0 134px; }
+  .media-list .tile-tools { right: 8px; }
+}

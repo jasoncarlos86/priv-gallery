@@ -85,10 +85,6 @@ export default function FileStats({ fileId, onClose }: { fileId: string; onClose
 
   return (
     <div className="cmts" onClick={e => e.stopPropagation()}>
-      <div className="cmts-head">
-        <Info size={16} /> Stats
-        <button className="x" onClick={onClose} aria-label="Close stats"><X size={16} /></button>
-      </div>
 
       <div className="fs-body">
         {err && <p className="gm-err" style={{ margin: 0 }}>{err}</p>}

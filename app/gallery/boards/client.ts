@@ -2,7 +2,8 @@ export type Visibility='private'|'shared'|'community';
 export type BoardInfo={id:string;owner:string;name:string;description:string;visibility:Visibility;owned:boolean;updated:string;cover?:string|null;following?:boolean;coverFileId?:string|null};
 export type MediaItem={id:string;name:string;source:'legacy'|'personal';audience?:Visibility;media:string;size:number|null;width:number|null;height:number|null;thumb:string;view:string;originBoard?:string;creator?:string;boardName?:string;reason?:string;ownAsset?:boolean;canRemove?:boolean;pinned?:boolean;tags?:string[];caption?:string};
 export type Usage={enabled:boolean;used:number;quota:number};
-export const visibilityLabels:Record<Visibility,string>={private:'Only me',shared:'Invited members',community:'Community'};
+export const visibilityLabels:Record<Visibility,string>={private:'Only me',shared:'People you invite',community:'Community'};
+export const visibilityNotes:Record<Visibility,string>={private:'Nobody else can open it',shared:'Members you pick by name',community:'Every active member'};
 export async function request<T>(path:string,body?:Record<string,unknown>,signal?:AbortSignal):Promise<T>{
   const r=await fetch(path,{cache:'no-store',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
   const d=await r.json().catch(()=>({}));
