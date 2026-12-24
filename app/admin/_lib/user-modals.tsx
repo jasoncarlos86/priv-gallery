@@ -58,20 +58,20 @@ export function FolderPicker({ all, value, onChange }: {
   const chosen = value ?? [];
   return (
     <div className="field">
-      <label>Folders this user can see</label>
+      <label>Boards this user can see</label>
       <div className="radios">
         <label className="check-row">
           <input type="radio" name="fscope" checked={everything} onChange={() => onChange(null)} />
-          <span>All folders, including ones added later</span>
+          <span>All boards, including ones added later</span>
         </label>
         <label className="check-row">
           <input type="radio" name="fscope" checked={!everything} onChange={() => onChange(chosen)} />
-          <span>Only the folders I pick</span>
+          <span>Only the boards I pick</span>
         </label>
       </div>
       {!everything && (
         <div className="fpick">
-          {all.length === 0 && <span className="muted">No folders found.</span>}
+          {all.length === 0 && <span className="muted">No boards found.</span>}
           {all.map(f => (
             <label key={f.path} className="fopt">
               <input
@@ -87,7 +87,7 @@ export function FolderPicker({ all, value, onChange }: {
             <button type="button" className="btn" onClick={() => onChange([])}>None</button>
           </div>
           {chosen.length === 0 && (
-            <span className="gm-err" style={{ gridColumn: '1 / -1' }}>With no folders, this user will see nothing.</span>
+            <span className="gm-err" style={{ gridColumn: '1 / -1' }}>With no boards, this user will see nothing.</span>
           )}
         </div>
       )}
@@ -168,15 +168,15 @@ export function EditFolders({ user, all, onClose, onDone }: {
   const stale = (user.folders || []).filter(p => !all.some(f => f.path === p));
 
   return (
-    <Sheet title={`Folders — ${user.username}`} onClose={onClose} wide>
+    <Sheet title={`Boards — ${user.username}`} onClose={onClose} wide>
       {stale.length > 0 && (
         <p className="hint">
-          This user still has access to {stale.length === 1 ? 'a folder' : 'folders'} that no longer exist
+          This user still has access to {stale.length === 1 ? 'a board' : 'boards'} that no longer exist
           ({stale.map(folderName).join(', ')}) — probably renamed in ImageKit. Tick the new name below.
         </p>
       )}
       <FolderPicker all={all} value={value} onChange={v => setValue(v === null ? null : v.filter(p => all.some(f => f.path === p)))} />
-      <p className="muted" style={{ margin: 0 }}>Takes effect on their next page load or folder switch.</p>
+      <p className="muted" style={{ margin: 0 }}>Takes effect on their next page load or board switch.</p>
       {err && <p className="gm-err">{err}</p>}
       <div className="gm-acts">
         <button className="btn" onClick={onClose}>Cancel</button>

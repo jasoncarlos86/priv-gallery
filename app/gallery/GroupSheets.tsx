@@ -33,7 +33,7 @@ export async function assignGroup(folder: string, ids: string[], choice: string,
 }
 
 /** A group picker — used in the upload window, the inbox and the Group… sheet. */
-export function GroupPicker({ folder, value, onChange, newName, onNewName, disabled, mainLabel = 'Main folder (no group)' }: {
+export function GroupPicker({ folder, value, onChange, newName, onNewName, disabled, mainLabel = 'Main board (no group)' }: {
   folder: string;
   value: string;
   onChange: (v: string) => void;
@@ -112,7 +112,7 @@ export function GroupSheet({ folder, ids, onClose, onDone }: {
           newName={name}
           onNewName={setName}
           disabled={busy}
-          mainLabel="Main folder — take them out of any group"
+          mainLabel="Main board — take them out of any group"
         />
         {err && <p className="gm-err">{err}</p>}
         <div className="gm-acts">
@@ -178,10 +178,10 @@ export function GroupTools({ id, name, first, last, locked, onLock, onChanged, o
       </button>
       <button
         className="danger"
-        title="Delete the group (the files stay in the folder)"
+        title="Delete the group (the files stay in the board)"
         aria-label={`Delete ${name}`}
         onClick={() => {
-          if (window.confirm(`Delete the group “${name}”? Its files stay in the folder.`)) void run({ op: 'delete', groupId: id });
+          if (window.confirm(`Delete the group “${name}”? Its files stay in the board.`)) void run({ op: 'delete', groupId: id });
         }}
       >
         <Trash2 size={13} />

@@ -100,12 +100,12 @@ export function LockFilesSheet({ ids, onClose, onDone }: {
 
         {needCode && (
           <div className="field">
-            <label>Choose a code for the locked items in {needCode.join(', ') || 'this folder'}</label>
+            <label>Choose a code for the locked items in {needCode.join(', ') || 'this board'}</label>
             <div className="field-row">
               <input value={code} onChange={e => setCode(e.target.value.slice(0, 64))} autoFocus autoComplete="off" placeholder="4 or more characters" disabled={busy} />
               <button type="button" className="btn" onClick={() => setCode(Math.random().toString(36).slice(2, 8))} disabled={busy}>Generate</button>
             </div>
-            <span className="muted">Note it down — it isn’t shown again. Later files in this folder use the same code.</span>
+            <span className="muted">Note it down — it isn’t shown again. Later files in this board use the same code.</span>
           </div>
         )}
 

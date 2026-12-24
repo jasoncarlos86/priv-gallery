@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
         await x.createFolder({ folderName: newFolder, parentFolderPath: root || '/' }).catch(() => {});
         await recordFolder(to).catch(() => {});
       }
-      if (!to || !isUnder(to, root || '/') || isTrashPath(to) || !isValidFolderPath(to)) return fail('Pick a folder');
+      if (!to || !isUnder(to, root || '/') || isTrashPath(to) || !isValidFolderPath(to)) return fail('Pick a board');
       const rename = body?.rename !== false;
 
       // read the Grok details before the inbox rows go

@@ -4,7 +4,7 @@ import { isConnectedPath } from '@/lib/folder-names';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Lock, LockOpen, Folder as FolderIcon, Heart, Bookmark, Sparkles, CalendarClock, Hash, Compass,
-  ChevronLeft, ChevronRight, Hourglass, Inbox, Play
+  ChevronLeft, ChevronRight, Hourglass, FolderHeart, Inbox, Play
 } from 'lucide-react';
 import { canOpen, isWaiting, fmtOpens, NEW, type Folder, type Collection, type Item, type Tag } from './types';
 import './scrollrow.css';
@@ -93,7 +93,7 @@ function metaOf(f: Folder): string {
   if (f.approval) return 'After approval';
   if (isWaiting(f)) return `Opens ${fmtOpens(f.opensAt as string)}`;
   if (!canOpen(f)) return 'Needs a code';
-  return typeof f.count === 'number' ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Open folder';
+  return typeof f.count === 'number' ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Open board';
 }
 
 const spaced = (name: string) => name.replace(/[-_]+/g, ' ');
@@ -122,7 +122,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
   return (
     <>
       {!hideShelf && (folders.length > 0 || reel.length > 2) && (
-        <ScrollRow className="shelf" label="Folders" tour="shelf">
+        <ScrollRow className="shelf" label="Boards" tour="shelf">
           {reel.length > 2 && (
             <button className={`reel-card${reelSeen ? ' seen' : ''}`} data-tour="reel" onClick={onReel}>
               <span className="reel-stack">{reel.slice(0, 3).map(it => <img key={it.id} src={it.thumb} alt="" draggable={false} />)}<i><Play size={20} fill="currentColor" /></i></span>
@@ -145,6 +145,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
               </button>
             );
           })}
+          <a className="fcard" href="/gallery/boards"><span className="fc-cover"><FolderHeart size={26} /></span><b>My boards</b><small>Make your own</small></a>
         </ScrollRow>
       )}
 

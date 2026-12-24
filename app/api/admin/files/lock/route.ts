@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
         const d = (await x.getFileDetails(id)) as IKFile;
         if (!d?.filePath || isTrashPath(d.filePath)) throw new Error('File not found');
         const folder = folderOf(d.filePath);
-        if (folder === '/') throw new Error('Move it into a folder first');
+        if (folder === '/') throw new Error('Move it into a board first');
         if (isCorner(folder)) throw new Error('Already locked');
         files.push(d);
       } catch (e) {

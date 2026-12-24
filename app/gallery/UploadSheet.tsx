@@ -176,9 +176,14 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           let name = nameFor(u.file);
           let res: Uploaded | null = null;
           for (let attempt = 0; !res; attempt++) {
-            const a = await fetch('/api/admin/upload?n=1');
+            const a = await fetch(`/api/admin/upload?${new URLSearchParams({ n: '1', ...(rename ? { name, folder: folderPath || '/' } : {}) })}`);
             const d = await a.json().catch(() => ({}));
             if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
+            if ((d as { taken?: boolean }).taken) {
+              if (attempt >= 20) throw new Error('Too many files with this name on the board');
+              name = withSuffix(cameraName(u.file), attempt + 2);
+              continue;
+            }
             const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
             try {
               res = await uploadOne(u.file, name, rename, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
@@ -256,7 +261,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         <h3>Upload</h3>
 
         <div className="field">
-          <label>Into folder</label>
+          <label>Into board</label>
           <select value={target} onChange={e => setTarget(e.target.value)} disabled={running}>
             {folders.map(f => {
               const ok = isValidFolderPath(f.path);
@@ -266,16 +271,16 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
                 </option>
               );
             })}
-            <option value="__new">+ New folder…</option>
+            <option value="__new">+ New board…</option>
           </select>
           {hasUnwritable && (
-            <span className="muted">Folders with spaces or commas can't receive uploads — rename them in Settings → Folders.</span>
+            <span className="muted">Boards with spaces or commas can't receive uploads — rename them in Settings → Boards.</span>
           )}
         </div>
 
         {creatingNew && (
           <div className="field">
-            <label>New folder name</label>
+            <label>New board name</label>
             <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. 13 Dec 2026" disabled={running} />
             {newName && <span className="muted">Will be created as “{newSafe || '…'}”</span>}
           </div>

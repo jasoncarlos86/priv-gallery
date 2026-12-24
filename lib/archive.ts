@@ -45,7 +45,7 @@ export async function moveToArchive(
   info: { keptId: string | null; similarity: number | null; reason: string; actor: string }
 ): Promise<void> {
   await ensureArchiveTables();
-  refuseConnected(f.path);
+  refuseConnected(f.path, f.id);
   const x = ikx(ik);
   await x.createFolder({ folderName: ARCHIVE.slice(1), parentFolderPath: '/' }).catch(() => {});
   await x.createFolder({ folderName: f.id, parentFolderPath: ARCHIVE }).catch(() => {});
@@ -72,7 +72,7 @@ export async function restoreFromArchive(ik: ImageKit, row: ArchiveRow): Promise
 
   if (dest !== '/' && !isValidFolderPath(dest)) {
     const nm = dest.split('/').filter(Boolean).pop() || dest;
-    throw new Error(`"${nm}" has spaces or symbols ImageKit won't accept — rename it in Settings → Folders first`);
+    throw new Error(`"${nm}" has spaces or symbols ImageKit won't accept — rename it in Settings → Boards first`);
   }
   if (dest !== '/') {
     const cut = dest.lastIndexOf('/');

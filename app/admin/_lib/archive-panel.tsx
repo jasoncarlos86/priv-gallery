@@ -77,7 +77,7 @@ export default function ArchivePanel() {
                     <img src={t.keptThumb} alt="" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }} /> the copy that was kept
                   </a>
                 )}
-                {!t.restorable && <span className="warn-text">“{folderName(t.from)}” needs renaming before restore — see Folders</span>}
+                {!t.restorable && <span className="warn-text">“{folderName(t.from)}” needs renaming before restore — see Boards</span>}
               </div>
               <div className="tacts">
                 <button className="btn btn-ic" disabled={busy || !t.restorable} onClick={() => void act('restore', [t.id])}>
@@ -89,7 +89,7 @@ export default function ArchivePanel() {
           ))}
         </div>
       )}
-      <p className="muted" style={{ marginTop: 12 }}>Restoring puts the file back in its folder and marks the pair as “not duplicates”, so auto-clean leaves it alone.</p>
+      <p className="muted" style={{ marginTop: 12 }}>Restoring puts the file back on its board and marks the pair as “not duplicates”, so auto-clean leaves it alone.</p>
     </>
   );
 }

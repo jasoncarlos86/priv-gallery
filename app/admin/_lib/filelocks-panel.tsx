@@ -63,7 +63,7 @@ export default function FileLocksPanel() {
       {oldCorner > 0 && (
         <div className="hint" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: 1 }}>
-            {oldCorner} file{oldCorner === 1 ? ' is' : 's are'} still in the old “locked items” corners. Move them back to their folders?
+            {oldCorner} file{oldCorner === 1 ? ' is' : 's are'} still in the old “locked items” corners. Move them back to their boards?
           </span>
           <button
             className="btn btn-ic"

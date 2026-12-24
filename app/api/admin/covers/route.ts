@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
     const fileId = String(body?.fileId ?? '');
     if (!ID_RE.test(fileId)) return fail('Bad file');
     const f = await lookup(fileId);
-    if (!f) return fail('This file is not inside a folder', 400);
+    if (!f) return fail('This file is not inside a board', 400);
     const name = f.top.split('/').pop() || f.top;
 
     if (body?.op === 'pin') {

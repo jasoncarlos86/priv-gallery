@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
 
     const [lock] = await q<{ salt: string; hash: string }>`SELECT salt, hash FROM folder_locks WHERE path = ${path}`;
     if (!lock) return NextResponse.json({ ok: true }, noStore); // not locked any more
-    if (!canSee(v.baseFolders ?? null, path)) return fail('This folder is not shared with you', 403);
+    if (!canSee(v.baseFolders ?? null, path)) return fail('This board is not shared with you', 403);
 
     const [recent] = await q<{ n: number }>`
       SELECT count(*)::int AS n FROM lock_attempts

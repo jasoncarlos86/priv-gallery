@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     const op = String(body?.op ?? '');
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const path = cleanPath(String(body?.path ?? ''));
-    if (!path || !isUnder(path, root) || isTrashPath(path)) return fail('Bad folder');
+    if (!path || !isUnder(path, root) || isTrashPath(path)) return fail('Bad board');
     const name = path.split('/').pop() || path;
     const ip = clientIp(req);
 

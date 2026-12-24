@@ -12,7 +12,7 @@ test('board reorder accepts distinct valid IDs and explicit direction only',()=>
 });
 
 test('backup format 6 requires both discussion tables and retains format 5 validation',()=>{
- const p:BackupPayload={app:'priv-gallery',format:6,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:[...BACKUP_GROUPS.core]};
+ const p:BackupPayload={app:'priv-gallery',format:6,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:BACKUP_GROUPS.core.filter(t=>t!=='file_places'&&t!=='gallery_folders')};
  const sha256='a'.repeat(64);
  const old=p.absent.filter(t=>t!=='board_comments'&&t!=='board_reactions');
  assert.equal(validateBackupShape({...p,sha256}),true);

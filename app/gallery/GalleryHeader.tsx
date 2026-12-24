@@ -72,7 +72,7 @@ export default function GalleryHeader(p: {
               )}
               <Toggle on={p.details} onChange={p.onDetails}>Names on pictures</Toggle>
               <Toggle on={p.groupMonths} onChange={p.onGroupMonths}>Month headings</Toggle>
-              <Toggle on={!p.foldersHidden} onChange={p.onFoldersHidden}>Folder shelf</Toggle>
+              <Toggle on={!p.foldersHidden} onChange={p.onFoldersHidden}>Board shelf</Toggle>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>

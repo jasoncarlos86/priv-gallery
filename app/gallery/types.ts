@@ -91,7 +91,7 @@ export const NOUN: Record<Kind, string> = { all: 'items', image: 'images', video
 export const REASONS: { key: string; label: string }[] = [
   { key: 'broken', label: "Won't load or play" },
   { key: 'duplicate', label: 'Duplicate' },
-  { key: 'wrong_folder', label: 'In the wrong folder' },
+  { key: 'wrong_folder', label: 'In the wrong board' },
   { key: 'remove', label: 'Please remove this' },
   { key: 'other', label: 'Something else' }
 ];

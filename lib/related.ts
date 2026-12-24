@@ -22,7 +22,7 @@ export function mixRelated(file: IKFile, alike: IKFile[], tagged: IKFile[], pool
   add(tagged, 'Same tags', 18);
   const here = folderOf(file.filePath);
   const near = pool.filter(f => folderOf(f.filePath) === here).sort((a, b) => Math.abs(at(a) - at(file)) - Math.abs(at(b) - at(file)));
-  add(near, 'Same folder', 18);
+  add(near, 'Same board', 18);
   const rest = pool.filter(f => folderOf(f.filePath) !== here).sort((a, b) => rank(file.fileId, a.fileId) - rank(file.fileId, b.fileId));
   add(rest, 'Something different', max);
   return [...out.values()];

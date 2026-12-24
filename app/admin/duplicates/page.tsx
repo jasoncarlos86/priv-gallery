@@ -216,8 +216,8 @@ export default function DuplicatesPage() {
             </div>
             <span className="muted">
               {phase === 'scanning'
-                ? `Folder ${stats.folder} of ${stats.folders}${stats.folderName ? ` (${stats.folderName})` : ''} · `
-                : `Checked ${stats.folders} folders · `}
+                ? `Board ${stats.folder} of ${stats.folders}${stats.folderName ? ` (${stats.folderName})` : ''} · `
+                : `Checked ${stats.folders} boards · `}
               {stats.files} files · {stats.media} images &amp; videos · {stats.known} already done ·
               {' '}{stats.hashed} new fingerprints{stats.failed ? ` · ${stats.failed} failed` : ''}
               {phase === 'scanning' ? ' — keep this page open' : ''}
@@ -233,7 +233,7 @@ export default function DuplicatesPage() {
       </div>
 
       <div className="tools duplicate-filters">
-        <input className="search" aria-label="Search duplicate groups" placeholder="Search filename or folder" value={query} onChange={e => setQuery(e.target.value)} />
+        <input className="search" aria-label="Search duplicate groups" placeholder="Search filename or board" value={query} onChange={e => setQuery(e.target.value)} />
         <select className="sort" aria-label="Media type" value={media} onChange={e => setMedia(e.target.value)}><option value="all">All media</option><option value="image">Images</option><option value="video">Videos</option></select>
       </div>
       {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}

@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const to = cleanPath(String(body?.to ?? ''));
     if (!to || !isUnder(to, root) || isTrashPath(to) || !isValidFolderPath(to)) {
-      return fail('Pick a folder with a plain name (letters, numbers, "-" and "_")');
+      return fail('Pick a board with a plain name (letters, numbers, "-" and "_")');
     }
     const ids = [...new Set((Array.isArray(body?.ids) ? body!.ids : [])
       .filter((i): i is string => typeof i === 'string' && ID_RE.test(i)))].slice(0, 200);

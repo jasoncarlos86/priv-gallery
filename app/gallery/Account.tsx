@@ -96,7 +96,7 @@ export default function Account({ me }: { me: Me }) {
         <div className="acct-nag info" role="status">
           <Hourglass size={16} />
           <span className="grow">
-            Your account is waiting for the admin’s approval. Until then you can look around a few folders.
+            Your account is waiting for the admin’s approval. Until then you can look around a few boards.
           </span>
         </div>
       )}
@@ -171,10 +171,10 @@ function Approved({ username, onClose }: { username: string; onClose: () => void
           <div style={{ fontSize: 46, lineHeight: 1, marginBottom: 10 }}>🎉</div>
           <h2>You’re in, {username}!</h2>
           <p>
-            The admin approved your account. The folders shared with you are open now — have a look around.
+            The admin approved your account. The boards shared with you are open now — have a look around.
           </p>
           <p style={{ fontSize: 14 }}>
-            A folder with a lock still needs its own code.
+            A board with a lock still needs its own code.
           </p>
           <div className="wl-acts" style={{ justifyContent: 'center' }}>
             <button className="btn btn-primary" onClick={onClose} autoFocus>Let’s go</button>

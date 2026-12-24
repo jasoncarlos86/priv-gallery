@@ -119,7 +119,7 @@ export async function POST(req:NextRequest){
     }
     if(op==='import_folder'){
       const folder=str(body.folder,1000);
-      if(!folder.startsWith('/')||isTrashPath(folder)||!canSee(v.folders,folder))return fail('Folder not accessible',403);
+      if(!folder.startsWith('/')||isTrashPath(folder)||!canSee(v.folders,folder))return fail('Board not accessible',403);
       const ik=ikClient();if(!ik)return fail('Media storage unavailable',503);
       const access=await mediaAccessFor(v,ik);
       // Repeated imports return the same private snapshot. Never update a board
@@ -132,7 +132,7 @@ export async function POST(req:NextRequest){
         const page=await filesIn(ik,folder,{skip:offset,limit:1000});
         for(const f of page.files)if(folderOf(f.filePath)===folder&&access.allows(f))files.push(f.fileId);
         if(page.raw<1000)break;
-        if(offset===10000)return fail('Folder is too large for a single import');
+        if(offset===10000)return fail('Board is too large for a single import');
       }
       const bid=randomUUID(),label=folder.split('/').filter(Boolean).pop()||'Library';
       const [b]=await q<Board>`WITH made AS (

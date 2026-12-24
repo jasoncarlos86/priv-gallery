@@ -954,13 +954,13 @@ export default function GalleryPage() {
     : isLockedView ? 'Nothing is locked here.'
     : isInbox ? 'The inbox is empty. Photos and videos you send from Grok or X land here, usually within seconds.'
     : favId ? 'Press the heart on any picture and it lands here.'
-    : `No ${noun} in this folder.`;
+    : `No ${noun} in this board.`;
 
   const loadingText = restoring ? `Restoring your place… ${items.length}`
     : smartMsg ? smartMsg
     : isForYou && !items.length ? 'Picking for you…'
     : isSimView && !items.length ? 'Finding pictures like this one…'
-    : (isNewView || isSearch || isSmart) && !items.length ? (isNewView ? 'Checking every folder…' : 'Searching…')
+    : (isNewView || isSearch || isSmart) && !items.length ? (isNewView ? 'Checking every board…' : 'Searching…')
     : 'Loading…';
 
   return (
@@ -1048,7 +1048,7 @@ export default function GalleryPage() {
       />
 
       {noFolders ? (
-        <div className="gallery-empty"><Images size={32} /><h2>No shared folders yet</h2><p>Folders will appear here when the administrator gives you access.</p></div>
+        <div className="gallery-empty"><Images size={32} /><h2>No shared boards yet</h2><p>Boards will appear here when the administrator gives you access.</p></div>
       ) : (
         <Sections
           sections={sections}
@@ -1072,7 +1072,7 @@ export default function GalleryPage() {
           <p>{emptyText}</p>
           {(isSearch || isSmart) && <button className="btn" onClick={() => onSearch('')}>Clear search</button>}
           {kind !== 'all' && <button className="btn" onClick={() => setKind('all')}>Show all media</button>}
-          {isForYou && folders.some(canOpen) && <button className="btn btn-primary" onClick={() => setFolder(folders.find(canOpen)!.path)}>Open a folder</button>}
+          {isForYou && folders.some(canOpen) && <button className="btn btn-primary" onClick={() => setFolder(folders.find(canOpen)!.path)}>Open a board</button>}
           {isAdmin && isPlainFolder && !isConnectedPath(folder) && <button className="btn btn-primary" onClick={() => setUploadOpen(true)}>Upload files</button>}
         </div>
       )}
@@ -1204,7 +1204,7 @@ export default function GalleryPage() {
             dropItems(new Set(fileFor));
             exitSelect();
             counts.setInboxCount(c => Math.max(0, c - n));
-            setToast(`Filed ${n} into ${to.split('/').pop() || 'the folder'}${grouped ? ` · ${grouped} in groups` : ''}`);
+            setToast(`Filed ${n} into ${to.split('/').pop() || 'the board'}${grouped ? ` · ${grouped} in groups` : ''}`);
             void reloadFolders();
           }}
         />

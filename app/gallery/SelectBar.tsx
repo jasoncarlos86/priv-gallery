@@ -26,7 +26,7 @@ export default function SelectBar(p: {
       <button className="btn" onClick={p.onAll}>All {p.itemsCount}</button>
       <button className="btn" onClick={p.onClear} disabled={!n}>Clear</button>
       {p.showGroup && (
-        <button className="btn btn-ic" disabled={!n} title="Put them in a group inside this folder" onClick={p.onGroup}>
+        <button className="btn btn-ic" disabled={!n} title="Put them in a group inside this board" onClick={p.onGroup}>
           <FolderTree size={14} /> Group…
         </button>
       )}
@@ -52,7 +52,7 @@ export default function SelectBar(p: {
       <button
         className="btn btn-ic"
         disabled={!n || n > 200}
-        title={n > 200 ? 'Up to 200 at a time' : 'Move to another folder'}
+        title={n > 200 ? 'Up to 200 at a time' : 'Move to another board'}
         onClick={p.onMove}
       >
         <FolderInput size={14} /> Move to…

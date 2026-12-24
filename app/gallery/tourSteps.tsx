@@ -20,10 +20,10 @@ export function galleryTour(me: Me, items: Item[]): TourStep[] {
         </>
       )
     },
-    { id: 'shelf', target: '[data-tour="shelf"]', title: 'Your folders', body: <p>Every folder you can open sits on this shelf. A folder with a lock asks for its code once, then stays open for you.</p> },
+    { id: 'shelf', target: '[data-tour="shelf"]', title: 'Your boards', body: <p>Every board you can open sits on this shelf. A board with a lock asks for its code once, then stays open for you.</p> },
     { id: 'reel', target: '[data-tour="reel"]', title: 'Today’s reel', body: <p>Ten pictures you’ve never opened, played like a story. There’s a new set every day.</p> },
     { id: 'chips', target: '[data-tour="chips"]', title: 'Quick filters', body: <p><b>For you</b> learns from what you like. Anything new, your favourites and every tag are one press away here.</p> },
-    { id: 'search', target: '[data-tour="search"]', title: 'Find anything', body: <p>Type a name, folder or tag. Or press <b><Sparkles size={16} /> Describe</b> and say what’s in the picture, like “boat at sunset”.</p> },
+    { id: 'search', target: '[data-tour="search"]', title: 'Find anything', body: <p>Type a name, board or tag. Or press <b><Sparkles size={16} /> Describe</b> and say what’s in the picture, like “boat at sunset”.</p> },
     {
       id: 'tile', target: TILE, peek: true, title: 'Pictures have shortcuts',
       body: me.restricted
@@ -41,13 +41,13 @@ export function galleryTour(me: Me, items: Item[]): TourStep[] {
       until: () => !viewerOpen(), doIt: { label: 'Do it for me', run: closeViewer }
     },
     { id: 'create', target: '[data-tour="create"]', title: 'Make something', before: closeViewer, body: <p>Start a board or add your own pictures. New boards are private until you decide otherwise.</p> },
-    { id: 'boards', target: '[data-tour="boards"]', title: 'Your boards live here', body: <p>Collect pictures by idea instead of by folder, then keep a board to yourself, invite people, or publish it to members.</p> },
+    { id: 'boards', target: '[data-tour="boards"]', title: 'Your boards live here', body: <p>Collect pictures by idea on boards of your own, then keep a board to yourself, invite people, or publish it to members.</p> },
     { id: 'bell', target: '[data-tour="bell"]', title: 'What’s new', body: <p>New pictures, replies to your comments, and anyone who writes <b>@{me.username}</b>.</p> },
     { id: 'theme', target: '[data-tour="theme"]', live: true, title: 'Light table or darkroom', body: <p>Go ahead, press it. The gallery remembers your choice, and Auto (in your menu) follows your device.</p> },
     { id: 'you', target: '[data-tour="you"]', title: 'Your menu', body: <p>Your password, your devices, light and dark, and signing out.</p> },
     ...(admin ? [
-      { id: 'inbox', target: '[data-tour="inbox"]', title: 'Your inbox', body: <p>What you send from Grok or X waits here, and only you see it. Select the files, then <b>File them</b> into a folder.</p> },
-      { id: 'manage', target: '[data-tour="manage"]', title: 'Look after the pictures', body: <p><b>Select</b> moves, tags, locks or trashes many files at once. Inside a folder you also get <b><Upload size={16} /> Upload</b>.</p> },
+      { id: 'inbox', target: '[data-tour="inbox"]', title: 'Your inbox', body: <p>What you send from Grok or X waits here, and only you see it. Select the files, then <b>File them</b> into a board.</p> },
+      { id: 'manage', target: '[data-tour="manage"]', title: 'Look after the pictures', body: <p><b>Select</b> moves, tags, locks or trashes many files at once. Inside a board you also get <b><Upload size={16} /> Upload</b>.</p> },
       { id: 'admin', target: '[data-tour="admin"]', title: 'Run the gallery', body: <p>Members, reports, duplicates, backups and a health check. It has a short tour of its own.</p> }
     ] satisfies TourStep[] : []),
     {

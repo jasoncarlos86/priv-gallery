@@ -68,13 +68,13 @@ export async function POST(req: NextRequest) {
       if (typeof body?.enabled !== 'boolean') return fail('Invalid signup setting');
       const enabled = body.enabled;
       const parsed = validFolders(body.guestFolders);
-      if (!parsed.ok || parsed.folders === null) return fail('Invalid guest folder list');
+      if (!parsed.ok || parsed.folders === null) return fail('Invalid guest board list');
       const guestFolders = parsed.folders;
       await setSetting('signups', { enabled, guestFolders });
       await invalidateCounts();
       await logEvent({
         actor: v.username, action: 'signups_config', ip,
-        detail: `${enabled ? 'open' : 'closed'} · ${guestFolders.length} guest folder${guestFolders.length === 1 ? '' : 's'}`
+        detail: `${enabled ? 'open' : 'closed'} · ${guestFolders.length} guest board${guestFolders.length === 1 ? '' : 's'}`
       });
       return NextResponse.json({ ok: true }, noStore);
     }
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
       await invalidateCounts();
       await logEvent({
         actor: v.username, action: 'signup_approve', target: u.username, ip,
-        detail: `${folders === null ? 'all folders' : `${folders.length} folder${folders.length === 1 ? '' : 's'}`}${restricted ? ' · view-only' : ''}`
+        detail: `${folders === null ? 'all boards' : `${folders.length} board${folders.length === 1 ? '' : 's'}`}${restricted ? ' · view-only' : ''}`
       });
       return NextResponse.json({ ok: true }, noStore);
     }

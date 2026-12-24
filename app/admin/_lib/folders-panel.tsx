@@ -57,25 +57,25 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
     <>
       <div className="tools">
         <span className="muted">
-          {rows.length} folder{rows.length === 1 ? '' : 's'}
+          {rows.length} board{rows.length === 1 ? '' : 's'}
           {lockedCount > 0 && ` · ${lockedCount} locked`}
           {waitingCount > 0 && ` · ${waitingCount} scheduled`}
           {bad > 0 && ` · ${bad} need${bad === 1 ? 's' : ''} renaming before uploads or restores work`}
         </span>
         <span style={{ marginLeft: 'auto' }} />
-        <button className="btn btn-primary btn-ic" onClick={() => setCreating(true)}><FolderPlus size={14} /> New folder</button>
+        <button className="btn btn-primary btn-ic" onClick={() => setCreating(true)}><FolderPlus size={14} /> New board</button>
         <button className="btn" onClick={() => void refresh()}>Refresh</button>
       </div>
 
       <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
-        <b>Lock</b> a folder with a code, or <b>Schedule</b> it to open on its own at a set time.
+        <b>Lock</b> a board with a code, or <b>Schedule</b> it to open on its own at a set time.
         <b> Fix file names</b> cleans names or renames files camera-style.
       </p>
 
       {bad > 0 && (
         <p className="hint">
-          ImageKit only accepts letters, numbers, <code>-</code> and <code>_</code> in folder names it writes to.
-          Folders with spaces or commas still show in the gallery, but nothing can be uploaded, moved or restored into them
+          ImageKit only accepts letters, numbers, <code>-</code> and <code>_</code> in board names it writes to.
+          Boards with spaces or commas still show in the gallery, but nothing can be uploaded, moved or restored into them
           until they're renamed. Renaming here moves every file across and keeps users' access, locks, schedules and collections.
         </p>
       )}
@@ -111,7 +111,7 @@ export default function FoldersPanel({ onChange }: { onChange?: () => void }) {
                   <Lock size={13} /> {r.locked ? 'Lock settings' : 'Lock'}
                 </button>
                 {!isConnectedPath(r.path) && <><button className="btn btn-ic" onClick={() => setFixing(r)}><Wand2 size={13} /> Fix file names</button>
-                <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename folder</button></>}
+                <button className={`btn${r.valid ? '' : ' btn-primary'}`} onClick={() => setRenaming(r)}>Rename board</button></>}
               </div>
             </div>
           ))}
@@ -175,7 +175,7 @@ function ScheduleSheet({ row, onClose, onDone }: { row: FRow; onClose: () => voi
   return (
     <Sheet title={`Schedule “${row.name}”`} onClose={() => { if (!busy) onClose(); }}>
       <p className="muted" style={{ margin: '-4px 0 12px' }}>
-        Until this time, users can't open the folder. It opens on its own — nothing to press.
+        Until this time, users can't open the board. It opens on its own — nothing to press.
         You always see it.
       </p>
       <div className="field">
@@ -233,7 +233,7 @@ function NewFolder({ onClose, onDone }: { onClose: () => void; onDone: () => Pro
   }
 
   return (
-    <Sheet title="New folder" onClose={() => { if (!busy) onClose(); }}>
+    <Sheet title="New board" onClose={() => { if (!busy) onClose(); }}>
       <form onSubmit={go}>
         <div className="field">
           <label>Name</label>
@@ -301,7 +301,7 @@ function LockSheet({ row, onClose, onDone }: { row: FRow; onClose: () => void; o
           <button
             className="btn btn-primary"
             disabled={busy || code.trim().length < 4}
-            onClick={() => void call({ op: 'set', code: code.trim() }, locked ? 'Code changed — people who used the old code must enter the new one.' : 'Folder locked.')}
+            onClick={() => void call({ op: 'set', code: code.trim() }, locked ? 'Code changed — people who used the old code must enter the new one.' : 'Board locked.')}
           >
             {locked ? 'Change' : 'Lock'}
           </button>

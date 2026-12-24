@@ -125,7 +125,7 @@ async function listLive(ik: ImageKit, deadline: number): Promise<{ live: Map<str
       const { files, raw } = await filesIn(ik, folder, { skip, limit: 1000 });
       for (const f of files) {
         const media = mediaOf(f);
-        if (media !== 'image' && media !== 'video') continue;
+        if ((media !== 'image' && media !== 'video') || /^c\d+_/.test(f.fileId)) continue;
         live.set(f.fileId, {
           id: f.fileId,
           name: f.name,
@@ -388,7 +388,7 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
     for (const o of g) {
       if (o === keep || ignored(o.id, keep.id)) continue;
       const e: Entry = { ...ref(o), keep: ref(keep), sim: 100, why: 'Matching fingerprint and size; byte verification required' };
-      if (o.folder !== keep.folder) flagged.push({ ...e, why: 'Matching fingerprint in another folder; review manually' });
+      if (o.folder !== keep.folder) flagged.push({ ...e, why: 'Matching fingerprint in another board; review manually' });
       else if (protectedFiles.has(o.id) || protectedFiles.has(keep.id)) flagged.push({ ...e, why: 'Locked file; review manually' });
       else if (o.engaged) flagged.push({ ...e, why: 'Matching fingerprint; saved or commented on' });
       else { trash.push(e); gone.add(o.id); }
@@ -426,7 +426,7 @@ export async function buildPlan(live: Map<string, Live>): Promise<Plan> {
       if (d === 0 && m.size && m.size === keep.size) continue;
       const sim = similarity(d);
       const e: Entry = { ...ref(m), keep: ref(keep), sim, why: d === 0 ? 'Looks identical (different file)' : `${sim}% similar` };
-      if (m.folder !== keep.folder) flagged.push({ ...e, why: `${e.why}, in another folder` });
+      if (m.folder !== keep.folder) flagged.push({ ...e, why: `${e.why}, in another board` });
       else if (m.engaged) flagged.push({ ...e, why: `${e.why}, but someone liked or commented on it` });
       else flagged.push({ ...e, why: `${e.why}; review visually before moving` });
     }

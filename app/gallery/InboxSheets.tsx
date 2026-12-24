@@ -58,7 +58,7 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
   const safe = safeFolderName(newName);
 
   async function go() {
-    if (creating && !safe) return setErr('Give the new folder a name');
+    if (creating && !safe) return setErr('Give the new board a name');
     if (!byPost && group === '__new' && !groupName.trim()) return setErr('Give the new group a name');
     setBusy(true); setErr(''); setMsg('Moving…');
     try {
@@ -104,15 +104,15 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
         <h3 className="sheet-title"><Inbox size={18} /> File {ids.length} {ids.length === 1 ? 'file' : 'files'}</h3>
 
         <div className="field">
-          <label>Into folder</label>
+          <label>Into board</label>
           <select value={target} onChange={e => setTarget(e.target.value)} disabled={busy}>
             {writable.map(f => <option key={f.path} value={f.path}>{f.name}</option>)}
-            <option value="__new">+ New folder…</option>
+            <option value="__new">+ New board…</option>
           </select>
         </div>
         {creating && (
           <div className="field">
-            <label>New folder name</label>
+            <label>New board name</label>
             <input value={newName} onChange={e => setNewName(e.target.value)} disabled={busy} autoFocus placeholder="e.g. Grok December" />
             {newName && <span className="muted">Will be created as “{safe || '…'}”</span>}
           </div>
@@ -122,7 +122,7 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
           <input type="checkbox" checked={byPost} onChange={e => setByPost(e.target.checked)} disabled={busy} />
           <span>
             <b>One group per Grok post</b>
-            <br /><span className="muted">Named from the prompt, with the full prompt under the heading. Files without a post go to the main folder.</span>
+            <br /><span className="muted">Named from the prompt, with the full prompt under the heading. Files without a post go to the main board.</span>
           </span>
         </label>
 

@@ -157,7 +157,7 @@ export default function UserProfilePage() {
               joined {p.account.created ? new Date(p.account.created).toLocaleDateString() : '—'}
               {' · '}last login {p.account.lastLogin ? ago(p.account.lastLogin) : 'never'}
               {' · '}{p.account.expires ? `expires ${when(p.account.expires)}` : 'no expiry'}
-              {' · '}{p.account.folders === null ? 'all folders' : `${p.account.folders.length} folder${p.account.folders.length === 1 ? '' : 's'}: ${p.account.folders.map(folderName).join(', ')}`}
+              {' · '}{p.account.folders === null ? 'all boards' : `${p.account.folders.length} board${p.account.folders.length === 1 ? '' : 's'}: ${p.account.folders.map(folderName).join(', ')}`}
             </p>
           ) : (
             <p className="muted" style={{ margin: '0 0 12px' }}>Admin account (managed in Vercel settings, not here).</p>
@@ -206,7 +206,7 @@ export default function UserProfilePage() {
                 <span className="muted">Not enough activity yet.</span>
               ) : (
                 <>
-                  <span className="muted">Folders — like +3, comment +2, view +1, every 10s looked +1 (max 3), dislike −3</span>
+                  <span className="muted">Boards — like +3, comment +2, view +1, every 10s looked +1 (max 3), dislike −3</span>
                   <Meter rows={p.taste.folders} />
                   <span className="muted" style={{ marginTop: 6 }}>Kind</span>
                   <Meter rows={p.taste.media.map(m => ({ ...m, name: MEDIA_LABEL[m.name] || m.name }))} />

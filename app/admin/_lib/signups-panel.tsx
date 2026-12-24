@@ -94,8 +94,8 @@ export default function SignupsPanel() {
       </label>
 
       <div className="field">
-        <label>Guest folders — what people waiting for approval can see (view-only)</label>
-        {folders.length === 0 ? <span className="muted">No folders yet.</span> : (
+        <label>Guest boards — what people waiting for approval can see (view-only)</label>
+        {folders.length === 0 ? <span className="muted">No boards yet.</span> : (
           <div className="fpick">
             {folders.map(f => (
               <label key={f.path} className="fopt">
@@ -141,8 +141,8 @@ export default function SignupsPanel() {
                 </div>
                 <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
                   <select value={c.access} onChange={e => setC(p.id, { access: e.target.value as Choice['access'] })} disabled={busy}>
-                    <option value="all">All folders</option>
-                    <option value="guest" disabled={!guest.size}>Only the guest folders</option>
+                    <option value="all">All boards</option>
+                    <option value="guest" disabled={!guest.size}>Only the guest boards</option>
                   </select>
                   <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <input type="checkbox" checked={c.viewOnly} onChange={e => setC(p.id, { viewOnly: e.target.checked })} disabled={busy} />

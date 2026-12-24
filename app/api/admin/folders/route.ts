@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ folders }, noStore);
   } catch (e) {
     console.error('[folders list]', e);
-    return fail(`Could not list folders: ${errMsg(e)}`, 500);
+    return fail(`Could not list boards: ${errMsg(e)}`, 500);
   }
 }
 
@@ -88,9 +88,9 @@ export async function POST(req: NextRequest) {
     /* ---- a new, empty folder ---- */
     if (op === 'create') {
       const name = String(body?.name ?? '').trim();
-      if (!isValidFolderName(name)) return fail('Folder names may only use letters, numbers, "-" and "_"');
+      if (!isValidFolderName(name)) return fail('Board names may only use letters, numbers, "-" and "_"');
       const parent = cleanPath(String(body?.parent ?? '')) || root;
-      if (parent && (!isUnder(parent, root) || isTrashPath(parent))) return fail('Bad parent folder');
+      if (parent && (!isUnder(parent, root) || isTrashPath(parent))) return fail('Bad parent board');
       const path = `${parent}/${name}`;
       if (isTrashPath(path)) return fail('That name is reserved');
       await x.createFolder({ folderName: name, parentFolderPath: parent || '/' });
@@ -102,8 +102,8 @@ export async function POST(req: NextRequest) {
 
     /* ---- rename (start / step / finish) ---- */
     const from = cleanPath(String(body?.from ?? ''));
-    if (isConnectedPath(from)) return fail('This folder is a friend’s own ImageKit account. It can’t be renamed or changed here');
-    if (!from || !isUnder(from, root) || isTrashPath(from)) return fail('Bad folder');
+    if (isConnectedPath(from)) return fail('This board is a friend’s own ImageKit account. It can’t be renamed or changed here');
+    if (!from || !isUnder(from, root) || isTrashPath(from)) return fail('Bad board');
 
     const toName = String(body?.to ?? '').trim();
     if (!isValidFolderName(toName)) return fail('New name may only use letters, numbers, "-" and "_"');
@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
     if (op === 'start') {
       const subs = (await ik.listFiles({ path: from, type: 'folder', limit: 5 } as never)) as unknown as IKFile[];
       if (subs.some(s => s.type === 'folder')) {
-        return fail('This folder has subfolders. Move them out in ImageKit first, then rename.');
+        return fail('This board has boards inside it. Move their files out first, then rename.');
       }
       // Protect the new folder BEFORE anything moves into it. Moving takes several requests and can be
       // interrupted; without this, a locked folder's files sat in an open one until the last step.
@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
 
     if (op === 'finish') {
       const left = (await ik.listFiles({ path: from, limit: 1 } as never)) as unknown as IKFile[];
-      if (left.length) return fail('Some files are still in the old folder — try again', 409);
+      if (left.length) return fail('Some files are still in the old board — try again', 409);
 
       await x.deleteFolder(`${from}/`).catch(() => {});
 

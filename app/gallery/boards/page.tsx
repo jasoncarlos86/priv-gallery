@@ -94,7 +94,7 @@ function Workspace(){
   const title=board?.name||(isProfile?(data?.profile?.displayName||profileUser||'My profile'):mode==='activity'?'Activity':mode==='foryou'?'For you':mode==='discover'?'Discover':mode==='following'?'Following':mode==='community'?'Community':mode==='shared'?'Shared with me':mode==='uploads'?'My uploads':'My boards');
   const quiet=(m:string)=>!id&&mode===m;
   const lead=board?(board.description||(board.owned?'':`By ${board.owner}`)):({
-    activity:'Likes, comments and invitations to boards.',foryou:'Picks from your folders, mixed with what members publish.',discover:'Pictures and videos members have published.',
+    activity:'Likes, comments and invitations to boards.',foryou:'Picks from the gallery’s boards, mixed with what members publish.',discover:'Pictures and videos members have published.',
     following:'The latest from people and boards you follow.',community:'Boards members have made public to each other.',uploads:'Pictures you added. Only you can see them until you share.',
     shared:'Boards someone invited you to.',mine:'Collect by idea. One picture can live on many boards.'} as Record<string,string>)[mode]||'';
   const tab=(m:string,label:string,Icon:typeof Compass,extra?:React.ReactNode)=><a className="chip" href={'/gallery/boards'+(m==='mine'?'':'?mode='+m)} aria-current={quiet(m)?'page':undefined}><Icon size={17}/> {label}{extra}</a>;
@@ -103,7 +103,7 @@ function Workspace(){
   <Rail spot={isFeed||mode==='community'?'explore':mode==='activity'?'activity':'boards'} onTour={()=>window.dispatchEvent(new Event('gallery:tour'))}/>
   <main className="boards">
     <nav className="boards-tabs" aria-label="Boards" data-tour="board-tabs">
-      {tab('mine','My boards',Folder)}{tab('uploads','My uploads',Upload)}{tab('shared','Shared with me',Users)}
+      <a className="chip" href="/gallery"><Image size={17}/> Gallery boards</a>{tab('mine','My boards',Folder)}{tab('uploads','My uploads',Upload)}{tab('shared','Shared with me',Users)}
       <i aria-hidden/>
       {tab('foryou','For you',Compass)}{tab('discover','Discover',Image)}{tab('following','Following',Heart)}{tab('community','Community',Globe)}
       <i aria-hidden/>
@@ -140,7 +140,7 @@ function Workspace(){
         <form onSubmit={e=>{e.preventDefault();void action({op:'invite',id,username:invite},invite+' can see this board now.');setInvite('');}}><input className="sort" placeholder="Member’s username" aria-label="Member’s username" value={invite} onChange={e=>setInvite(e.target.value)}/><button className="btn btn-primary" disabled={!invite.trim()||saving}>Invite</button></form>
         {data?.members?.map(m=><div key={m.key}><span className="avatar">{m.name.slice(0,1).toUpperCase()}</span><b>{m.name}</b><select className="sort" aria-label={'What '+m.name+' can do'} value={m.editor?'edit':'view'} disabled={saving} onChange={e=>void social({op:'editor',id,member:m.key,editor:e.target.value==='edit'},'Updated')}><option value="view">Can look</option><option value="edit">Can add published pictures</option></select><button className="btn" disabled={saving} onClick={()=>void action({op:'uninvite',id,member:m.key},m.name+' was removed.')}>Remove</button></div>)}
       </div>}
-      <p className="muted">Pictures saved from your folders stay visible only to you, whatever you choose here. Your own uploads follow their own setting.</p>
+      <p className="muted">Pictures saved from the gallery stay visible only to you, whatever you choose here. Your own uploads follow their own setting.</p>
       <div className="board-actions"><button className="btn" onClick={()=>setForm('edit')}><Pencil size={17}/> Rename or describe</button><button className="btn" onClick={async()=>{try{await navigator.clipboard.writeText(window.location.href);setNotice('Link copied. Only people allowed above can open it.');}catch{setNotice('Copy the address from your browser.');}}}><Share2 size={17}/> Copy link</button><button className="btn btn-danger" disabled={saving} onClick={async()=>{if(window.confirm('Delete “'+board.name+'”? The pictures themselves stay in the gallery.')){try{await boardPost({op:'delete',id});location.href='/gallery/boards';}catch(e){setErr((e as Error).message);}}}}><Trash2 size={17}/> Delete board</button></div>
     </section>}
 
@@ -163,7 +163,7 @@ function Workspace(){
       <div className="pin-pic" style={{aspectRatio:m.width&&m.height?`${Math.max(.45,Math.min(2.2,m.width/m.height))}`:'4/3'}}>
         {m.thumb?<img key={m.thumb} src={m.thumb} loading="lazy" alt="" draggable={false} onError={e=>{e.currentTarget.style.visibility='hidden';}}/>:<div className="ph"><Play size={28}/><span>{m.media}</span></div>}
         <button className="tile-activate" onClick={()=>setViewer(i)} aria-label={'Open '+prettyName(m.name)}/>
-        <span className="t-marks">{m.pinned&&<span className="t-mark"><Pin size={12}/> Pinned</span>}{m.media==='video'&&<span className="t-mark"><Play size={12} fill="currentColor"/></span>}{board?.owned&&m.source==='legacy'&&board.visibility!=='private'&&<span className="t-mark gold" title="From your folders. Only you see it here"><Lock size={12}/> Only you</span>}</span>
+        <span className="t-marks">{m.pinned&&<span className="t-mark"><Pin size={12}/> Pinned</span>}{m.media==='video'&&<span className="t-mark"><Play size={12} fill="currentColor"/></span>}{board?.owned&&m.source==='legacy'&&board.visibility!=='private'&&<span className="t-mark gold" title="From your boards. Only you see it here"><Lock size={12}/> Only you</span>}</span>
         {!organising&&(m.originBoard||(isFeed&&m.source==='legacy'))&&<button className="tile-save" disabled={saving} onClick={()=>void openPin(m)}>Save</button>}
         {(board?.owned||mode==='uploads'||(id&&m.canRemove))&&!organising&&<span className="tile-tools">
           <Popover.Root modal={false}><Popover.Trigger asChild><button className="tile-ic" aria-label={'Options for '+prettyName(m.name)}><MoreHorizontal size={18}/></button></Popover.Trigger><Popover.Portal><Popover.Content className="pop pin-menu" align="end" sideOffset={8} collisionPadding={12}>

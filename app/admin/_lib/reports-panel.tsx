@@ -24,7 +24,7 @@ type Status = 'open' | 'closed' | 'all';
 export const REASON_LABEL: Record<string, string> = {
   broken: "Won't load / broken",
   duplicate: 'Duplicate',
-  wrong_folder: 'Wrong folder',
+  wrong_folder: 'Wrong board',
   remove: 'Please remove this',
   other: 'Other'
 };

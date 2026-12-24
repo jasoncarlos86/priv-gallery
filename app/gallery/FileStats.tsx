@@ -28,7 +28,7 @@ type Stats = {
 };
 
 const REASON: Record<string, string> = {
-  broken: "Won't load", duplicate: 'Duplicate', wrong_folder: 'Wrong folder', remove: 'Remove it', other: 'Other'
+  broken: "Won't load", duplicate: 'Duplicate', wrong_folder: 'Wrong board', remove: 'Remove it', other: 'Other'
 };
 
 function ago(iso: string | null): string {

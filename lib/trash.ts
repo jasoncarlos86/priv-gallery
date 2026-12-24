@@ -24,7 +24,7 @@ export async function moveToTrash(ik: ImageKit, fileId: string, actor: string): 
   const d = (await x.getFileDetails(fileId)) as IKFile;
   if (!d?.filePath) throw new Error('file not found');
   if (isTrashPath(d.filePath)) throw new Error('already in trash');
-  refuseConnected(d.filePath);
+  refuseConnected(d.filePath, fileId);
 
   const from = folderOf(d.filePath);
   const dest = `${TRASH}/${fileId}`;

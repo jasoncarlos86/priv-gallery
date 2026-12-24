@@ -96,7 +96,7 @@ export default function SearchBox({ value, scope, smart, folders, tags, onSearch
         aria-activedescendant={on >= 0 ? `idea-${on}` : undefined}
         autoComplete="off"
         value={text}
-        placeholder={smart ? 'Describe a picture, like “red dress in a garden”' : 'Search pictures, folders and tags'}
+        placeholder={smart ? 'Describe a picture, like “red dress in a garden”' : 'Search pictures, boards and tags'}
         aria-label={smart ? 'Smart search. Describe a picture' : 'Search your gallery'}
         aria-keyshortcuts="Control+K Meta+K /"
         onFocus={() => setOpen(true)}

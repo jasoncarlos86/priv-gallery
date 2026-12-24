@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer } from '@/lib/users';
-import { ikClient, ikx, cleanPath } from '@/lib/imagekit';
+import { ikClient, ikx, cleanPath, gallery } from '@/lib/imagekit';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
@@ -26,6 +26,14 @@ export async function GET(req: NextRequest) {
     const n = Math.min(20, Math.max(1, parseInt(new URL(req.url).searchParams.get('n') || '1', 10) || 1));
     const x = ikx(ik);
     const auth = Array.from({ length: n }, () => x.getAuthenticationParameters());
+
+    // the camera-style name may already be on that board, although ImageKit has no such file in the folder
+    const sp = new URL(req.url).searchParams, name = sp.get('name');
+    if (name) {
+      const g = gallery();
+      await g?.g.places.sync();
+      if (g?.g.places.at(`${cleanPath(sp.get('folder') || '')}/${name}`)) return NextResponse.json({ taken: true }, noStore);
+    }
 
     return NextResponse.json({ auth, publicKey: process.env.IMAGEKIT_PUBLIC_KEY }, noStore);
   } catch (e) {

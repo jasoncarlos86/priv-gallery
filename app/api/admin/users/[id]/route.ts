@@ -89,7 +89,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       logDetail = restricted ? 'view-only on' : 'view-only off';
     } else if (op === 'folders') {
       const permission = parsePermissionInput(body?.folders);
-      if (!permission.ok) return fail('Invalid folder permissions');
+      if (!permission.ok) return fail('Invalid board permissions');
       const folders = permission.folders;
       rows = await q<UserRow>`
         UPDATE gallery_users SET allowed_folders = ${folders === null ? null : JSON.stringify(folders)}
@@ -97,9 +97,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         RETURNING *`;
       logAction = 'user_folders';
       logDetail = folders === null
-        ? 'all folders'
+        ? 'all boards'
         : folders.length === 0
-          ? 'no folders'
+          ? 'no boards'
           : folders.map(f => f.split('/').pop()).join(', ').slice(0, 200);
     } else {
       return fail('Unknown operation');

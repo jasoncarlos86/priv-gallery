@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
     const action = body?.action === 'delete' ? 'delete' : 'suspend';
     const restricted = body?.restricted === true;
     const permission = parsePermissionInput(body?.folders);
-    if (!permission.ok) return fail('Invalid folder permissions');
+    if (!permission.ok) return fail('Invalid board permissions');
     const folders = permission.folders;
     const durationKey = String(body?.duration ?? 'never');
     const exp = expiryFrom(durationKey);
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       detail: [
         label === 'Unlimited' ? 'no expiry' : `${label}, then ${action}`,
         restricted ? 'view-only' : '',
-        folders === null ? 'all folders' : `${folders.length} folder${folders.length === 1 ? '' : 's'}`
+        folders === null ? 'all boards' : `${folders.length} board${folders.length === 1 ? '' : 's'}`
       ].filter(Boolean).join(' · ')
     });
 

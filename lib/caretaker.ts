@@ -2,6 +2,7 @@ import type ImageKit from 'imagekit';
 import { q, ensureSchema } from './db';
 import { getSetting, setSetting } from './settings';
 import { dropStoredKeys } from './connected';
+import { flatNightly } from './flatten';
 import { sweep } from './users';
 import { pruneLogs } from './log';
 import { pruneWithRollup } from './devices';
@@ -65,6 +66,7 @@ export async function runCaretaker(ik: ImageKit | null, trigger: CareReport['tri
       for (const r of rows) { await purgeTrashed(ik, r.file_id); n++; }
       return n ? `${n} deleted for good` : undefined;
     });
+    await job('Files into boards', flatNightly);
     await job('Unfinished uploads', () => releaseAbandoned(ik));
   }
 

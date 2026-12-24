@@ -6,6 +6,7 @@ import { q, ensureSchema } from './db';
 import { lockStateFor, type Waiting } from './locks';
 import { signupSettings } from './settings';
 import { parseFolderAccess, folderAllowed, isUnder } from './access-policy';
+import { gallery } from './imagekit';
 
 export type UserRow = {
   id: number;
@@ -132,6 +133,7 @@ export async function sweep(): Promise<void> {
 export async function getViewer(req: NextRequest): Promise<Viewer | null> {
   const s = await readSession(req.cookies.get(COOKIE)?.value);
   if (!s) return null;
+  await gallery()?.g.places.sync(); // links can be built from stored paths from here on
 
   if (s.r === 'admin') {
     // a session made with an older admin password is no longer good

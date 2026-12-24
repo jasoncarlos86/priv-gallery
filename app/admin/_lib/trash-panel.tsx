@@ -83,7 +83,7 @@ export default function TrashPanel() {
                   {t.daysLeft} day{t.daysLeft === 1 ? '' : 's'} left{t.deletedBy ? ` · by ${t.deletedBy}` : ''}
                 </span>
                 {!t.restorable && (
-                  <span className="warn-text">“{folderName(t.from)}” no longer has a valid name — see Folders</span>
+                  <span className="warn-text">“{folderName(t.from)}” no longer has a valid name — see Boards</span>
                 )}
               </div>
               <div className="tacts">

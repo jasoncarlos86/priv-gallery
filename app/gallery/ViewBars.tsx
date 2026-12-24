@@ -43,7 +43,7 @@ export default function ViewBars(p: {
       {p.isNewView && (
         <div className="newbar">
           <span className="nb-title"><Sparkles size={15} /> New since {p.sinceLabel || 'your last visit'}</span>
-          <span className="muted">{p.newCount} unopened · from every folder you can see</span>
+          <span className="muted">{p.newCount} unopened · from every board you can see</span>
           <span className="push" />
           <button className="btn btn-ic" onClick={p.onMarkAllSeen}><Check size={14} /> Mark all as seen</button>
         </div>
@@ -60,14 +60,14 @@ export default function ViewBars(p: {
         <div className="newbar">
           {p.simThumb && <img className="nb-thumb" src={p.simThumb} alt="" draggable={false} />}
           <span className="nb-title"><Images size={15} /> Like this picture</span>
-          <span className="muted">closest first, from every folder you can see</span>
+          <span className="muted">closest first, from every board you can see</span>
         </div>
       )}
 
       {p.isInbox && (
         <div className="newbar">
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          <span className="muted">only you see these · select files, then File them into a folder</span>
+          <span className="muted">only you see these · select files, then File them into a board</span>
           <span className="push" />
           {!p.selecting && <button className="btn" onClick={p.onStartSelect} disabled={!p.itemsCount}>Select</button>}
           {p.selecting && (

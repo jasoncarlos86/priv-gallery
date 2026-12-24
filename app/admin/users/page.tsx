@@ -74,7 +74,7 @@ export default function UsersPage() {
   }
 
   const folderLabel = (f: string[] | null) =>
-    f === null ? 'all folders' : f.length === 0 ? 'no folders' : f.length <= 2 ? f.map(folderName).join(', ') : `${f.length} folders`;
+    f === null ? 'all boards' : f.length === 0 ? 'no boards' : f.length <= 2 ? f.map(folderName).join(', ') : `${f.length} boards`;
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -140,7 +140,7 @@ export default function UsersPage() {
                   <Link href={profile} className="btn btn-ic">Profile <ChevronRight size={13} /></Link>
                   <details className="user-actions"><summary className="btn">Manage user</summary><div className="user-actions-content">
                   <button className="btn" onClick={() => setModal({ kind: 'password', user: u })}>Reset password</button>
-                  <button className="btn" onClick={() => setModal({ kind: 'folders', user: u })}>Folders</button>
+                  <button className="btn" onClick={() => setModal({ kind: 'folders', user: u })}>Boards</button>
                   {u.status === 'active' ? (
                     <>
                       <button className="btn" onClick={() => setModal({ kind: 'expiry', user: u })}>Expiry</button>

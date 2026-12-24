@@ -11,8 +11,9 @@ import { connectedFolder } from './folder-names';
  *   IMAGEKIT_FOLDER_2=/For-the-gallery        (optional: show only this folder)
  *
  * - Nothing is copied. Files are listed from, and delivered by, the account they live in.
- * - They are look-only here. Every change (move, rename, trash, delete, upload) is refused, so only the
- *   owner can change them, in ImageKit. The gallery never spreads its own files over these accounts.
+ * - Nothing in the account is ever changed from here: trash, delete and upload are refused. Putting a friend's
+ *   file on another board only writes a row in our database (lib/places.ts).
+ *   The gallery never spreads its own files over these accounts.
  * - A file's id becomes "c<number>_<its id>", and its path "/@ali/<its path>". This class turns those
  *   back into the real ones, so the rest of the gallery needs to know nothing about it.
  *   Likes, tags and boards are kept by that id: a friend must keep the same number.
@@ -115,6 +116,13 @@ export class Connected {
   private byPath(path: string): Account | undefined {
     const p = clean(path);
     return this.accounts.find(a => p === a.mount || p.startsWith(a.mount + '/'));
+  }
+  /** Is this path inside a friend's account? */
+  owns(path: string): boolean { return !!this.byPath(path); }
+  /** A friend's file as their account has it now; null when it is no longer there, or no longer shared. */
+  async current(id: string): Promise<RemoteFile | null> {
+    const hit = this.byId(id);
+    return hit ? (await this.files(hit.account)).find(f => f.fileId === id) ?? null : null;
   }
   private byId(id: string): { account: Account; id: string } | null {
     const m = ID.exec(id), account = m && this.accounts.find(a => a.id === Number(m[1]));

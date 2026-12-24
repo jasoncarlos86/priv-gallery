@@ -65,7 +65,7 @@ export default function BellPanel({
               <span className="muted">{bell.count}{bell.capped ? '+' : ''} unopened since {sinceLabel}</span>
             )}
             {bell.loading ? (
-              <p className="bp-empty">Checking every folder…</p>
+              <p className="bp-empty">Checking every board…</p>
             ) : bell.err ? (
               <p className="gm-err" style={{ margin: 0 }}>{bell.err}</p>
             ) : bell.items.length === 0 ? (

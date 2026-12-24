@@ -101,7 +101,7 @@ export function NewFolderSheet({ onClose, onCreated }: { onClose: () => void; on
   return (
     <div className="gm" onClick={() => { if (!busy) onClose(); }}>
       <div className="gm-sheet" onClick={e => e.stopPropagation()}>
-        <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FolderPlus size={18} /> New folder</h3>
+        <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}><FolderPlus size={18} /> New board</h3>
         <form onSubmit={submit}>
           <div className="field">
             <label>Name</label>
@@ -143,7 +143,7 @@ export function MoveSheet({ ids, folders, current, onClose, onMoved }: {
     try {
       let to = target;
       if (creating) {
-        if (!safe) throw new Error('Give the new folder a name');
+        if (!safe) throw new Error('Give the new board a name');
         to = (await post<{ path: string }>('/api/admin/folders', { op: 'create', name: safe })).path;
       }
       const d = await post<{ moved: string[]; failed: { id: string; error: string }[] }>('/api/admin/files/move', { ids, to });
@@ -167,7 +167,7 @@ export function MoveSheet({ ids, folders, current, onClose, onMoved }: {
           <FolderInput size={18} /> Move {ids.length} {ids.length === 1 ? 'file' : 'files'}
         </h3>
         <div className="field">
-          <label>To folder</label>
+          <label>To board</label>
           <select value={target} onChange={e => setTarget(e.target.value)} disabled={busy}>
             {choices.map(f => {
               const ok = isValidFolderPath(f.path);
@@ -177,12 +177,12 @@ export function MoveSheet({ ids, folders, current, onClose, onMoved }: {
                 </option>
               );
             })}
-            <option value="__new">+ New folder…</option>
+            <option value="__new">+ New board…</option>
           </select>
         </div>
         {creating && (
           <div className="field">
-            <label>New folder name</label>
+            <label>New board name</label>
             <input value={newName} onChange={e => setNewName(e.target.value)} autoFocus disabled={busy} />
             {newName && <span className="muted">Will be created as “{safe || '…'}”</span>}
           </div>

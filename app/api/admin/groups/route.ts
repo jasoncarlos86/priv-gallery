@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
 
     if (op === 'assign') {
       const folder = folderOk(body?.folder);
-      if (!folder) return fail('Groups live inside a folder');
+      if (!folder) return fail('Groups live inside a board');
       if (!ids.length) return NextResponse.json({ ok: true }, noStore);
 
       let gid = groupId;

@@ -29,9 +29,13 @@ The admin uploads and organises media; invited users browse only what they're al
 - Signed, expiring media links; 10-minute public share links (one-time or open)
 - Security questions for password reset (when sign-ups are enabled)
 
+**Boards**
+- Boards, their locks and who may see them live in the database. In ImageKit all files sit at the top level, apart from hidden folders for trash, archive, thumbnails, inbox and members' uploads
+- Settings, Empty ImageKit folders brings existing files out of their folders. New uploads follow every night
+
 **Friends' accounts**
 - A friend's own ImageKit account can appear as a folder called `@name`, set with numbered environment variables; nothing is copied
-- Look-only: nobody can move, rename or delete a friend's files from the gallery. Private files and folders starting with `_` stay out
+- Nothing in a friend's account is ever changed; putting their file on another board only writes to the database. Private files and folders starting with `_` stay out
 
 **Admin**
 - Dashboard, users, activity log, reports

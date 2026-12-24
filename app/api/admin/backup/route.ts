@@ -55,6 +55,8 @@ const READ: Record<string, () => Promise<unknown[]>> = {
   autotag_rejects: () => q`SELECT * FROM autotag_rejects LIMIT 25001`,
   inbox_items: () => q`SELECT * FROM inbox_items LIMIT 25001`,
   file_prompts: () => q`SELECT * FROM file_prompts LIMIT 25001`,
+  file_places: () => q`SELECT * FROM file_places LIMIT 25001`,
+  gallery_folders: () => q`SELECT * FROM gallery_folders LIMIT 25001`,
   boards: () => q`SELECT * FROM boards LIMIT 25001`,
   board_assets: () => q`SELECT * FROM board_assets LIMIT 25001`,
   board_items: () => q`SELECT * FROM board_items LIMIT 25001`,
@@ -111,7 +113,7 @@ export async function GET(req: NextRequest) {
       tables[name] = rows;
     }
     const payload: BackupPayload = {
-      app: 'priv-gallery', format: 6, createdAt: new Date().toISOString(), scope,
+      app: 'priv-gallery', format: 7, createdAt: new Date().toISOString(), scope,
       counts: Object.fromEntries(Object.entries(tables).map(([k, rows]) => [k, rows.length])),
       absent, tables
     };

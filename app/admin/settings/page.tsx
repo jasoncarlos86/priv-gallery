@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Search, ChevronRight } from 'lucide-react';
+import FlatPanel from '../_lib/flat-panel';
 import FoldersPanel from '../_lib/folders-panel';
 import PostersPanel from '../_lib/posters-panel';
 import FileLocksPanel from '../_lib/filelocks-panel';
@@ -27,7 +28,8 @@ type Group = { key: string; label: string; sections: Section[]; extra?: { href: 
 /** Four tabs; each holds a few closely related sections. */
 const GROUPS: Group[] = [
   { key: 'folders', label: 'Library', sections: [
-    { key: 'folders', label: 'Folders', render: () => <FoldersPanel /> },
+    { key: 'folders', label: 'Boards', render: () => <FoldersPanel /> },
+    { key: 'flat', label: 'Empty ImageKit folders', render: () => <FlatPanel /> },
     { key: 'accounts', label: 'Friends’ accounts', render: () => <Accounts /> },
     { key: 'thumbnails', label: 'Video thumbnails', render: () => <PostersPanel /> },
     { key: 'inbox', label: 'Inbox key (Grok and X)', render: () => <InboxPanel /> }

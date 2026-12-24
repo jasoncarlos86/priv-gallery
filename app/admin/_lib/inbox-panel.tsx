@@ -68,7 +68,7 @@ export default function InboxPanel() {
     <>
       <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         The Grok and X script can send pictures and videos straight into a hidden <b>Inbox</b> here. Only you see it —
-        open <b>Inbox</b> (in the bar on the left of the gallery), select files, and <b>File them</b> into a folder.
+        open <b>Inbox</b> (in the bar on the left of the gallery), select files, and <b>File them</b> into a board.
       </p>
 
       <div className="tools">

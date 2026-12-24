@@ -147,7 +147,7 @@ export default function AutoCleanPanel() {
       <p className="muted" style={{ margin: '0 0 12px' }}>
         Last weekly check: {s.lastClean ? `${when(s.lastClean)} (${ago(s.lastClean)})` : 'never'}
         {s.pending ? ' · unfinished, continues tonight' : ''} · {s.archived} file{s.archived === 1 ? '' : 's'} in Archive.
-        Never touched: version groups, anything liked/saved/commented, and copies in different folders.
+        Never touched: version groups, anything liked/saved/commented, and copies on different boards.
       </p>
 
       {!s.cronReady && (

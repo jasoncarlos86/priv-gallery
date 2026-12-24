@@ -22,7 +22,7 @@ test('different dHash bit patterns do not qualify as visual matches',()=>{
  assert.equal(visualDistance(a,b),null);
 });
 test('backup v5 includes profiles while v4 still validates',()=>{
- const p:BackupPayload={app:'priv-gallery',format:5,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:BACKUP_GROUPS.core.filter(t=>t!=='board_reactions'&&t!=='board_comments')};
+ const p:BackupPayload={app:'priv-gallery',format:5,createdAt:new Date().toISOString(),scope:'core',counts:{},tables:{},absent:BACKUP_GROUPS.core.filter(t=>t!=='file_places'&&t!=='gallery_folders'&&t!=='board_reactions'&&t!=='board_comments')};
  const sha256='a'.repeat(64);
  assert.equal(validateBackupShape({...p,sha256}),true);
  assert.equal(validateBackupShape({...p,format:4,sha256}),false);

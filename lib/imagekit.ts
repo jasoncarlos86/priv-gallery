@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID } from 'crypto';
 import { isPersonalPath } from './board-policy';
 import { Connected, LOOK_ONLY } from './connected';
 import { isConnectedPath } from './folder-names';
+import { Gallery } from './gallery-client';
 import IKSdk from '@imagekit/nodejs';
 import type ImageKit from 'imagekit'; // the shape the rest of the gallery expects (types/imagekit.d.ts)
 
@@ -97,7 +98,7 @@ export class ImageKitClient {
     return this.call<unknown[]>('GET', '/v1/files', { query: options });
   }
 
-  getFileDetails(fileId: string) {
+  async getFileDetails(fileId: string): Promise<unknown> {
     return this.call('GET', `/v1/files/${encodeURIComponent(fileId)}/details`);
   }
 
@@ -125,6 +126,16 @@ export class ImageKitClient {
     return this.call('POST', '/v1/files/purge', { body: { url } });
   }
 
+  /** A small upload from the server itself. */
+  async upload(o: { file: string; fileName: string; folder: string }): Promise<{ fileId: string; filePath: string }> {
+    const body = new FormData();
+    for (const [k, v] of Object.entries({ ...o, useUniqueFileName: 'false' })) body.append(k, v);
+    const r = await fetch('https://upload.imagekit.io/api/v1/files/upload', { method: 'POST', headers: { Authorization: this.auth }, body, signal: AbortSignal.timeout(20_000), redirect: 'error' });
+    const d = await r.json().catch(() => null) as { fileId?: string; filePath?: string; message?: string } | null;
+    if (!r.ok || !d?.fileId || !d.filePath) throw new Error(d?.message || `ImageKit upload error ${r.status}`);
+    return { fileId: d.fileId, filePath: d.filePath };
+  }
+
   /** For browser uploads: a one-time token, valid 30 minutes, signed with the private key. */
   getAuthenticationParameters(token?: string, expire?: number) {
     const t = token || randomUUID();
@@ -143,29 +154,22 @@ export class ImageKitClient {
   }
 }
 
-/** The gallery's own account, with friends' accounts (look-only) joined in. See lib/connected.ts. */
+/** The plain client's shape, answered by the gallery's own view of it: boards and friends' accounts. */
 class GalleryClient extends ImageKitClient {
-  readonly connected: Connected;
+  readonly view: Gallery;
   constructor(privateKey: string, urlEndpoint: string) {
     super(privateKey, urlEndpoint);
-    this.connected = new Connected(cleanPath(process.env.IMAGEKIT_FOLDER || '/'), (key, endpoint) => new ImageKitClient(key, endpoint));
+    const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
+    this.view = new Gallery(new ImageKitClient(privateKey, urlEndpoint), new Connected(root, (key, endpoint) => new ImageKitClient(key, endpoint)), root, isTrashPath);
   }
-  private own(...paths: string[]) { if (paths.some(isConnectedPath)) throw new Error(LOOK_ONLY); }
-
-  async listFiles(o: Query) {
-    const theirs = await this.connected.list(o);
-    if (theirs) return theirs;
-    const mine = await super.listFiles(o), joined = this.connected.folders(o);
-    return joined.length ? [...mine, ...joined] : mine;
-  }
-  async getFileDetails(fileId: string) { return (await this.connected.details(fileId)) ?? super.getFileDetails(fileId); }
-  url(o: Parameters<ImageKitClient['url']>[0]) { return this.connected.url(o) ?? super.url(o); }
-
-  async moveFile(o: Parameters<ImageKitClient['moveFile']>[0]) { this.own(o.sourceFilePath, o.destinationPath); return super.moveFile(o); }
-  async renameFile(o: Parameters<ImageKitClient['renameFile']>[0]) { this.own(o.filePath); return super.renameFile(o); }
-  async createFolder(o: Parameters<ImageKitClient['createFolder']>[0]) { this.own(o.parentFolderPath, o.folderName); return super.createFolder(o); }
-  async deleteFolder(path: string) { this.own(path); return super.deleteFolder(path); }
-  async deleteFile(fileId: string) { if (/^c\d+_/.test(fileId)) throw new Error(LOOK_ONLY); return super.deleteFile(fileId); }
+  async listFiles(o: Query) { return this.view.listFiles(o); }
+  async getFileDetails(fileId: string) { return this.view.getFileDetails(fileId); }
+  url(o: Parameters<ImageKitClient['url']>[0]) { return this.view.url(o); }
+  async moveFile(o: Parameters<ImageKitClient['moveFile']>[0]) { return this.view.moveFile(o); }
+  async renameFile(o: Parameters<ImageKitClient['renameFile']>[0]) { return this.view.renameFile(o); }
+  async createFolder(o: Parameters<ImageKitClient['createFolder']>[0]) { return this.view.createFolder(o); }
+  async deleteFolder(path: string) { return this.view.deleteFolder(path); }
+  async deleteFile(fileId: string) { return this.view.deleteFile(fileId); }
 }
 
 /** Anything the gallery asks for that isn't built above fails loudly, by name. */
@@ -179,20 +183,22 @@ function guarded(c: ImageKitClient): ImageKit {
 }
 
 let cached: ImageKit | null = null;
-let gallery: GalleryClient | null = null;
+let client: GalleryClient | null = null;
 
 /** Friends' accounts from the environment. */
-export const connectedAccounts = (): Connected | null => (ikClient(), gallery?.connected ?? null);
+export const connectedAccounts = (): Connected | null => (ikClient(), client?.view.connected ?? null);
+/** The view behind ikClient(), for the few places that manage where files are stored. */
+export const gallery = (): { g: Gallery; root: string } | null => (ikClient(), client && { g: client.view, root: cleanPath(process.env.IMAGEKIT_FOLDER || '/') });
 /** Stop before anything is touched when a file belongs to a friend's own account. */
-export function refuseConnected(path: string): void { if (isConnectedPath(path)) throw new Error(LOOK_ONLY); }
+export function refuseConnected(path: string, id = ''): void { if (isConnectedPath(path) || /^c\d+_/.test(id)) throw new Error(LOOK_ONLY); }
 
 export function ikClient(): ImageKit | null {
   if (cached) return cached;
   const privateKey = process.env.IMAGEKIT_PRIVATE_KEY;
   const urlEndpoint = process.env.IMAGEKIT_URL_ENDPOINT;
   if (!process.env.IMAGEKIT_PUBLIC_KEY || !privateKey || !urlEndpoint) return null;
-  gallery = new GalleryClient(privateKey, urlEndpoint);
-  cached = guarded(gallery);
+  client = new GalleryClient(privateKey, urlEndpoint);
+  cached = guarded(client);
   return cached;
 }
 

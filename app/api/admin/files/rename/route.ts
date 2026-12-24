@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
 
     const root = cleanPath(process.env.IMAGEKIT_FOLDER || '/');
     const folder = cleanPath(String(body?.folder ?? ''));
-    if (folder && (!isUnder(folder, root) || isTrashPath(folder))) return fail('Bad folder');
+    if (folder && (!isUnder(folder, root) || isTrashPath(folder))) return fail('Bad board');
 
     if (op === 'done') {
       const renamed = Math.max(0, Number(body?.renamed) || 0);

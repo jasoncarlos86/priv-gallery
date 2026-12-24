@@ -49,7 +49,7 @@ async function restoreOne(ik: ImageKit, row: TrashRow): Promise<void> {
 
   if (dest !== '/' && !isValidFolderPath(dest)) {
     const nm = dest.split('/').filter(Boolean).pop() || dest;
-    throw new Error(`"${nm}" has spaces or symbols ImageKit won't accept — rename it in Settings → Folders, then restore`);
+    throw new Error(`"${nm}" has spaces or symbols ImageKit won't accept — rename it in Settings → Boards, then restore`);
   }
 
   if (dest !== '/') {

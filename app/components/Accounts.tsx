@@ -27,7 +27,7 @@ export default function Accounts() {
 
   return (
     <div className="accts">
-      <p className="muted">Each friend’s ImageKit account appears in the gallery as a folder called @name. Nothing is copied, and their files can only be looked at here: nobody can move or delete them.</p>
+      <p className="muted">Each friend’s ImageKit account appears in the gallery as a board called @name. Nothing is copied, and nothing in their account is ever changed. You can put their files on other boards here: only the gallery’s database remembers that.</p>
       {list === null && !err && <p className="muted">Checking the accounts…</p>}
       {list?.map(a => (
         <div className="acct" key={a.id}>
@@ -43,7 +43,7 @@ export default function Accounts() {
       <div className="hint">
         <b>To add a friend</b>, add these in Vercel (Settings, Environment Variables), then redeploy. The next friend gets _3, then _4, up to _50.
         <pre>{`IMAGEKIT_NAME_2=ali\nIMAGEKIT_URL_ENDPOINT_2=https://ik.imagekit.io/ali_id\nIMAGEKIT_PRIVATE_KEY_2=private_...`}</pre>
-        Keep each friend’s number: likes, tags and boards belong to it. Add <code>IMAGEKIT_FOLDER_2=/Folder</code> to show only one folder.
+        Keep each friend’s number: likes, tags and boards belong to it. Add <code>IMAGEKIT_FOLDER_2=/Folder</code> to show only one of their folders.
       </div>
     </div>
   );
