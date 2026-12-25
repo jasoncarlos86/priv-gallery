@@ -26,6 +26,13 @@ export async function GET(req: NextRequest) {
     await ensureEngageTables();
 
     const me = v.username.toLowerCase();
+    // A low-cost change token: never return notification contents or unfiltered counts.
+    if(req.nextUrl.searchParams.get('revision')==='1'){
+      const [row]=await q<{revision:string}>`
+        SELECT md5(concat_ws('|',count(*)::text,coalesce(max(id)::text,''),coalesce(max(read_at)::text,''))) AS revision
+        FROM notifications WHERE username=${me}`;
+      return NextResponse.json({revision:row?.revision||''},noStore);
+    }
     const rows = await q<Row>`
       SELECT id::text AS id, kind, actor, file_id, file_path, media, snippet, created_at, read_at
         FROM notifications WHERE username = ${me}

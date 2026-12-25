@@ -28,23 +28,20 @@ export async function versionInfo(): Promise<VersionInfo> {
 /** Link files as versions of each other. Any groups they already belong to are merged in. */
 export async function linkVersions(ids: string[], primary: string): Promise<number> {
   await ensureSchema();
-  const all = new Set(ids);
-  const groups = await q<{ group_id: string }>`
-    SELECT DISTINCT group_id FROM versions WHERE file_id = ANY(${ids}::text[])`;
-  if (groups.length) {
-    const more = await q<{ file_id: string }>`
-      SELECT file_id FROM versions WHERE group_id = ANY(${groups.map(g => g.group_id)}::text[])`;
-    more.forEach(m => all.add(m.file_id));
-  }
-  const list = [...all];
-  if (!list.includes(primary)) throw new Error('Main image must be one of the linked files');
-
-  await q`DELETE FROM versions WHERE file_id = ANY(${list}::text[])`;
-  await q`
-    INSERT INTO versions (file_id, group_id, is_primary)
-    SELECT f, ${primary}::text, f = ${primary}::text
-      FROM unnest(${list}::text[]) AS f`;
-  return list.length;
+  if (!ids.includes(primary)) throw new Error('Main image must be one of the linked files');
+  // One atomic UPSERT; the old delete+insert could leave a half-finished group on failure.
+  const rows=await q<{file_id:string}>`
+    WITH selected AS (
+      SELECT DISTINCT group_id FROM versions WHERE file_id=ANY(${ids}::text[])
+    ), members AS (
+      SELECT unnest(${ids}::text[]) AS file_id
+      UNION SELECT file_id FROM versions WHERE group_id IN (SELECT group_id FROM selected)
+    )
+    INSERT INTO versions(file_id,group_id,is_primary)
+      SELECT file_id,${primary}::text,file_id=${primary}::text FROM members
+      ON CONFLICT(file_id) DO UPDATE SET group_id=EXCLUDED.group_id,is_primary=EXCLUDED.is_primary,linked_at=now()
+      RETURNING file_id`;
+  return rows.length;
 }
 
 /** Take one file out of its group; promotes a new primary or dissolves a group of one. */

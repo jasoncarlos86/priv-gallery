@@ -70,6 +70,7 @@ export default function ReportsPanel() {
   }, [status, reason, user, query, days]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(()=>{const update=()=>{if(!busy&&!document.hidden)void refresh();};window.addEventListener('admin:reports-changed',update);return()=>window.removeEventListener('admin:reports-changed',update);},[refresh,busy]);
   useEffect(() => { setPicked(new Set()); }, [status, reason, user, query, days]);
 
   const reports = data?.reports ?? [];

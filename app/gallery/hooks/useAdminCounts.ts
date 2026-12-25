@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+import { useVisiblePoll } from '@/lib/visible-poll';
 
 type LockGroup = { id: string; name: string; n: number };
 
@@ -9,25 +11,22 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
   const [openReports, setOpenReports] = useState(0);
   const [pendingSignups, setPendingSignups] = useState(0);
   const [inboxCount, setInboxCount] = useState(0);
+  const [inboxReady,setInboxReady]=useState(false);
   const [lockedTotal, setLockedTotal] = useState(0);
   const [lockGroups, setLockGroups] = useState<LockGroup[]>([]);
 
-  useEffect(() => {
-    if (!isAdmin) return;
-    const load = () => {
-      fetch('/api/admin/reports?count=1')
-        .then(r => (r.ok ? r.json() : null))
-        .then((d: { open?: number } | null) => { if (d && typeof d.open === 'number') setOpenReports(d.open); })
-        .catch(() => {});
-      fetch('/api/admin/signups?count=1')
-        .then(r => (r.ok ? r.json() : null))
-        .then((d: { pending?: number } | null) => { if (d && typeof d.pending === 'number') setPendingSignups(d.pending); })
-        .catch(() => {});
-    };
-    load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
-  }, [isAdmin]);
+  const inboxRevision=useRef<number|null>(null);
+  useVisiblePoll(async signal=>{
+    const r=await fetch('/api/admin/live',{cache:'no-store',signal});
+    if(!r.ok)return;
+    const d=await r.json() as {reports:number;signups:number;inbox:number};
+    if(signal.aborted)return;
+    setOpenReports(d.reports);setPendingSignups(d.signups);
+    if(inboxRevision.current!==d.inbox){
+      const c=await fetch('/api/admin/inbox?count=1',{cache:'no-store',signal});
+      if(c.ok){const x=await c.json();if(!signal.aborted&&typeof x.total==='number'){setInboxCount(x.total);setInboxReady(true);inboxRevision.current=d.inbox;}}
+    }
+  },8000,isAdmin);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -48,7 +47,7 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
       if (document.hidden) return;
       fetch('/api/admin/inbox?count=1', { cache: 'no-store' })
         .then(r => (r.ok ? r.json() : null))
-        .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') setInboxCount(d.total); })
+        .then((d: { total?: number } | null) => { if (d && typeof d.total === 'number') {setInboxCount(d.total);setInboxReady(true);} })
         .catch(() => {});
     };
     load();
@@ -58,5 +57,5 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
     return () => { clearInterval(t); window.removeEventListener('focus', load); document.removeEventListener('visibilitychange', load); };
   }, [isAdmin, reloadTick]);
 
-  return { openReports, pendingSignups, inboxCount, setInboxCount, lockedTotal, lockGroups };
+  return { openReports, pendingSignups, inboxCount, inboxReady, setInboxCount, lockedTotal, lockGroups };
 }

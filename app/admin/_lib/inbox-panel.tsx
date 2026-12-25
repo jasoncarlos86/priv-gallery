@@ -31,6 +31,7 @@ export default function InboxPanel() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(()=>{const update=()=>{if(!busy)void refresh();};window.addEventListener('admin:inbox-changed',update);return()=>window.removeEventListener('admin:inbox-changed',update);},[busy,refresh]);
 
   async function make() {
     if (info?.on && !window.confirm('Make a new key? The script will stop working until you paste the new one.')) return;

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PAGE, AHEAD, RESTORE_CAP, writeUrl, type Item, type Kind, type Sort, type Restore } from '../types';
-import { SMART, isSearchKey, isSmartKey, isSimKey, listUrl, countUrl } from '../viewKeys';
+import { INBOX, SMART, isSearchKey, isSmartKey, isSimKey, listUrl, countUrl } from '../viewKeys';
 
 const NOT_INDEXED_SIM = 'This picture hasn’t been prepared for “Similar” yet — the admin can do it in Settings → Tags → Auto-tag.';
 const NOT_INDEXED_SMART = 'Smart search isn’t ready yet — the admin prepares pictures for it in Settings → Tags → Auto-tag.';
@@ -45,6 +45,8 @@ export function useFeed(o: Opts) {
   const busyRef = useRef(false);
   const queryRef = useRef<{ folder: string | null; kind: Kind; sort: Sort }>({ folder: null, kind: 'all', sort: 'newest' });
   const keyRef = useRef('');
+  const generationRef=useRef(0);
+  const editsRef=useRef(0);
   const idsRef = useRef<Set<string>>(new Set());
   const sentinel = useRef<HTMLDivElement | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => {});
@@ -95,6 +97,7 @@ export function useFeed(o: Opts) {
 
   /** Files that left the list (trashed, moved, filed…): fix the paging and the count. */
   const dropFromFeed = useCallback((gone: Set<string>) => {
+    editsRef.current++;
     gone.forEach(id => idsRef.current.delete(id));
     if (skipRef.current !== null) skipRef.current = Math.max(0, skipRef.current - gone.size);
     setTotal(t => (t === null ? t : Math.max(0, t - gone.size)));
@@ -160,6 +163,7 @@ export function useFeed(o: Opts) {
   /* ---- a new view (folder / kind / sort / reload): start over ---- */
   useEffect(() => {
     if (folder === null || endedRef.current) return;
+    generationRef.current++;
     queryRef.current = { folder, kind, sort };
     const key = `${folder}|${kind}|${sort}`;
     keyRef.current = key;
@@ -218,6 +222,32 @@ export function useFeed(o: Opts) {
 
     void loadMore();
   }, [folder, kind, sort, reloadTick, loadMore, kick, smartVector, endedRef]);
+
+  /** Reconcile the loaded inbox prefix without clearing cards, resetting the viewer or scrolling. */
+  const refreshInbox=useCallback(async (expected:number, canApply:()=>boolean):Promise<boolean>=>{
+    if(queryRef.current.folder!==INBOX||busyRef.current||restoringRef.current||endedRef.current||!canApply()||lenRef.current>5000)return false;
+    const generation=generationRef.current, key=keyRef.current, edits=editsRef.current;
+    busyRef.current=true;
+    const target=Math.min(5000,Math.max(PAGE,lenRef.current));
+    const rows:Item[]=[];const seen=new Set<string>();
+    let next:number|null=0;
+    try{
+      do{
+        const qs=new URLSearchParams({skip:String(next),limit:String(Math.min(100,Math.max(PAGE,target-rows.length)))});
+        const res=await fetch(listUrl(INBOX,qs),{cache:'no-store'});
+        if(res.status===401){kick();return false;}
+        if(!res.ok)return false;
+        const data:{items:Item[];nextSkip:number|null}=await res.json();
+        if(generationRef.current!==generation||keyRef.current!==key||endedRef.current||editsRef.current!==edits||!canApply())return false;
+        for(const item of data.items)if(!seen.has(item.id)){seen.add(item.id);rows.push(item);}
+        next=data.nextSkip!==null&&data.nextSkip>next?data.nextSkip:null;
+      }while(next!==null&&rows.length<target);
+      if(!canApply()||editsRef.current!==edits)return false;
+      idsRef.current=seen;skipRef.current=next;setItems(rows);setTotal(expected);setDone(next===null);setErr('');
+      return true;
+    }catch{return false;}
+    finally{if(generationRef.current===generation){busyRef.current=false;setPageTick(t=>t+1);}}
+  },[endedRef,kick]);
 
   /* ---- restore: keep loading until the old position (and open file) is reached ---- */
   useEffect(() => {
@@ -288,6 +318,6 @@ export function useFeed(o: Opts) {
   return {
     items, setItems, total, busy, done, err, restoring, reloadTick,
     sentinel, loadRef, restoringRef, loadedAtRef,
-    reload, refreshInPlace, restoreTo, dropFromFeed
+    reload, refreshInPlace, refreshInbox, restoreTo, dropFromFeed
   };
 }

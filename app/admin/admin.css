@@ -197,3 +197,22 @@ progress { width: 220px; max-width: 100%; height: 10px; accent-color: var(--lens
   .stat { padding: 14px 16px; }
   .rank a, .rank .r { flex-wrap: wrap; }
 }
+
+/* Background matching and admin activity feed must not displace the review list. */
+.dup-update { margin: 0 0 8px; font-size: 13px; }
+.dup-notice { position: fixed; bottom: 20px; right: 20px; z-index: 90; max-width: min(440px, calc(100vw - 40px)); padding: 12px 16px; margin: 0; border-radius: 12px; background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); box-shadow: 0 8px 28px #0003; font-weight: 600; }
+.admin-live-nav { display:flex; flex-direction:column; gap:5px; padding:0 5px 9px; }
+.admin-live-button { display:flex; align-items:center; gap:8px; justify-content:flex-start; }
+.admin-live-nav small { font-size:11px; padding-left:6px; }
+.admin-live-panel,.admin-live-toast { position:fixed; z-index:100; border:1px solid var(--border); border-radius:16px; background:var(--card); box-shadow:0 12px 40px #0003; }
+.admin-live-panel { top:16px; right:16px; padding:16px; width:min(390px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; }
+.admin-live-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.admin-live-counts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.admin-live-counts a { background:var(--secondary); border-radius:10px; padding:8px; font-size:12px; text-decoration:none; }
+.admin-live-counts b { display:block; font-size:20px; }
+.admin-live-panel ul { list-style:none; margin:12px 0; padding:0; }
+.admin-live-panel li { padding:9px 0; border-bottom:1px solid var(--border); font-size:13px; overflow-wrap:anywhere; }
+.admin-live-toast { bottom:16px; right:16px; display:flex; align-items:center; gap:8px; padding:10px 12px; max-width:calc(100vw - 32px); font-size:13px; }
+.admin-live-toast > span { overflow-wrap:anywhere; }
+@media(max-width:700px){.adm-mobile-bar .admin-live-button span:not(.dot){display:none;}.admin-live-panel{top:64px;max-height:calc(100dvh - 80px);}}
+.dup-update { min-height: 18px; }

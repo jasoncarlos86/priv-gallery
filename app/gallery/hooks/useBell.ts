@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useVisiblePoll } from '@/lib/visible-poll';
 import type { Note, NotesState, BellTab } from '../BellPanel';
 import type { Item, BellState, NewResp, Me } from '../types';
 
@@ -32,32 +33,41 @@ export function useBell({ kick, me, isNewView, shownItem }: {
   }, []);
 
   const loadNew = useCallback(() => {
-    fetch('/api/whatsnew')
+    return fetch('/api/whatsnew')
       .then(r => (r.ok ? r.json() : null))
       .then((d: NewResp | null) => { if (d) applyNew(d); })
       .catch(() => {});
   }, [applyNew]);
 
-  const loadNotes = useCallback(async () => {
-    setNotes(n => ({ ...n, loading: true, err: '' }));
+  const noteRequest=useRef(0);
+  const noteRevision=useRef('');
+  const lastChecked=useRef(0);
+  const loadNotes = useCallback(async (foreground=false) => {
+    const request=++noteRequest.current;
+    if(foreground)setNotes(n => ({ ...n, loading: true, err: '' }));
     try {
       const r = await fetch('/api/notifications', { cache: 'no-store' });
       const d = (await r.json().catch(() => ({}))) as { unread?: number; items?: Note[]; error?: string };
       if (!r.ok) throw new Error(d.error || 'Could not load');
-      setNotes({ loading: false, err: '', unread: d.unread ?? 0, items: d.items ?? [] });
+      if(request!==noteRequest.current)return false;
+      setNotes({ loading: false, err: '', unread: d.unread ?? 0, items: d.items ?? [] });lastChecked.current=Date.now();return true;
     } catch (e) {
-      setNotes(n => ({ ...n, loading: false, err: (e as Error).message }));
+      if(request===noteRequest.current)setNotes(n => ({ ...n, loading: false, err: (e as Error).message }));return false;
     }
   }, []);
 
-  useEffect(() => {
-    loadNew();
-    void loadNotes();
-    const t = setInterval(() => { if (!document.hidden) { loadNew(); void loadNotes(); } }, 5 * 60_000);
-    const onBack = () => { if (!document.hidden) void loadNotes(); };
-    document.addEventListener('visibilitychange', onBack);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onBack); };
-  }, [loadNew, loadNotes]);
+  // Probe the DB revision. Resolve full ACL-filtered notes only on a change (or a periodic safety recheck).
+  useVisiblePoll(async signal=>{
+    const r=await fetch('/api/notifications?revision=1',{cache:'no-store',signal});
+    if(!r.ok)return;
+    const {revision}=await r.json() as {revision?:string};
+    if(signal.aborted)return;
+    if(revision!==noteRevision.current || Date.now()-lastChecked.current>60_000){
+      if(await loadNotes()&&!signal.aborted)noteRevision.current=revision||'';
+    }
+  },10000,!!me);
+  // The uploads feed uses expensive provider listings; refresh once a minute, not every notification probe.
+  useVisiblePoll(async()=>{await loadNew();},60000,!!me);
 
   /* send seen / viewed ids in small batches */
   const flushAll = useCallback(() => {
@@ -124,7 +134,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
     setBellTab(notes.unread > 0 ? 'notes' : 'uploads');
     setBellOpen(true);
     flushAll();
-    void loadNotes();
+    void loadNotes(true);
     setBell(b => ({ ...b, loading: true, err: '' }));
     try {
       const r = await fetch('/api/whatsnew?preview=12');
@@ -146,6 +156,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
   }, [bellOpen]);
 
   const markNotesRead = useCallback((ids?: string[]) => {
+    noteRequest.current++;
     setNotes(n => {
       const items2 = n.items.map(x => (!ids || ids.includes(x.id) ? { ...x, read: true } : x));
       return { ...n, items: items2, unread: items2.filter(x => !x.read).length };

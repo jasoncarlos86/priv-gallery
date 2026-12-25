@@ -133,8 +133,10 @@ export default function ActivityPanel() {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => void refresh(), 30000);
-    return () => clearInterval(t);
+    const update=()=>{if(!document.hidden)void refresh();};
+    const t=setInterval(update,60000);
+    window.addEventListener('admin:activity-changed',update);
+    return()=>{clearInterval(t);window.removeEventListener('admin:activity-changed',update);};
   }, [refresh]);
 
   async function unlock(l: Lock) {

@@ -186,7 +186,7 @@ export default function GalleryPage() {
   const {
     items, setItems, total, busy, done, err, restoring, reloadTick,
     sentinel, loadRef, restoringRef, loadedAtRef,
-    reload, refreshInPlace, restoreTo, dropFromFeed
+    reload, refreshInPlace, refreshInbox, restoreTo, dropFromFeed
   } = useFeed({
     folder, kind, sort, endedRef, kick, smartVector,
     onForbidden: () => void reloadFolders(),
@@ -854,15 +854,28 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
-  // something new arrived while the inbox is open: show it
-  const inboxSeen = useRef(0);
-  useEffect(() => {
-    const more = counts.inboxCount > inboxSeen.current;
-    inboxSeen.current = counts.inboxCount;
-    if (isInbox && more && !selecting && !busy && counts.inboxCount > items.length) reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [counts.inboxCount, isInbox]);
-
+  // Reconcile new inbox contents in place; defer while a viewer, selection or paging is active.
+  const inboxSeen = useRef<number|null>(null);
+  const inboxSyncing=useRef(false);
+  const inboxState=useRef({safe:false,count:0,ready:false,total:null as number|null});
+  inboxState.current={safe:isInbox&&!selecting&&!viewing&&!busy&&!restoring,count:counts.inboxCount,ready:counts.inboxReady,total};
+  useEffect(()=>{
+    if(!isInbox){inboxSeen.current=null;return;}
+    let stopped=false;
+    const check=()=>{
+      const state=inboxState.current;
+      if(stopped||document.hidden||!state.safe||!state.ready||state.total===null||inboxSyncing.current)return;
+      const next=state.count;
+      if(inboxSeen.current===next)return;
+      if(state.total===next){inboxSeen.current=next;return;}
+      inboxSyncing.current=true;
+      void refreshInbox(next,()=>!stopped&&inboxState.current.safe&&inboxState.current.count===next)
+        .then(ok=>{if(ok&&!stopped)inboxSeen.current=next;}).finally(()=>{inboxSyncing.current=false;});
+    };
+    check();
+    const timer=setInterval(check,10000);
+    return()=>{stopped=true;clearInterval(timer);};
+  },[isInbox,refreshInbox]);
   /** Go into a folder, collection, tag or For you — or explain why a folder won't open yet. */
   function pickFolder(key: string) {
     const f = folders.find(x => x.path === key);
