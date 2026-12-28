@@ -3,7 +3,7 @@ import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
 import { ikClient, urlsFor, folderOf, dim, type Media } from '@/lib/imagekit';
 import { versionInfo } from '@/lib/versions';
-import { lockShaper } from '@/lib/filelocks';
+import { hiddenIdsFor, lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,15 +37,16 @@ export async function GET(req: NextRequest) {
     const k = sp.get('kind');
     const kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
     const folders = v.folders ?? null;
+    const secret = await hiddenIdsFor(v);
 
     if (sp.get('count') === '1') {
-      const rows = await q<{ file_path: string }>`
-        SELECT i.file_path
+      const rows = await q<{ file_id: string; file_path: string }>`
+        SELECT i.file_id, i.file_path
           FROM fav_items i
           LEFT JOIN trash t ON t.file_id = i.file_id
          WHERE i.list_id = ${listId}::bigint AND t.file_id IS NULL
            AND (${kind}::text = 'all' OR i.media = ${kind}::text)`;
-      const total = rows.filter(r => canSee(folders, folderOf(r.file_path))).length;
+      const total = rows.filter(r => !secret.has(r.file_id) && canSee(folders, folderOf(r.file_path))).length;
       return NextResponse.json({ total }, noStore);
     }
 
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
     const lockIt = await lockShaper(ik, v);
 
     const items = rows
-      .filter(r => canSee(folders, folderOf(r.file_path)))
+      .filter(r => !secret.has(r.file_id) && canSee(folders, folderOf(r.file_path)))
       .map(r => {
         const media = (['image', 'video', 'audio', 'other'].includes(r.media || '') ? r.media : 'other') as Media;
         const u = urlsFor(ik, r.file_path, media);

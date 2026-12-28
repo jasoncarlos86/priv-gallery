@@ -24,6 +24,7 @@ export default function ViewBars(p: {
   itemsCount: number;
   onStartSelect: () => void;
   onSelectAll: () => void;
+  onClearSelect: () => void;
   onFile: () => void;
   onDiscard: () => void;
   onDoneSelect: () => void;
@@ -65,16 +66,17 @@ export default function ViewBars(p: {
       )}
 
       {p.isInbox && (
-        <div className="newbar">
+        <div className={`newbar inboxbar${p.selecting ? ' on' : ''}`}>
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          <span className="muted">only you see these · select files, then File them into a board</span>
+          {p.selecting ? <b className="nb-count" aria-live="polite">{p.selectedCount} selected</b> : <span className="muted">Only you see these. Select files or a whole set, then file them into a board.</span>}
           <span className="push" />
           {!p.selecting && <button className="btn" onClick={p.onStartSelect} disabled={!p.itemsCount}>Select</button>}
           {p.selecting && (
             <>
               <button className="btn" onClick={p.onSelectAll}>All {p.itemsCount}</button>
+              {p.selectedCount > 0 && <button className="btn" onClick={p.onClearSelect}>Clear</button>}
               <button className="btn btn-primary btn-ic" disabled={!p.selectedCount} onClick={p.onFile}>
-                <FolderInput size={14} /> File {p.selectedCount || ''} them…
+                <FolderInput size={16} /> File to…
               </button>
               <button className="btn btn-danger btn-ic" disabled={!p.selectedCount} onClick={p.onDiscard}>
                 <Trash2 size={14} /> Discard

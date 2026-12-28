@@ -33,7 +33,7 @@ export default function SelectBar(p: {
       <button
         className="btn btn-ic"
         disabled={!n || n > 500}
-        title="Lock — others see them blurred and need a code"
+        title="Lock them with a code, or hide them completely"
         onClick={p.onLock}
       >
         <Lock size={14} /> Lock…

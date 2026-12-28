@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     if (!/^\d+$/.test(groupId) || !code) return fail('Enter the code');
 
     const [g] = await q<{ salt: string | null; hash: string | null; name: string }>`
-      SELECT salt, hash, name FROM lock_groups WHERE id = ${groupId}::bigint`;
+      SELECT salt, hash, name FROM lock_groups WHERE id = ${groupId}::bigint AND NOT hides`;
     if (!g) return NextResponse.json({ ok: true }, noStore); // not locked any more
     if (!g.salt || !g.hash) return fail('These files have no code yet — ask the admin', 403);
 

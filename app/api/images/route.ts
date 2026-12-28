@@ -12,7 +12,7 @@ import { mediaAccessFor } from '@/lib/media-access';
 import { isUnder } from '@/lib/access-policy';
 import { pool } from '@/lib/walk';
 import { recentFolders, forgetFolders, recentMissing } from '@/lib/recent';
-import { lockShaper } from '@/lib/filelocks';
+import { hiddenIdsFor, lockShaper } from '@/lib/filelocks';
 import { CORNER } from '@/lib/corner';
 import { groupsIn, membership } from '@/lib/groups';
 import { allFiles } from '@/lib/library';
@@ -137,13 +137,20 @@ export async function GET(req: NextRequest) {
           legacy.set(mediaOf(file) === 'video' ? posterPath(file.filePath) : file.filePath, file.fileId);
         }
       }
-      const access = await mediaAccessFor(viewer, ik);
+      // a number that includes hidden files would give them away
+      const secret = await hiddenIdsFor(viewer);
+      if (secret.size) for (const f of await allFiles(ik)) if (secret.has(f.fileId)) {
+        const i = list.findIndex(x => x.path === folderOf(f.filePath)), n = counts[i];
+        if (typeof n === 'number') counts[i] = Math.max(0, n - 1);
+      }
+      const [access, vis] = await Promise.all([mediaAccessFor(viewer, ik), versionInfo()]);
       const safeCovers = new Map<string, string>();
       await pool(openPaths, 4, async path => {
         const cover = covers.get(path);
         const id = cover && (cover.fileId || legacy.get(cover.path));
-        if (!id) return;
-        const file = await access.resolve(id);
+        let file = id ? await access.resolve(id) : null;
+        // the usual cover is locked or hidden for this person: show the newest picture they may see
+        if (id && !file) file = (await allFiles(ik)).find(f => mediaOf(f) === 'image' && folderOf(f.filePath) === path && !vis.hidden.has(f.fileId) && access.allows(f)) ?? null;
         if (!file || !isUnder(folderOf(file.filePath), path)) return;
         const media = mediaOf(file);
         if (media !== 'image' && media !== 'video') return;
@@ -177,17 +184,23 @@ export async function GET(req: NextRequest) {
 
   // secondary versions live behind their main image
   const vinfo = await versionInfo();
-  const matches = (f: IKFile) =>
+  let secret: Set<string>;
+  try { secret = await hiddenIdsFor(viewer); }
+  catch (e) { console.error('[images locks]', e); return NextResponse.json({ error: 'Server error' }, { status: 500 }); }
+  const counted = (f: IKFile) =>
     f.type !== 'folder' &&
     !isTrashPath(f.filePath) &&
     !vinfo.hidden.has(f.fileId) &&
     (kind === 'all' || mediaOf(f) === kind);
+  const matches = (f: IKFile) => counted(f) && !secret.has(f.fileId);
+  /** The kept number is for everyone, so take away what this person may not know about. */
+  const known = async (n: number) => (secret.size ? Math.max(0, n - (await allFiles(ik)).filter(f => secret.has(f.fileId) && folderOf(f.filePath) === (folder || '/') && counted(f)).length) : n);
 
   /* ---- total count, cached ---- */
   if (searchParams.get('count') === '1') {
     const cacheKey = `${folder || '/'}|${kind}`;
     const hit = await getCachedCount(cacheKey);
-    if (hit !== null) return NextResponse.json({ total: hit, cached: true }, noStore);
+    if (hit !== null) return NextResponse.json({ total: await known(hit), cached: true }, noStore);
 
     try {
       let total = 0;
@@ -195,12 +208,12 @@ export async function GET(req: NextRequest) {
       const page = 1000;
       for (let i = 0; i < 50; i++) {
         const batch = (await ik.listFiles({ ...base, skip, limit: page } as never)) as unknown as IKFile[];
-        total += batch.filter(matches).length;
+        total += batch.filter(counted).length;
         if (batch.length < page) break;
         skip += page;
       }
       await setCachedCount(cacheKey, total);
-      return NextResponse.json({ total }, noStore);
+      return NextResponse.json({ total: await known(total) }, noStore);
     } catch (e) {
       console.error('[imagekit count]', e instanceof Error ? e.message : e);
       return NextResponse.json({ total: null });

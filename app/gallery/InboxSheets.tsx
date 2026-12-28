@@ -62,19 +62,28 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
     if (!byPost && group === '__new' && !groupName.trim()) return setErr('Give the new group a name');
     setBusy(true); setErr(''); setMsg('Moving…');
     try {
-      const r = await fetch('/api/admin/inbox', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          op: 'file', ids, rename, byPost,
-          to: creating ? '' : target, newFolder: creating ? safe : '',
-          group: byPost ? '__main' : group, groupName: groupName.trim()
-        })
-      });
-      const d = (await r.json().catch(() => ({}))) as {
-        moved?: Moved[]; failed?: { error: string }[]; folder?: string; grouped?: number; error?: string;
-      };
-      if (!r.ok) throw new Error(d.error || 'Could not file them');
+      // a big set goes in parts, so no single request runs out of time
+      const d: { moved: Moved[]; failed: { error: string }[]; folder: string; grouped: number } = { moved: [], failed: [], folder: '', grouped: 0 };
+      for (let at = 0; at < ids.length; at += 100) {
+        if (at) setMsg(`Moving… ${at} of ${ids.length}`);
+        const r = await fetch('/api/admin/inbox', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            op: 'file', ids: ids.slice(at, at + 100), rename, byPost,
+            to: d.folder || (creating ? '' : target), newFolder: creating && !d.folder ? safe : '',
+            group: byPost ? '__main' : group, groupName: groupName.trim()
+          })
+        });
+        const part = (await r.json().catch(() => ({}))) as { moved?: Moved[]; failed?: { error: string }[]; folder?: string; grouped?: number; error?: string };
+        if (!r.ok) {
+          if (!d.moved.length) throw new Error(part.error || 'Could not file them');
+          d.failed.push({ error: part.error || 'Could not file them' });
+          break;
+        }
+        d.moved.push(...(part.moved ?? [])); d.failed.push(...(part.failed ?? []));
+        d.folder = part.folder || d.folder; d.grouped += part.grouped ?? 0;
+      }
       const moved = d.moved ?? [];
 
       // thumbnails for videos, and everything ready for Similar, smart search and tags

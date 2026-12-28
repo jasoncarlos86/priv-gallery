@@ -50,7 +50,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
         {it.media === 'video' && <span className="t-mark"><Play size={12} fill="currentColor" /></span>}
         {it.media === 'audio' && <span className="t-mark"><Music size={12} /></span>}
         {!!it.versions && it.versions > 1 && <span className="t-mark"><Layers size={12} /> {it.versions}</span>}
-        {it.lockMark && <span className="t-mark gold" title="Locked for others"><Lock size={12} /></span>}
+        {it.lockMark && (it.hideMark ? <span className="t-mark gold" title="Hidden from others"><EyeOff size={12} /> Hidden</span> : <span className="t-mark gold" title="Locked for others"><Lock size={12} /></span>)}
       </span>
 
       {!selecting && (

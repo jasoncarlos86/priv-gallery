@@ -11,6 +11,8 @@ import type { Viewer } from './users';
  * by the admin (no code, no notice) or by typing the code once.
  * A file is locked if it has its own lock, or sits in a folder group that carries one.
  *
+ * A lock group that hides goes further: people who aren't on its list get no sign of the file at all, not even a lock.
+ *
  * FAIL CLOSED: if the locks can't be read, nothing is shown to non-admins — the error goes up
  * and the request fails. Never fall back to "no locks".
  */
@@ -30,6 +32,8 @@ export async function ensureFileLockTables(): Promise<void> {
       created_by TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  await q`ALTER TABLE lock_groups ADD COLUMN IF NOT EXISTS hides BOOLEAN NOT NULL DEFAULT false`;
+  await q`CREATE UNIQUE INDEX IF NOT EXISTS lock_groups_one_hides ON lock_groups (hides) WHERE hides`;
   await q`CREATE UNIQUE INDEX IF NOT EXISTS lock_groups_one_default ON lock_groups (is_default) WHERE is_default`;
   await q`
     CREATE TABLE IF NOT EXISTS file_locks (
@@ -51,17 +55,18 @@ export async function ensureFileLockTables(): Promise<void> {
 }
 
 export type LockableItem = { id: string; name: string; media: string; thumb: string; view: string; original: string };
-export type LockFields = { locked?: boolean; lockGroup?: string; lockMark?: boolean };
+export type LockFields = { locked?: boolean; lockGroup?: string; lockMark?: boolean; hideMark?: boolean };
 export type Shaper = <T extends LockableItem>(item: T, filePath: string) => T & LockFields;
 
 const pass: Shaper = <T extends LockableItem>(item: T) => item as T & LockFields;
 
+type LockRow = { file_id: string; group_id: string; hides: boolean };
 /** Every locked file with its lock: its own lock first, otherwise its folder group's. */
-export async function allLocked(): Promise<{ file_id: string; group_id: string }[]> {
-  return q<{ file_id: string; group_id: string }>`
-    SELECT file_id, group_id::text AS group_id FROM file_locks
+export async function allLocked(): Promise<LockRow[]> {
+  return q<LockRow>`
+    SELECT f.file_id, f.group_id::text AS group_id, l.hides FROM file_locks f JOIN lock_groups l ON l.id = f.group_id
     UNION ALL
-    SELECT i.file_id, lg.id::text AS group_id
+    SELECT i.file_id, lg.id::text AS group_id, lg.hides
       FROM file_group_items i
       JOIN file_groups g  ON g.id = i.group_id
       JOIN lock_groups lg ON lg.id = g.lock_group_id
@@ -69,13 +74,13 @@ export async function allLocked(): Promise<{ file_id: string; group_id: string }
 }
 
 /** Locked file id → its lock, for files this person can't open. Throws if the locks can't be read. */
-async function lockedMap(v: Viewer): Promise<Map<string, string>> {
+async function lockedMap(v: Viewer): Promise<Map<string, LockRow>> {
   const [rows, mine] = await Promise.all([
     allLocked(),
-    q<{ group_id: string }>`SELECT group_id::text AS group_id FROM lock_group_users WHERE username = ${v.username}`
+    q<{ group_id: string }>`SELECT group_id::text AS group_id FROM lock_group_users WHERE username = ${v.lockName ?? v.username}`
   ]);
   const open = new Set(mine.map(r => r.group_id));
-  return new Map(rows.filter(r => !open.has(r.group_id)).map(r => [r.file_id, r.group_id]));
+  return new Map(rows.filter(r => !open.has(r.group_id)).map(r => [r.file_id, r]));
 }
 
 /**
@@ -86,6 +91,13 @@ export async function lockedIdsFor(v: Viewer | null): Promise<Set<string>> {
   if (!v || v.role === 'admin' || !process.env.DATABASE_URL) return new Set();
   await ensureFileLockTables();
   return new Set((await lockedMap(v)).keys());
+}
+
+/** Files this person must not even know about. Leave them out of lists and counts. Throws like lockedIdsFor. */
+export async function hiddenIdsFor(v: Viewer | null): Promise<Set<string>> {
+  if (!v || v.role === 'admin' || !process.env.DATABASE_URL) return new Set();
+  await ensureFileLockTables();
+  return new Set([...(await lockedMap(v)).values()].filter(r => r.hides).map(r => r.file_id));
 }
 
 /**
@@ -100,10 +112,10 @@ export async function lockShaper(ik: ImageKit, v: Viewer | null): Promise<Shaper
     // the admin may see everything anyway; a failure only costs the small lock marks
     try {
       await ensureFileLockTables();
-      const all = new Set((await allLocked()).map(r => r.file_id));
+      const all = new Map((await allLocked()).map(r => [r.file_id, r.hides]));
       if (!all.size) return pass;
       return <T extends LockableItem>(item: T) =>
-        (all.has(item.id) ? { ...item, lockMark: true } : item) as T & LockFields;
+        (all.has(item.id) ? { ...item, lockMark: true, ...(all.get(item.id) && { hideMark: true }) } : item) as T & LockFields;
     } catch (e) {
       console.error('[file locks] admin marks unavailable', e);
       return pass;
@@ -117,7 +129,8 @@ export async function lockShaper(ik: ImageKit, v: Viewer | null): Promise<Shaper
   return <T extends LockableItem>(item: T, filePath: string) => {
     const g = locked.get(item.id);
     if (!g) return item as T & LockFields;
-    const src = item.media === 'image' ? filePath : item.media === 'video' ? posterPath(filePath) : '';
+    // lists leave hidden files out before this; if one ever slips through, it still shows nothing
+    const src = g.hides ? '' : item.media === 'image' ? filePath : item.media === 'video' ? posterPath(filePath) : '';
     return {
       ...item,
       name: 'Locked',
@@ -125,7 +138,7 @@ export async function lockShaper(ik: ImageKit, v: Viewer | null): Promise<Shaper
       view: '',
       original: '',
       locked: true,
-      lockGroup: g
+      lockGroup: g.hides ? '' : g.group_id
     } as T & LockFields;
   };
 }

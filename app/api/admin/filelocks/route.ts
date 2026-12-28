@@ -81,11 +81,11 @@ export async function GET(req: NextRequest) {
       const kind = k === 'image' || k === 'video' || k === 'audio' ? k : 'all';
 
       const rows = group === 'all'
-        ? await q<{ file_id: string; name: string }>`
-            SELECT fl.file_id, g.name FROM file_locks fl JOIN lock_groups g ON g.id = fl.group_id
+        ? await q<{ file_id: string; name: string; hides: boolean }>`
+            SELECT fl.file_id, g.name, g.hides FROM file_locks fl JOIN lock_groups g ON g.id = fl.group_id
              ORDER BY fl.locked_at DESC`
-        : await q<{ file_id: string; name: string }>`
-            SELECT fl.file_id, g.name FROM file_locks fl JOIN lock_groups g ON g.id = fl.group_id
+        : await q<{ file_id: string; name: string; hides: boolean }>`
+            SELECT fl.file_id, g.name, g.hides FROM file_locks fl JOIN lock_groups g ON g.id = fl.group_id
              WHERE fl.group_id = ${group}::bigint ORDER BY fl.locked_at DESC`;
 
       const byId = new Map((await allFiles(ik)).map(f => [f.fileId, f]));
@@ -98,8 +98,8 @@ export async function GET(req: NextRequest) {
       });
 
       const files = rows
-        .map(r => ({ f: byId.get(r.file_id), g: r.name }))
-        .filter((x): x is { f: IKFile; g: string } =>
+        .map(r => ({ f: byId.get(r.file_id), g: r.name, h: r.hides }))
+        .filter((x): x is { f: IKFile; g: string; h: boolean } =>
           !!x.f && !isTrashPath(x.f.filePath) && (kind === 'all' || mediaOf(x.f) === kind));
 
       if (sp.get('total') === '1') return NextResponse.json({ total: files.length }, noStore);
@@ -108,13 +108,13 @@ export async function GET(req: NextRequest) {
       const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
       const vinfo = await versionInfo();
       return NextResponse.json({
-        items: files.slice(skip, skip + limit).map(x => ({ ...toItem(ik, x.f, vinfo, false, x.g), lockMark: true })),
+        items: files.slice(skip, skip + limit).map(x => ({ ...toItem(ik, x.f, vinfo, false, x.g), lockMark: true, ...(x.h && { hideMark: true }) })),
         nextSkip: skip + limit < files.length ? skip + limit : null
       }, noStore);
     }
 
-    const groups = await q<{ id: string; name: string; is_default: boolean; has_code: boolean; n: number }>`
-      SELECT g.id::text AS id, g.name, g.is_default, (g.hash IS NOT NULL) AS has_code, count(fl.file_id)::int AS n
+    const groups = await q<{ id: string; name: string; is_default: boolean; has_code: boolean; hides: boolean; n: number }>`
+      SELECT g.id::text AS id, g.name, g.is_default, g.hides, (g.hash IS NOT NULL) AS has_code, count(fl.file_id)::int AS n
         FROM lock_groups g LEFT JOIN file_locks fl ON fl.group_id = g.id
        GROUP BY g.id ORDER BY g.is_default DESC, g.created_at DESC`;
     const grants = await q<{ group_id: string; username: string; via: string }>`
@@ -124,7 +124,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       groups: groups.map(g => ({
-        id: g.id, name: g.name, isDefault: g.is_default, hasCode: g.has_code, files: g.n,
+        id: g.id, name: g.name, isDefault: g.is_default, hides: g.hides, hasCode: g.has_code, files: g.n,
         admitted: grants.filter(x => x.group_id === g.id && x.via === 'admin').map(x => x.username),
         byCode: grants.filter(x => x.group_id === g.id && x.via === 'code').map(x => x.username)
       })),
@@ -172,6 +172,12 @@ export async function POST(req: NextRequest) {
         }
         const [g] = await q<{ id: string }>`SELECT id::text AS id FROM lock_groups WHERE is_default`;
         gid = g.id;
+      } else if (which === 'hide') {
+        // no code: nobody sees that there is something to open
+        await q`INSERT INTO lock_groups (name, hides, created_by) VALUES ('Hidden files', true, ${v.username}) ON CONFLICT (hides) WHERE hides DO NOTHING`;
+        const [g] = await q<{ id: string }>`SELECT id::text AS id FROM lock_groups WHERE hides`;
+        gid = g.id;
+        await q`DELETE FROM lock_group_users WHERE group_id = ${gid}::bigint AND NOT (username = ANY(${usernames}::text[]))`;
       } else if (which === 'new') {
         if (!goodCode(code)) return fail('Use a code of 4 to 64 characters');
         const name = String(body?.name ?? '').trim().slice(0, 60) ||
@@ -182,7 +188,7 @@ export async function POST(req: NextRequest) {
           RETURNING id::text AS id`;
         gid = g.id;
       } else if (/^\d+$/.test(which)) {
-        const [g] = await q<{ id: string }>`SELECT id::text AS id FROM lock_groups WHERE id = ${which}::bigint`;
+        const [g] = await q<{ id: string }>`SELECT id::text AS id FROM lock_groups WHERE id = ${which}::bigint AND NOT hides`;
         if (!g) return fail('That group is gone');
         gid = g.id;
       } else {
@@ -204,7 +210,7 @@ export async function POST(req: NextRequest) {
         await q`UPDATE file_groups SET lock_group_id = ${gid}::bigint WHERE id = ${fileGroupId}::bigint`;
         await logEvent({ actor: v.username, action: 'file_lock', target: 'a whole group', ip });
       }
-      await logEvent({ actor: v.username, action: 'file_lock', target: `${ids.length} file${ids.length === 1 ? '' : 's'}`, ip });
+      await logEvent({ actor: v.username, action: 'file_lock', target: `${ids.length} file${ids.length === 1 ? '' : 's'}`, ip, ...(which === 'hide' && { detail: 'hidden' }) });
       return NextResponse.json({ ok: true, groupId: gid }, noStore);
     }
 
@@ -255,7 +261,7 @@ export async function POST(req: NextRequest) {
     if (op === 'group_code') {
       if (!goodCode(code)) return fail('Use a code of 4 to 64 characters');
       const { salt, hash } = hashCode(code);
-      await q`UPDATE lock_groups SET salt = ${salt}, hash = ${hash} WHERE id = ${groupId}::bigint`;
+      await q`UPDATE lock_groups SET salt = ${salt}, hash = ${hash} WHERE id = ${groupId}::bigint AND NOT hides`;
       await q`DELETE FROM lock_group_users WHERE group_id = ${groupId}::bigint AND via = 'code'`;
       await logEvent({ actor: v.username, action: 'lock_group_code', target: `group ${groupId}`, ip });
       return NextResponse.json({ ok: true }, noStore);

@@ -38,6 +38,7 @@ The admin uploads and organises media; invited users browse only what they're al
 - The bucket stays private; every file opens through a signed link that runs out. For pictures in R2 the gallery makes its own small, large and blurred copies
 - Settings, Cloudflare R2: how full both are, a connection check, "Always R2", and moving existing files over. At 80% full, the biggest ImageKit files move by themselves at night
 - Setup: make a private bucket and an R2 API token with Object Read & Write for it, set the four variables, add the CORS rule shown in Settings, then press Check the connection
+- **Preview** (admin, next to Select) shows the gallery exactly as another person gets it. **Lock and hide** leaves no sign of a file for others: no blur, no lock, no count
 - Free limits: Settings, Storage and health, Usage shows storage and bandwidth of every ImageKit account, and R2's storage, uploads and views. Admins get a notice at 70, 85 and 95%. At 95% R2 stops taking files, or stops opening them when views run out, so it doesn't go over the free amount. This needs `CLOUDFLARE_ANALYTICS_TOKEN` (Account Analytics, Read)
 - When ImageKit's free month is used up it stops showing files. The gallery notices, tells everyone when they come back, and once ImageKit opens moves everything to R2 by itself during visits. Usage has the switch
 

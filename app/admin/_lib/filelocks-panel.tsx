@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Lock, Trash2, Save, KeyRound, Undo2 } from 'lucide-react';
+import { EyeOff, Lock, Trash2, Save, KeyRound, Undo2 } from 'lucide-react';
 import { api } from './ui';
 
 type G = {
-  id: string; name: string; isDefault: boolean; hasCode: boolean; files: number;
+  id: string; name: string; hides: boolean; isDefault: boolean; hasCode: boolean; files: number;
   admitted: string[]; byCode: string[];
 };
 
@@ -57,7 +57,7 @@ export default function FileLocksPanel() {
     <>
       <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
         Lock files from the gallery: <b>Select → Lock…</b>. They stay where they are; others see them blurred with a lock
-        and need the code. <b>Select → Unlock</b> takes the lock off — no code needed for you.
+        and need the code. <b>Lock and hide</b> leaves no sign of them. <b>Select → Unlock</b> takes the lock off — no code needed for you.
       </p>
 
       {oldCorner > 0 && (
@@ -99,11 +99,11 @@ export default function FileLocksPanel() {
           {groups.map(g => (
             <div key={g.id} style={{ borderRadius: 20, padding: 12, background: 'var(--muted)', display: 'grid', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Lock size={15} /> <b>{g.name}</b>
-                <span className="muted">· {g.files} file{g.files === 1 ? '' : 's'}{g.hasCode ? '' : ' · no code yet'}</span>
+                {g.hides ? <EyeOff size={15} /> : <Lock size={15} />} <b>{g.name}</b>
+                <span className="muted">· {g.files} file{g.files === 1 ? '' : 's'}{g.hides ? ' · nobody else can tell they are there' : g.hasCode ? '' : ' · no code yet'}</span>
                 {g.files > 0 && <a className="btn" href={`/gallery?f=locked:${g.id}`} style={{ padding: '3px 9px', fontSize: 12 }}>Show in gallery</a>}
                 <span style={{ marginLeft: 'auto' }} />
-                {!g.isDefault && (
+                {!g.isDefault && !g.hides && (
                   <button
                     className="btn btn-ic"
                     disabled={busy}
@@ -129,7 +129,7 @@ export default function FileLocksPanel() {
               </div>
 
               <div className="field" style={{ margin: 0 }}>
-                <label>See these without a code</label>
+                <label>{g.hides ? 'Can see these' : 'See these without a code'}</label>
                 {users.length === 0 ? <span className="muted">No users yet.</span> : (
                   <div className="fpick">
                     {users.map(u => (

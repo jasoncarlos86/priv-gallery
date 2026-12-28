@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type JSX } from 'react';
+import { CheckSquare, SquareX } from 'lucide-react';
 import Masonry from './Masonry';
 import LockedStrip from './LockedStrip';
 import { GroupTools } from './GroupSheets';
@@ -66,6 +67,9 @@ export default function Sections(p: {
   onChanged: () => void;
   onError: (msg: string) => void;
   onUnlock: (it: Item) => void;
+  /** Set when whole headings can be picked at once. */
+  selected?: Set<string>;
+  onSelectSection?: (g: Section, on: boolean) => void;
 }) {
   const groupIds = p.sections.filter(g => g.groupId).map(g => g.groupId as string);
 
@@ -80,12 +84,18 @@ export default function Sections(p: {
           else { openItems.push(it); openIdx.push(g.start + i); }
         });
 
+        const all = !!p.selected && g.items.every(i => p.selected!.has(i.id));
         return (
           <section key={`${g.key}-${g.start}`} className="mgroup">
             {g.label && (
               <h2 className="mhead">
                 {g.label}
                 {g.groupId && <span className="gcount">{g.items.length}</span>}
+                {p.onSelectSection && (
+                  <button type="button" className="btn gpick" aria-pressed={all} onClick={() => p.onSelectSection!(g, !all)}>
+                    {all ? <><SquareX size={16} /> Unselect</> : <><CheckSquare size={16} /> Select {g.groupId ? 'set' : 'these'}</>}
+                  </button>
+                )}
                 {p.isAdmin && g.groupId && !p.isInbox && (
                   <GroupTools
                     id={g.groupId}

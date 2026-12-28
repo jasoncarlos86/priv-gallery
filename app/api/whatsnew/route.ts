@@ -6,7 +6,7 @@ import { ikClient, mediaOf, urlsFor, cleanPath, folderOf, dim, type IKFile } fro
 import { allFolders, filesIn, pool } from '@/lib/walk';
 import { versionInfo, type VersionInfo } from '@/lib/versions';
 import { ensureLockTables, under } from '@/lib/locks';
-import { lockShaper } from '@/lib/filelocks';
+import { hiddenIdsFor, lockShaper } from '@/lib/filelocks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -131,13 +131,14 @@ export async function GET(req: NextRequest) {
     const opened = await openedSince(since);
     const vinfo = await versionInfo();
     const lockIt = await lockShaper(ik, v);
+    const secret = await hiddenIdsFor(v);
 
     const { files, capped } = await newFiles(
       ik, root, folders, since.getTime(), opened,
       `${v.username}|${since.getTime()}|${opened.join(',')}`
     );
     const visible = files.filter(f =>
-      !vinfo.hidden.has(f.fileId) &&
+      !vinfo.hidden.has(f.fileId) && !secret.has(f.fileId) &&
       canSee(folders, folderOf(f.filePath)) &&
       (kind === 'all' || mediaOf(f) === kind)
     );

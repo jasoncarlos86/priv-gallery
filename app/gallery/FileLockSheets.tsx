@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Lock, LockOpen } from 'lucide-react';
+import { EyeOff, Lock, LockOpen } from 'lucide-react';
 import type { Item } from './types';
 
-type Group = { id: string; name: string; isDefault: boolean; hasCode: boolean; files: number };
+type Group = { id: string; name: string; hides: boolean; admitted: string[]; isDefault: boolean; hasCode: boolean; files: number };
 
 const randomCode = () => Math.random().toString(36).slice(2, 8);
 
@@ -14,8 +14,9 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
   /** Lock a whole folder group instead of single files. */
   fileGroup?: { id: string; name: string };
   onClose: () => void;
-  onDone: () => void;
+  onDone: (hidden: boolean) => void;
 }) {
+  const [hide, setHide] = useState(false);
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [users, setUsers] = useState<string[]>([]);
   const [mode, setMode] = useState<'default' | 'existing' | 'new'>('default');
@@ -32,7 +33,7 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
       .then((d: { groups: Group[]; users: string[] }) => {
         setGroups(d.groups);
         setUsers(d.users);
-        const others = d.groups.filter(g => !g.isDefault);
+        const others = d.groups.filter(g => !g.isDefault && !g.hides);
         if (others[0]) setExisting(others[0].id);
       })
       .catch(e => setErr((e as Error).message));
@@ -45,8 +46,14 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
   }, [busy, onClose]);
 
   const def = groups?.find(g => g.isDefault && g.hasCode);
-  const others = groups?.filter(g => !g.isDefault) ?? [];
-  const needsCode = (mode === 'default' && !def) || mode === 'new';
+  const others = groups?.filter(g => !g.isDefault && !g.hides) ?? [];
+  const needsCode = !hide && ((mode === 'default' && !def) || mode === 'new');
+
+  // everyone on the list of hidden files is shown ticked, because this list replaces the old one
+  function choose(h: boolean) {
+    setHide(h); setErr('');
+    setPicked(new Set(h ? groups?.find(g => g.hides)?.admitted ?? [] : []));
+  }
 
   async function go() {
     if (needsCode && code.trim().length < 4) return setErr('Use a code of 4 or more characters');
@@ -57,15 +64,15 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           op: 'lock', ids, fileGroupId: fileGroup?.id,
-          group: mode === 'existing' ? existing : mode,
+          group: hide ? 'hide' : mode === 'existing' ? existing : mode,
           code: needsCode ? code.trim() : undefined,
-          name: mode === 'new' ? name : undefined,
+          name: !hide && mode === 'new' ? name : undefined,
           users: [...picked]
         })
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error((d as { error?: string }).error || 'Could not lock');
-      onDone();
+      onDone(hide);
     } catch (x) {
       setErr((x as Error).message);
       setBusy(false);
@@ -78,15 +85,19 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
         <h3 style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <Lock size={18} /> {fileGroup ? `Lock the group “${fileGroup.name}”` : `Lock ${ids.length} ${ids.length === 1 ? 'file' : 'files'}`}
         </h3>
+        <div className="lockkind" role="radiogroup" aria-label="How">
+          <button type="button" role="radio" aria-checked={!hide} disabled={busy} onClick={() => choose(false)}><Lock size={20} /><b>Lock</b><small>Others see a blurred picture and need a code</small></button>
+          <button type="button" role="radio" aria-checked={hide} disabled={busy} onClick={() => choose(true)}><EyeOff size={20} /><b>Lock and hide</b><small>Others can’t tell that it is there</small></button>
+        </div>
         <p className="muted" style={{ margin: '0 0 12px' }}>
-          {fileGroup
+          {hide ? 'No blur, no lock and no code: it is left out of boards, search, tags and counts. You still see it, marked “Hidden”.' : fileGroup
             ? 'Every file in this group — and any you add to it later — is locked. They stay where they are; others see one blurred row and need the code.'
             : 'They stay where they are. Everyone else sees them heavily blurred with a lock, and needs the code to open them.'}
         </p>
 
         {!groups ? <p className="muted">Loading…</p> : (
           <>
-            <div className="radios" style={{ marginBottom: 10 }}>
+            {!hide && <div className="radios" style={{ marginBottom: 10 }}>
               <label className="check-row">
                 <input type="radio" name="lockmode" checked={mode === 'default'} onChange={() => setMode('default')} disabled={busy} />
                 <span>
@@ -109,9 +120,9 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
                 <input type="radio" name="lockmode" checked={mode === 'new'} onChange={() => setMode('new')} disabled={busy} />
                 <span><b>A new code</b> <span className="muted">— just for these and any you add to it later</span></span>
               </label>
-            </div>
+            </div>}
 
-            {mode === 'new' && (
+            {!hide && mode === 'new' && (
               <div className="field">
                 <label>Name (only you see it)</label>
                 <input value={name} onChange={e => setName(e.target.value.slice(0, 60))} placeholder="e.g. Private set" disabled={busy} />
@@ -129,7 +140,7 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
             )}
 
             <div className="field">
-              <label>Can see them without a code — no blur, no notice</label>
+              <label>{hide ? 'People who can still see hidden files (all of them)' : 'Can see them without a code — no blur, no notice'}</label>
               {users.length === 0 ? <span className="muted">No users yet.</span> : (
                 <div className="fpick">
                   {users.map(u => (
@@ -152,7 +163,7 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
         {err && <p className="gm-err">{err}</p>}
         <div className="gm-acts">
           <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={() => void go()} disabled={busy || !groups}>{busy ? 'Locking…' : 'Lock'}</button>
+          <button className="btn btn-primary" onClick={() => void go()} disabled={busy || !groups}>{busy ? 'Saving…' : hide ? 'Lock and hide' : 'Lock'}</button>
         </div>
       </div>
     </div>

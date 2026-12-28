@@ -34,13 +34,15 @@ import Account from './Account';
 import GalleryHeader from './GalleryHeader';
 import ViewBars from './ViewBars';
 import SelectBar from './SelectBar';
-import Sections, { buildSections } from './Sections';
+import Sections, { buildSections, type Section } from './Sections';
 import { useAccess } from './hooks/useAccess';
 import { useFeed } from './hooks/useFeed';
 import { useBell } from './hooks/useBell';
 import { isConnectedPath } from '@/lib/folder-names';
 import Link from 'next/link';
 import UsageNotice from '../components/UsageNotice';
+import ViewAsBar from './ViewAsBar';
+import { setViewAs } from '@/lib/view-as-client';
 import { useAdminCounts } from './hooks/useAdminCounts';
 import {
   SEARCH, SMART, TAG, SIM, LOCKED, INBOX,
@@ -58,7 +60,11 @@ function setVersionParam(id: string | null) {
 }
 
 export default function GalleryPage() {
-  const { me, isAdmin, restricted, ended, endedRef, kick, checkAccess, shield, wmUrl } = useAccess();
+  const { me, isAdmin: owner, restricted, ended, endedRef, kick, checkAccess, shield, wmUrl } = useAccess();
+
+  /** Whose eyes an admin is looking through; null: their own. */
+  const [viewAs, setAs] = useState<string | null>(null);
+  const isAdmin = owner && viewAs === null;
 
   const [folders, setFolders] = useState<Folder[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -203,7 +209,7 @@ export default function GalleryPage() {
   const shownItem: Item | null = trail[trail.length - 1] ?? alt ?? (open !== null ? items[open] ?? null : null);
 
   const bell = useBell({ kick, me, isNewView, shownItem });
-  const counts = useAdminCounts(isAdmin, reloadTick);
+  const counts = useAdminCounts(owner, reloadTick);
 
   useEffect(() => {
     if (!toast) return;
@@ -283,6 +289,18 @@ export default function GalleryPage() {
     };
   }, [viewing, loadFavIds, refreshInPlace, endedRef, restoringRef, loadedAtRef]);
 
+  /* ---------------- look through someone's eyes (admin) ---------------- */
+  function lookAs(who: string | null) {
+    setViewAs(who); // first: everything fetched from here on is theirs
+    setAs(who);
+    setSelecting(false);
+    if (who !== null && (isNewView || isLockedView || isInbox || favId)) setFolder(FORYOU);
+    void reloadFolders();
+    loadTags();
+    refreshInPlace();
+  }
+  useEffect(() => () => setViewAs(null), []);
+
   /* ---------------- today's reel ---------------- */
   useEffect(() => {
     fetch('/api/reel')
@@ -294,7 +312,7 @@ export default function GalleryPage() {
         try { setReelSeen(localStorage.getItem('g.reel') === d.day); } catch {}
       })
       .catch(() => {});
-  }, []);
+  }, [viewAs]);
   const openReel = () => {
     setReelOpen(true);
     setReelSeen(true);
@@ -336,11 +354,16 @@ export default function GalleryPage() {
     return () => window.removeEventListener('gallery:access', again);
   }, [checkAccess, reloadFolders, reload]);
 
+  function askUnlock(it: Item) {
+    if (viewAs !== null) setToast('They get asked for the code here');
+    else setUnlockFile(it);
+  }
+
   /* ---------------- lightbox + history ---------------- */
   const openAt = (i: number) => {
     const it = items[i];
     if (!it || endedRef.current) return;
-    if (it.locked) { setUnlockFile(it); return; }
+    if (it.locked) { askUnlock(it); return; }
     enterAtEndRef.current = false;
     setTrail([]);
     setOpen(i);
@@ -639,7 +662,15 @@ export default function GalleryPage() {
       return n;
     });
 
-  const exitSelect = () => { setSelecting(false); setSelected(new Set()); };
+  const exitSelect = () => { setSelecting(false); setSelected(new Set()); setGrow(''); };
+
+  /** A heading being picked whole, while the rest of it is still loading. */
+  const [grow, setGrow] = useState('');
+  function selectSection(g: Section, on: boolean) {
+    setSelecting(true);
+    setSelected(prev => { const n = new Set(prev); g.items.forEach(i => (on ? n.add(i.id) : n.delete(i.id))); return n; });
+    setGrow(on ? g.key : '');
+  }
 
   function onLinked(ids: string[], main: string, totalInGroup: number) {
     setLinkFor(null);
@@ -898,6 +929,13 @@ export default function GalleryPage() {
     [items, favId, sort, isTagView, isInbox, ranked, groupMonths]
   );
 
+  useEffect(() => {
+    if (!grow || busy) return;
+    const mine = sections.filter(s => s.key === grow), last = sections[sections.length - 1];
+    setSelected(prev => { const n = new Set(prev); mine.forEach(s => s.items.forEach(i => n.add(i.id))); return n.size === prev.size ? prev : n; });
+    if (last?.key === grow && !done && !err) void loadRef.current(); else setGrow('');
+  }, [grow, busy, sections, done, err, loadRef]);
+
   if (ended) {
     return (
       <main className="home">
@@ -997,6 +1035,8 @@ export default function GalleryPage() {
           onSearch={onSearch} onToggleSmart={toggleSmart} onPick={pickFolder} />
       </div>
 
+      {viewAs !== null && <ViewAsBar who={viewAs} onWho={lookAs} onClose={() => lookAs(null)} />}
+
       {bell.bellOpen && (
         <BellPanel
           tab={bell.bellTab}
@@ -1036,6 +1076,7 @@ export default function GalleryPage() {
         onRefresh={isForYou ? reload : undefined}
         showAdminTools={isAdmin && !selecting && !isInbox} canUpload={isPlainFolder && !isConnectedPath(folder)} canSelect={items.length > 0}
         onUpload={() => setUploadOpen(true)} onSelect={() => setSelecting(true)}
+        onViewAs={isNewView || isLockedView || favId ? undefined : () => lookAs('*')}
       />
 
       <ViewBars
@@ -1053,6 +1094,7 @@ export default function GalleryPage() {
         itemsCount={items.length}
         onStartSelect={() => setSelecting(true)}
         onSelectAll={() => setSelected(new Set(items.map(i => i.id)))}
+        onClearSelect={() => { setSelected(new Set()); setGrow(''); }}
         onFile={() => setFileFor([...selected])}
         onDiscard={() => void discardSelected()}
         onDoneSelect={exitSelect}
@@ -1081,7 +1123,9 @@ export default function GalleryPage() {
           onLockGroup={(id, name) => setLockGroupFor({ id, name })}
           onChanged={refreshInPlace}
           onError={setToast}
-          onUnlock={setUnlockFile}
+          onUnlock={askUnlock}
+          selected={selecting || isInbox ? selected : undefined}
+          onSelectSection={isAdmin && (selecting || isInbox) ? selectSection : undefined}
         />
       )}
 
@@ -1184,11 +1228,11 @@ export default function GalleryPage() {
         <LockFilesSheet
           ids={lockFor}
           onClose={() => setLockFor(null)}
-          onDone={() => {
+          onDone={hidden => {
             const n = lockFor.length;
             setLockFor(null);
             exitSelect();
-            setToast(`Locked ${n}`);
+            setToast(hidden ? `Hidden ${n}. Press Preview to check` : `Locked ${n}. Press Preview to check`);
             refreshInPlace();
           }}
         />
@@ -1199,8 +1243,8 @@ export default function GalleryPage() {
           ids={[]}
           fileGroup={lockGroupFor}
           onClose={() => setLockGroupFor(null)}
-          onDone={() => {
-            setToast(`Locked the group “${lockGroupFor.name}”`);
+          onDone={hidden => {
+            setToast(`${hidden ? 'Hidden' : 'Locked'} the group “${lockGroupFor.name}”`);
             setLockGroupFor(null);
             refreshInPlace();
           }}

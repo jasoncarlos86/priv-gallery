@@ -87,8 +87,12 @@ export async function GET(req: NextRequest) {
 
     const skip = Math.max(0, parseInt(sp.get('skip') || '0', 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get('limit') || '40', 10) || 40));
-    const page = files.slice(skip, skip + limit);
-    const info = await rowsFor(page.map(f => f.fileId));
+    const info = await rowsFor(files.map(f => f.fileId));
+    // files of one set arrive at different moments: keep them together, where the newest one is
+    const setOf = (f: IKFile) => { const r = info.get(f.fileId); return r?.batch ? `${r.batch}:${r.batch_label || ''}` : ''; };
+    const first = new Map<string, number>();
+    files.forEach((f, i) => { const s = setOf(f); if (s && !first.has(s)) first.set(s, i); });
+    const page = files.map((f, i) => ({ f, i, at: first.get(setOf(f)) ?? i })).sort((a, b) => a.at - b.at || a.i - b.i).slice(skip, skip + limit).map(x => x.f);
     const items = page.map(f => {
       const media = mediaOf(f);
       const u = urlsFor(ik, f.filePath, media);

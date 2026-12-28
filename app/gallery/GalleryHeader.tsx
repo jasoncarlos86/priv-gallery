@@ -1,7 +1,7 @@
 'use client';
 
 import * as Popover from '@radix-ui/react-popover';
-import { CheckSquare, Grid2X2, LayoutDashboard, List, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react';
+import { CheckSquare, Grid2X2, Eye, LayoutDashboard, List, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react';
 import { KINDS, SORT_KEYS, SORT_LABELS, type Density, type Kind, type Sort, type View } from './types';
 
 function Toggle({ on, onChange, children }: { on: boolean; onChange: () => void; children: string }) {
@@ -34,6 +34,8 @@ export default function GalleryHeader(p: {
   canSelect: boolean;
   onUpload: () => void;
   onSelect: () => void;
+  /** Admin: look at this as other people see it. */
+  onViewAs?: () => void;
 }) {
   return (
     <header className="ghead">
@@ -78,6 +80,7 @@ export default function GalleryHeader(p: {
         </Popover.Root>
         {p.showAdminTools && (
           <span className="ghead-admin" data-tour="manage">
+            {p.onViewAs && <button type="button" className="btn" onClick={p.onViewAs} title="See this the way other people see it"><Eye size={18} /> Preview</button>}
             <button type="button" className="btn" onClick={p.onSelect} disabled={!p.canSelect}><CheckSquare size={18} /> Select</button>
             {p.canUpload && <button type="button" className="btn btn-primary" onClick={p.onUpload}><Upload size={18} /> Upload</button>}
           </span>
