@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       // R2 comes right after the gallery's own ImageKit account
       const to = excluded.includes(0) ? {r2:false,why:''} : await route(bytes,mime,excluded.includes(1));
       if (to.r2) {
-        const uuid = randomUUID(), g2 = await grantR2(uuid,name,mime);
+        const uuid = randomUUID(), g2 = await grantR2(uuid,name,mime,bytes);
         const t: Ticket = {node:g2.identity,slot:0,name,storedName:g2.stored,folder,bytes,mime,actor:viewer.username,poster,uuid,why:to.why};
         const ticket = await new SignJWT(t).setProtectedHeader({alg:'HS256',typ:'JWT'}).setAudience('priv-gallery-pool')
           .setIssuedAt().setExpirationTime('24h').sign(secret());

@@ -1,131 +1,83 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, fmtBytes, USAGE_KEY, USAGE_EVERY_DAYS } from './ui';
+import { CircleAlert, RefreshCw } from 'lucide-react';
+import { amount, levelOf, part, type Account, type Meter, type Pause } from '@/lib/guard-rules';
+import { api, ago } from './ui';
 
-type UsageResp = {
-  dbBytes: number | null;
-  dbLimitBytes: number;
-  counts: { users: number; trash: number; reports: number; activity: number } | null;
-  imagekit: Record<string, number> | null;
-  imagekitError: string | null;
-  period: { start: string; end: string };
+type Usage = {
+  at: number; accounts: Account[]; blind: string; dbBytes: number | null; dbLimitBytes: number;
+  hold: { writes: string; reads: string; pause: Pause } | null;
 };
+const WORD = ['', 'Keep an eye on it', 'Nearly full', 'At the limit'];
 
-const IK_LABEL: Record<string, string> = {
-  bandwidthBytes: 'Bandwidth used',
-  mediaLibraryStorageBytes: 'Media library storage',
-  originalCacheStorageBytes: 'Original cache storage',
-  videoProcessingUnitsCount: 'Video processing units',
-  extensionUnitsCount: 'Extension units'
-};
-
-export default function UsagePanel() {
-  const [data, setData] = useState<UsageResp | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState('');
-  const [lastChecked, setLastChecked] = useState(0);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      setData(await api<UsageResp>('/api/admin/usage'));
-      setErr('');
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    try { setLastChecked(Number(localStorage.getItem(USAGE_KEY) || 0)); } catch {}
-  }, [refresh]);
-
-  function markChecked() {
-    const t = Date.now();
-    try { localStorage.setItem(USAGE_KEY, String(t)); } catch {}
-    setLastChecked(t);
-  }
-
-  const dbPct = data?.dbBytes ? Math.min(100, (data.dbBytes / data.dbLimitBytes) * 100) : 0;
-  const daysAgo = lastChecked ? Math.floor((Date.now() - lastChecked) / 86_400_000) : null;
-  const overdue = daysAgo === null || daysAgo > USAGE_EVERY_DAYS;
-
+export function MeterBar({ m }: { m: Meter }) {
+  const p = part(m), level = levelOf(p);
   return (
-    <>
-      <div className="tools">
-        <span className="muted">
-          {daysAgo === null ? 'Dashboards never reviewed here'
-            : `Dashboards last reviewed ${daysAgo === 0 ? 'today' : `${daysAgo} day${daysAgo === 1 ? '' : 's'} ago`}`}
-        </span>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => void refresh()}>Refresh</button>
+    <div className={`limit l${level}`}>
+      <div><b>{m.label}</b><span>{m.used === null ? 'not known' : `${amount(m.used, m.unit)} of ${amount(m.limit, m.unit)}`}</span></div>
+      <div className="limit-bar" role="meter" aria-label={m.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(p * 100))}><i style={{ width: `${Math.min(100, p * 100)}%` }} /></div>
+      <small>{level > 0 && <b>{WORD[level]}. </b>}{m.does}.</small>
+    </div>
+  );
+}
+
+/** Admin: every storage account, how much of its free plan is used, and the brake on R2. */
+export default function UsagePanel() {
+  const [d, setD] = useState<Usage | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [err, setErr] = useState('');
+
+  const run = useCallback(async (body?: unknown) => {
+    setBusy(true); setErr('');
+    try { setD(await api<Usage>('/api/admin/usage', body ? { method: 'POST', body: JSON.stringify(body) } : undefined)); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  }, []);
+  useEffect(() => { void run(); void api('/api/admin/usage', { method: 'POST', body: JSON.stringify({ op: 'seen' }) }).then(() => window.dispatchEvent(new Event('admin:live-refresh'))).catch(() => {}); }, [run]);
+
+  if (!d) return err ? <p role="alert" className="gm-err">{err}</p> : <p className="muted">Asking every account…</p>;
+  const pause = (p: Pause, title: string, text: string) => (
+    <label className="r2-pick"><input type="radio" name="r2pause" disabled={busy} checked={d.hold?.pause === p} onChange={() => void run({ op: 'pause', pause: p })} /> <span><b>{title}</b><small className="muted">{text}</small></span></label>
+  );
+  return (
+    <div className="r2">
+      <div className="r2-row">
+        <span className="muted">Checked {d.at ? ago(new Date(d.at).toISOString()) : 'never'}. This happens by itself while people use the gallery, and every night.</span>
+        <button className="btn push" disabled={busy} onClick={() => void run({ op: 'check' })}><RefreshCw size={16} /> {busy ? 'Checking…' : 'Check now'}</button>
       </div>
+      {err && <p role="alert" className="gm-err">{err}</p>}
+      {d.hold?.reads ? <p className="usage-held" role="alert"><CircleAlert size={20} /> <span><b>Files in R2 don’t open right now.</b> {d.hold.reads}.</span></p>
+        : d.hold?.writes && <p className="usage-held" role="alert"><CircleAlert size={20} /> <span><b>No new files go to R2 right now.</b> {d.hold.writes}.</span></p>}
 
-      {overdue && (
-        <p className="hint">
-          All three services are on free plans. Once a month, open each dashboard below and check nothing is close to
-          its limit — ImageKit bandwidth usually fills first if videos get watched a lot.
-        </p>
-      )}
-
-      {err && <p className="gm-err" style={{ marginBottom: 12 }}>{err}</p>}
-      {loading && !data && <p className="muted">Loading…</p>}
-
-      {data && (
-        <div className="ucards">
-          <div className="ucard">
-            <div className="uc-title">Database (Neon)</div>
-            {data.dbBytes !== null ? (
-              <>
-                <div className="uc-big">{fmtBytes(data.dbBytes)}</div>
-                <div className="progress-bar"><i style={{ width: `${Math.max(2, dbPct)}%` }} /></div>
-                <div className="muted">{dbPct.toFixed(1)}% of the 1 GB free storage</div>
-              </>
-            ) : (
-              <div className="muted">Not available</div>
-            )}
-            {data.counts && (
-              <div className="uc-list">
-                <span>{data.counts.users} users</span>
-                <span>{data.counts.activity} log entries</span>
-                <span>{data.counts.trash} in trash</span>
-                <span>{data.counts.reports} open reports</span>
-              </div>
-            )}
-          </div>
-
-          <div className="ucard">
-            <div className="uc-title">ImageKit · {data.period.start} → {data.period.end}</div>
-            {data.imagekit && Object.keys(data.imagekit).length > 0 ? (
-              <div className="uc-rows">
-                {Object.entries(data.imagekit).map(([k, v]) => (
-                  <div className="uc-row" key={k}>
-                    <span>{IK_LABEL[k] || k}</span>
-                    <b>{k.endsWith('Bytes') ? fmtBytes(v) : v.toLocaleString()}</b>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="muted">
-                Couldn't read usage from ImageKit{data.imagekitError ? ` (${data.imagekitError})` : ''}. Check the dashboard instead.
-              </div>
-            )}
-            <div className="muted" style={{ marginTop: 6 }}>Compare these with your plan's limits in the ImageKit dashboard.</div>
-          </div>
-        </div>
-      )}
-
-      <div className="ucard" style={{ marginTop: 10 }}>
-        <div className="uc-title">Dashboards</div>
-        <div className="uc-links">
-          <a className="btn" href="https://imagekit.io/dashboard" target="_blank" rel="noopener noreferrer">ImageKit ↗</a>
-          <a className="btn" href="https://console.neon.tech" target="_blank" rel="noopener noreferrer">Neon ↗</a>
-          <a className="btn" href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Vercel ↗</a>
-          <button className="btn btn-primary" onClick={markChecked} style={{ marginLeft: 'auto' }}>✓ I checked them</button>
-        </div>
+      <div className="ucards">
+        {d.accounts.map(a => (
+          <section className="ucard" key={a.id}>
+            <div className="uc-title">{a.name}</div>
+            {a.error && <p className="gm-err">{a.kind === 'r2' ? a.error : `Could not read it: ${a.error}`}</p>}
+            {a.meters.map(m => <MeterBar key={m.id} m={m} />)}
+          </section>
+        ))}
+        <section className="ucard">
+          <div className="uc-title">Database (Neon)</div>
+          <MeterBar m={{ id: 'db', label: 'Storage', unit: 'bytes', used: d.dbBytes, limit: d.dbLimitBytes, does: 'Old activity is trimmed every night' }} />
+        </section>
       </div>
-    </>
+      <p className="muted">ImageKit updates its own numbers a few times a day. Cloudflare is usually minutes behind.</p>
+
+      {d.hold && <>
+        <h3>Cloudflare R2</h3>
+        {pause('none', 'On, with the brake', 'It stops by itself at 95% of the free amount')}
+        {pause('writes', 'No new files', 'What is in R2 still opens')}
+        {pause('all', 'Paused', 'Nothing goes in and nothing opens. Links already opened run out within a day')}
+      </>}
+
+      <div className="uc-links">
+        <a className="btn" href="https://imagekit.io/dashboard" target="_blank" rel="noopener noreferrer">ImageKit</a>
+        <a className="btn" href="https://dash.cloudflare.com/?to=/:account/r2/overview" target="_blank" rel="noopener noreferrer">Cloudflare</a>
+        <a className="btn" href="https://console.neon.tech" target="_blank" rel="noopener noreferrer">Neon</a>
+        <a className="btn" href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Vercel</a>
+      </div>
+    </div>
   );
 }

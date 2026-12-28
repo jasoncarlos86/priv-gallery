@@ -7,6 +7,7 @@ import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, Route, Sca
 import Mark from '../components/Mark';
 import ThemeSwitch from '../components/ThemeSwitch';
 import Tour from '../components/Tour';
+import UsageNotice, { type UsageNews } from '../components/UsageNotice';
 import { adminTour } from './tourSteps';
 import { useVisiblePoll } from '@/lib/visible-poll';
 import './admin.css';
@@ -30,7 +31,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [mobileOpen,setMobileOpen]=useState(false);
   useEffect(()=>setMobileOpen(false),[path]);
 
-  type Live={reports:number;inbox:number;signups:number;indexed:number;revision:string;events:{id:string;actor:string|null;action:string;target:string|null}[]};
+  type Live={reports:number;inbox:number;signups:number;indexed:number;revision:string;notices?:UsageNews[];events:{id:string;actor:string|null;action:string;target:string|null}[]};
   const previous=useRef<Live|null>(null);
   const [live,setLive]=useState<Live|null>(null);
   const [updates,setUpdates]=useState<string[]>([]);
@@ -96,10 +97,12 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       {open&&<section className="admin-live-panel" aria-label="Live updates">
         <div className="admin-live-head"><b>Live updates</b><button type="button" className="btn" onClick={()=>setOpen(false)} aria-label="Close updates"><X size={16}/></button></div>
         {live&&<div className="admin-live-counts"><Link onClick={()=>setOpen(false)} href="/gallery?f=inbox"><b>{live.inbox}</b> inbox records</Link><Link onClick={()=>setOpen(false)} href="/admin/reports"><b>{live.reports}</b> reports</Link><Link onClick={()=>setOpen(false)} href="/admin/settings?tab=access&sub=signups"><b>{live.signups}</b> requests</Link></div>}
+        {live?.notices?.map(n=><Link key={n.key} className={'usage-line l'+n.level} onClick={()=>setOpen(false)} href="/admin/settings?tab=system&sub=usage">{n.text}</Link>)}
         {updates.length?<ul>{updates.map((m,i)=><li key={i}>{m}</li>)}</ul>:<p className="muted">New updates appear here while this page is open.</p>}
         <Link onClick={()=>setOpen(false)} href="/admin/activity">View activity history</Link>
       </section>}
-      {toast&&!open&&<div className="admin-live-toast" role="status"><Bell size={17}/><span>{toast}</span><button className="btn" type="button" onClick={()=>{setToast('');setOpen(true);setUnread(0);}}>View</button><button className="btn" type="button" onClick={()=>setToast('')} aria-label="Dismiss update"><X size={14}/></button></div>}
+      {!open&&<UsageNotice news={live?.notices??[]} />}
+      {toast&&!open&&!live?.notices?.some(n=>!n.seen)&&<div className="admin-live-toast" role="status"><Bell size={17}/><span>{toast}</span><button className="btn" type="button" onClick={()=>{setToast('');setOpen(true);setUnread(0);}}>View</button><button className="btn" type="button" onClick={()=>setToast('')} aria-label="Dismiss update"><X size={14}/></button></div>}
       {path === '/admin' && <Tour name="admin" steps={adminTour} />}
     </div>
   );

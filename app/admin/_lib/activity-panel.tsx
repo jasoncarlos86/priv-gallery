@@ -40,6 +40,7 @@ export const LABEL: Record<string, string> = {
   r2_upload: 'stored in Cloudflare R2:',
   r2_move: 'moved to Cloudflare R2:',
   r2_mode: 'set where new files go:',
+  r2_pause: 'set Cloudflare R2 to:',
   folder_create: 'created board',
   folder_rename: 'renamed a board to',
   folder_lock: 'locked board',

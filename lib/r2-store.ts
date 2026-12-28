@@ -6,6 +6,9 @@ import { isPoolId, parsePoolReal, storageNodes } from './pool-config';
 import { bucketOf, copyName, isR2, parseR2, putGrant, r2, r2Delete, r2Get, r2Head, r2Put, r2Real, type R2 } from './r2';
 import { getSetting, setSetting } from './settings';
 import { invalidateLibraryCache } from './library';
+import { bandwidthHigh } from './guard';
+import { STOP } from './guard-rules';
+import { loadHold } from './r2-hold';
 
 /*
  * What goes to Cloudflare R2, and everything the gallery has to do for it that ImageKit does by itself:
@@ -59,6 +62,12 @@ export async function r2Used(): Promise<{ files: number; bytes: number }> {
   const mine = (g?.places.all() ?? []).filter(p => isR2(p.real));
   return { files: mine.length, bytes: mine.reduce((n, p) => n + sizeOf(p), 0) };
 }
+/** What may not be used again: our files, uploads on their way, and anything else in the Cloudflare account. */
+async function r2Taken(): Promise<number> {
+  await ensureR2Tables();
+  const [w] = await q<{ n: string }>`SELECT coalesce(sum(bytes), 0)::text AS n FROM r2_jobs WHERE kind = 'upload' AND at > now() - interval '6 hours'`;
+  return (await r2Used()).bytes + Number(w.n) + (await getSetting<{ bytes: number }>('r2_extra', { bytes: 0 }, true)).bytes;
+}
 
 /** Too big for one ImageKit upload? The free plan's limits, unless IMAGEKIT_MAX_UPLOAD_BYTES says otherwise. */
 export function tooBigForImageKit(bytes: number, mime: string): boolean {
@@ -77,10 +86,12 @@ export async function route(bytes: number, mime: string, refused = false): Promi
   const wants = refused ? 'ImageKit turned it down'
     : tooBigForImageKit(bytes, mime) ? 'Too big for ImageKit'
     : (await r2Mode()) === 'r2' ? 'Set to always use R2'
+    : await bandwidthHigh() ? 'ImageKit’s bandwidth is nearly used up'
     : await imagekitUsage().then(u => (u.used !== null && (u.used >= u.limit * FULL || u.used + bytes > u.limit) ? 'ImageKit is full' : ''));
   if (!wants) return { r2: false, why: 'ImageKit has room' };
-  const { bytes: used } = await r2Used();
-  if (used + bytes * 1.05 > b.limit) return { r2: false, why: `R2 has reached the limit of ${Math.round(b.limit / 1e8) / 10} GB` };
+  const held = (await loadHold(5000)).writes;
+  if (held) return { r2: false, why: held };
+  if (await r2Taken() + bytes * 1.05 > b.limit * STOP) return { r2: false, why: `R2 has reached the limit of ${Math.round(b.limit / 1e8) / 10} GB` };
   return { r2: true, why: wants };
 }
 
@@ -98,6 +109,7 @@ export function ensureR2Tables(): Promise<void> {
         info TEXT NOT NULL,
         at   TIMESTAMPTZ NOT NULL DEFAULT now()
       )`;
+    await q`ALTER TABLE r2_jobs ADD COLUMN IF NOT EXISTS bytes BIGINT NOT NULL DEFAULT 0`;
   })().catch(e => { ready = null; throw e; });
   return ready;
 }
@@ -112,12 +124,12 @@ export function r2Name(uuid: string, name: string, mime: string): string {
 }
 
 /** Hand out one place in the bucket. It is written down first, so a file that arrives and is never claimed gets removed. */
-export async function grantR2(uuid: string, name: string, mime: string) {
+export async function grantR2(uuid: string, name: string, mime: string, bytes: number) {
   const b = r2();
   if (!b) throw new Error('R2 is not set up');
   await ensureR2Tables();
   const stored = r2Name(uuid, name, mime);
-  await q`INSERT INTO r2_jobs (id, kind, info) VALUES (${stored}, 'upload', ${b.identity}) ON CONFLICT (id) DO NOTHING`;
+  await q`INSERT INTO r2_jobs (id, kind, info, bytes) VALUES (${stored}, 'upload', ${b.identity}, ${bytes}) ON CONFLICT (id) DO NOTHING`;
   return { stored, identity: b.identity, ...putGrant(b, stored, mime) };
 }
 
@@ -239,9 +251,11 @@ export async function moveToR2(what: Which, ms: number, enough = Infinity) {
   const b = r2(), until = Date.now() + ms;
   if (!b || !process.env.DATABASE_URL) throw new Error('R2 is not set up');
   await ensureR2Tables();
+  const held = (await loadHold(0)).writes;
+  if (held) return { moved: 0, bytes: 0, left: 0, failed: [], stop: held };
   invalidateLibraryCache(); // files uploaded a minute ago count too
   const list = await candidatesFor(what);
-  let room = b.limit - (await r2Used()).bytes, moved = 0, bytes = 0, stop = '';
+  let room = b.limit * STOP - await r2Taken(), moved = 0, bytes = 0, stop = '';
   const failed: { name: string; error: string }[] = [];
   for (const p of list) {
     if (Date.now() > until || bytes >= enough || stop) break;
@@ -286,6 +300,7 @@ export async function waiting(): Promise<{ files: number; bytes: number }> {
 export async function tidyR2(): Promise<string | undefined> {
   const b = r2(), g = gallery()?.g;
   if (!b || !g) return;
+  if ((await loadHold(0)).reads) return 'waiting, R2 is paused';
   await ensureR2Tables();
   await g.places.sync(0);
   const notes: string[] = [];

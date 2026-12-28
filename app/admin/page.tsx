@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  Users, Eye, Heart, Flag, LogIn, ShieldAlert, TrendingUp, Gauge, MessageCircle, ThumbsDown, Trash2,
+  Users, Eye, Heart, Flag, LogIn, ShieldAlert, TrendingUp, MessageCircle, ThumbsDown, Trash2,
   Clock, Hourglass, PlayCircle
 } from 'lucide-react';
-import { api, ago, usageDue, FileTile, DaysPicker, Avatar, type FileInfo } from './_lib/ui';
+import UsageStrip from './_lib/usage-strip';
+import { api, ago, FileTile, DaysPicker, Avatar, type FileInfo } from './_lib/ui';
 
 type Dash = {
   days: number;
@@ -70,12 +71,10 @@ export default function DashboardPage() {
   const [d, setD] = useState<Dash | null>(null);
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
-  const [due, setDue] = useState(false);
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
     if (t && OLD_TABS[t]) router.replace(OLD_TABS[t]);
-    setDue(usageDue());
   }, [router]);
 
   const load = useCallback(async () => {
@@ -114,11 +113,7 @@ export default function DashboardPage() {
         <DaysPicker value={days} onChange={setDays} />
       </div>
 
-      {due && (
-        <Link href="/admin/settings?tab=usage" className="hint" style={{ display: 'flex', gap: 8, alignItems: 'center', textDecoration: 'none' }}>
-          <Gauge size={16} /> Monthly check: see how much of your free ImageKit, Neon and Vercel plans you’ve used
-        </Link>
-      )}
+      <UsageStrip />
 
       <nav className="admin-shortcuts" aria-label="Common tasks" data-tour="shortcuts">
         <Link href="/gallery?f=inbox"><strong>Inbox</strong><span>File what was sent in</span></Link>

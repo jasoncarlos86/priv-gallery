@@ -97,15 +97,15 @@ export default function R2Panel() {
       <p className="muted">Cloudflare R2 is a second storage. When ImageKit is full, or a file is too big for it, the file goes to R2 by itself. Nobody sees a difference.</p>
       {s.problems?.map(p => <p key={p} className="gm-err">{p}</p>)}
       <p>Add these in Vercel (Settings, Environment Variables), then redeploy:</p>
-      <pre>{'R2_ACCOUNT_ID=\nR2_BUCKET=\nR2_ACCESS_KEY_ID=\nR2_SECRET_ACCESS_KEY='}</pre>
+      <pre>{'R2_ACCOUNT_ID=\nR2_BUCKET=\nR2_ACCESS_KEY_ID=\nR2_SECRET_ACCESS_KEY=\nCLOUDFLARE_ANALYTICS_TOKEN='}</pre>
       {rule}
     </div>
   );
 
   return (
     <div className="r2">
-      <Bar label="ImageKit" used={s.imagekit.used} limit={s.imagekit.limit} note={s.imagekit.error ? `ImageKit did not say how full it is (${s.imagekit.error}). If it refuses a file, R2 takes it.` : 'At 95% new files go to R2. At 80% the biggest files move over at night.'} />
-      <Bar label={`Cloudflare R2 (${s.bucket})`} used={s.r2.bytes} limit={s.r2.limit} note={`${files(s.r2.files)}. Nothing more is stored here once the limit is reached.`} />
+      <Bar label="ImageKit" used={s.imagekit.used} limit={s.imagekit.limit} note={s.imagekit.error ? `ImageKit did not say how full it is (${s.imagekit.error}). If it refuses a file, R2 takes it.` : 'At 95% full, or 85% of the month’s bandwidth, new files go to R2. At 80% full the biggest files move over at night.'} />
+      <Bar label={`Cloudflare R2 (${s.bucket})`} used={s.r2.bytes} limit={s.r2.limit} note={`${files(s.r2.files)}. New files stop at 95%.`} />
 
       <div className="r2-row">
         <button className="btn" disabled={check === 'busy'} onClick={() => void test()}><PlugZap size={16} /> {check === 'busy' ? 'Checking…' : 'Check the connection'}</button>

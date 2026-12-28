@@ -284,3 +284,11 @@ body.vo :is(textarea, input) { -webkit-user-select: text; user-select: text; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* A free plan is getting full (admins) */
+.usage-notice { position: fixed; z-index: 95; right: 16px; bottom: 16px; width: min(400px, calc(100vw - 32px)); display: flex; gap: 12px; padding: 16px; border-radius: 20px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); box-shadow: 0 12px 40px #0003; }
+.usage-notice > svg { flex: none; color: var(--gold); }
+.usage-notice.l3 > svg { color: var(--primary); }
+.usage-notice p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.usage-notice div > div { display: flex; gap: 8px; margin-top: 12px; }
+@media (max-width: 760px) { .usage-notice { bottom: calc(88px + env(safe-area-inset-bottom)); } }

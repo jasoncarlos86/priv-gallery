@@ -1,3 +1,4 @@
+import { readsHeld } from './r2-hold';
 import { isPoolId, isPoolPhysicalName, parsePoolReal } from './pool-config';
 import { poolClient, poolDetails, deletePoolFile } from './pool-storage';
 import { posterPath, type ImageKitClient, type IKFile } from './imagekit';
@@ -190,6 +191,7 @@ export class Gallery {
 
   /** R2 can't resize or blur, so the closest copy we made is used. Never the clear picture where a blurred one was asked for. */
   private r2Url(p: Place, o: UrlOptions, frame: boolean): string {
+    if (readsHeld()) return ''; // the free views are used up: no link, so no bill
     if (frame) return this.url({ ...o, path: posterPath(virtualPath(p)) });
     let at: ReturnType<typeof bucketOf>;
     try { at = bucketOf(p.real); } catch { return ''; } // R2 was switched off: this file can't be shown, the rest still can

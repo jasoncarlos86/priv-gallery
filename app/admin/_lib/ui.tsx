@@ -66,15 +66,6 @@ export async function copyText(text: string) {
   }
 }
 
-export const USAGE_KEY = 'g.usageChecked';
-export const USAGE_EVERY_DAYS = 30;
-export function usageDue(): boolean {
-  try {
-    const t = Number(localStorage.getItem(USAGE_KEY) || 0);
-    return !t || Date.now() - t > USAGE_EVERY_DAYS * 86_400_000;
-  } catch { return false; }
-}
-
 export function Sheet({ title, onClose, children, wide }: {
   title: string; onClose: () => void; children: ReactNode; wide?: boolean;
 }) {

@@ -53,7 +53,7 @@ export async function POST(req:NextRequest){
       RETURNING id::text`;
       if(!reserved)return fail('Uploads disabled or storage quota reached',403);
       const to=await route(bytes,mime);
-      if(to.r2){const g=await grantR2(id,upload.path,mime);return json({id,url:g.url,headers:g.headers,fileId:r2FileId(id)});}
+      if(to.r2){const g=await grantR2(id,upload.path,mime,bytes);return json({id,url:g.url,headers:g.headers,fileId:r2FileId(id)});}
       // ImageKit Upload V2 signs all non-file multipart fields. The browser cannot
       // change the path, private flag, overwrite policy or provider size/type checks.
       const token=await new SignJWT(upload.fields).setProtectedHeader({alg:'HS256',typ:'JWT',kid:publicKey})
@@ -66,7 +66,7 @@ export async function POST(req:NextRequest){
       const [s]=id?await q<Reservation>`SELECT * FROM board_upload_sessions WHERE id=${id}::uuid AND owner_key=${actor.key} AND file_id IS NULL AND expires_at>now()`:[];
       if(!s)return fail('Upload reservation expired or unavailable',404);
       if(!(await route(Number(s.bytes),s.mime,true)).r2)return fail('No storage has room for this file',507);
-      const g=await grantR2(id,s.path,s.mime);
+      const g=await grantR2(id,s.path,s.mime,Number(s.bytes));
       return json({id,url:g.url,headers:g.headers,fileId:r2FileId(id)});
     }
     if(body.op!=='complete')return fail('Unknown operation');

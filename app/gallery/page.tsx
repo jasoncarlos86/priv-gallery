@@ -39,6 +39,7 @@ import { useAccess } from './hooks/useAccess';
 import { useFeed } from './hooks/useFeed';
 import { useBell } from './hooks/useBell';
 import { isConnectedPath } from '@/lib/folder-names';
+import UsageNotice from '../components/UsageNotice';
 import { useAdminCounts } from './hooks/useAdminCounts';
 import {
   SEARCH, SMART, TAG, SIM, LOCKED, INBOX,
@@ -1257,6 +1258,7 @@ export default function GalleryPage() {
           onOpen={it => { setReelOpen(false); setTrail([it]); }} onClose={() => setReelOpen(false)} />
       )}
       {me && !ended && <Tour name="home" steps={galleryTour(me, items)} ready={!busy && folder !== null} />}
+      {isAdmin && !shownItem && !uploadOpen && <UsageNotice news={counts.usageNews} />}
       {toast && <div className="toast" role="status">{toast}{toastAct && <button onClick={() => { const a = toastAct; setToast(''); setToastAct(null); a.run(); }}>{toastAct.label}</button>}</div>}
     </main>
     </div>

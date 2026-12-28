@@ -38,6 +38,7 @@ The admin uploads and organises media; invited users browse only what they're al
 - The bucket stays private; every file opens through a signed link that runs out. For pictures in R2 the gallery makes its own small, large and blurred copies
 - Settings, Cloudflare R2: how full both are, a connection check, "Always R2", and moving existing files over. At 80% full, the biggest ImageKit files move by themselves at night
 - Setup: make a private bucket and an R2 API token with Object Read & Write for it, set the four variables, add the CORS rule shown in Settings, then press Check the connection
+- Free limits: Settings, System health, Usage shows storage and bandwidth of every ImageKit account, and R2's storage, uploads and views. Admins get a notice at 70, 85 and 95%. At 95% R2 stops taking files, or stops opening them when views run out, so it doesn't go over the free amount. This needs `CLOUDFLARE_ANALYTICS_TOKEN` (Account Analytics, Read)
 
 **Friends' accounts**
 - A friend's own ImageKit account can appear as a folder called `@name`, set with numbered environment variables; nothing is copied
@@ -83,6 +84,8 @@ Copy `.env.example` to `.env.local` for local work, and add the same values in V
 | `IMAGEKIT_FOLDER_2` | no | Show only this folder of that account |
 | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | no | Cloudflare R2. All four, or none |
 | `R2_LIMIT_GB`, `IMAGEKIT_LIMIT_GB` | no | How much each may hold: 10 and 3 unless set. Change the second when you upgrade ImageKit |
+| `CLOUDFLARE_ANALYTICS_TOKEN` | with R2 | Lets the gallery count R2 uploads and views. Read only |
+| `IMAGEKIT_BANDWIDTH_GB`, `IMAGEKIT_VIDEO_UNITS` | no | The monthly amounts of the ImageKit plan: 20 and 500 unless set. `_2`, `_3` for the other accounts, as with `IMAGEKIT_LIMIT_GB` |
 | `SESSION_SECRET` | yes | Long random string for signing sessions |
 | `USERS` | yes | Admin account(s): `username:salt:hash`, separated by `;` |
 | `CRON_SECRET` | yes | Protects the nightly auto-clean endpoint |

@@ -1,3 +1,5 @@
+import { r2 } from './r2';
+import { loadHold } from './r2-hold';
 import { q, ensureSchema } from './db';
 
 /*
@@ -77,6 +79,7 @@ export class Places {
    * one that belongs nowhere, so showing nothing is the safe answer.
    */
   async sync(maxAge = WINDOW_MS): Promise<void> {
+    if (r2()) await loadHold(); // links are made without waiting, so they need this at hand
     if (!process.env.DATABASE_URL || (this.since && Date.now() - this.since < maxAge)) return;
     if (this.pending) {
       await this.pending;

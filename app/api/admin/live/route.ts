@@ -1,4 +1,5 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse, after, type NextRequest } from 'next/server';
+import { maybeCheckUsage, notices } from '@/lib/guard';
 import { getViewer } from '@/lib/users';
 import { q, ensureSchema } from '@/lib/db';
 import { ensureInboxTable } from '@/lib/inbox';
@@ -26,6 +27,8 @@ export async function GET(req:NextRequest){
              ) AS revision`;
     const events=await q<{id:string;at:string;actor:string|null;action:string;target:string|null}>`
       SELECT id::text,at::text,actor,action,target FROM activity_log ORDER BY id DESC LIMIT 12`;
-    return NextResponse.json({ ...counts,events },{headers});
+    after(()=>maybeCheckUsage().catch(e=>console.warn('[usage]',e)));
+    const usage=await notices().catch(()=>[]);
+    return NextResponse.json({ ...counts,events,notices:usage },{headers});
   }catch(e){console.error('[admin live]',e);return NextResponse.json({error:'Live updates unavailable'},{status:503,headers});}
 }

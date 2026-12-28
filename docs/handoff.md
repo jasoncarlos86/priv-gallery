@@ -206,6 +206,7 @@ Engine pinned to transformers.js 3.7.6 from jsDelivr; models `Xenova/clip-vit-ba
 
 - Admin identity stays in env. Expiry is lazy. No paid services. The gallery's own files live in one ImageKit account; it never spreads them over several (ImageKit's terms forbid extra accounts to get around plan limits). Boards are kept in the database, not in ImageKit folders: `file_places` maps each file to its board and name, `lib/gallery-client.ts` translates, `lib/flatten.ts` empties real folders into the top one (Settings, Empty ImageKit folders; then nightly). Back up the database: only it knows which file is on which board.
 - Cloudflare R2: `lib/r2.ts` signs and calls, `lib/r2-store.ts` decides where a file goes, makes copies, moves and tidies. `file_places.real_path` starting with `/__r2/` means the file is there. Keep the bucket and its variables as long as it holds files.
+- Free limits: `lib/guard.ts` reads usage (ImageKit usage API, Cloudflare GraphQL) after visits and nightly, keeps `usage_notices`, and saves the brake in `app_settings.r2_hold`. `lib/r2-hold.ts` holds it in memory because `url()` can't wait. Rules and lines are in `lib/guard-rules.ts`
 - Friends' **own** accounts are set in the environment (`IMAGEKIT_*_2` to `_50`) and show as look-only `@name` folders (`lib/connected.ts`).
 - Email dropped (password reset = security questions only).
 - No online AI APIs for private pictures; ML runs in the browser.

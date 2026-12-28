@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useVisiblePoll } from '@/lib/visible-poll';
+import type { UsageNews } from '@/app/components/UsageNotice';
 
 type LockGroup = { id: string; name: string; n: number };
 
@@ -10,6 +11,7 @@ type LockGroup = { id: string; name: string; n: number };
 export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
   const [openReports, setOpenReports] = useState(0);
   const [pendingSignups, setPendingSignups] = useState(0);
+  const [usageNews, setUsageNews] = useState<UsageNews[]>([]);
   const [inboxCount, setInboxCount] = useState(0);
   const [inboxReady,setInboxReady]=useState(false);
   const [lockedTotal, setLockedTotal] = useState(0);
@@ -19,9 +21,9 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
   useVisiblePoll(async signal=>{
     const r=await fetch('/api/admin/live',{cache:'no-store',signal});
     if(!r.ok)return;
-    const d=await r.json() as {reports:number;signups:number;inbox:number};
+    const d=await r.json() as {reports:number;signups:number;inbox:number;notices?:UsageNews[]};
     if(signal.aborted)return;
-    setOpenReports(d.reports);setPendingSignups(d.signups);
+    setOpenReports(d.reports);setPendingSignups(d.signups);setUsageNews(d.notices??[]);
     if(inboxRevision.current!==d.inbox){
       const c=await fetch('/api/admin/inbox?count=1',{cache:'no-store',signal});
       if(c.ok){const x=await c.json();if(!signal.aborted&&typeof x.total==='number'){setInboxCount(x.total);setInboxReady(true);inboxRevision.current=d.inbox;}}
@@ -57,5 +59,5 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
     return () => { clearInterval(t); window.removeEventListener('focus', load); document.removeEventListener('visibilitychange', load); };
   }, [isAdmin, reloadTick]);
 
-  return { openReports, pendingSignups, inboxCount, inboxReady, setInboxCount, lockedTotal, lockGroups };
+  return { usageNews, openReports, pendingSignups, inboxCount, inboxReady, setInboxCount, lockedTotal, lockGroups };
 }
