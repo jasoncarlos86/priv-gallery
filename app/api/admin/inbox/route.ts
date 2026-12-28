@@ -6,6 +6,7 @@ import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isI
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
 import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
+import { announce } from '@/lib/arrivals';
 import { recordFiles, recordFolder, recentMissing } from '@/lib/recent';
 import { invalidateCounts } from '@/lib/counts';
 import { pool } from '@/lib/walk';
@@ -272,6 +273,7 @@ export async function POST(req: NextRequest) {
         await recordFiles(ik, movedIds).catch(() => {});
       }
 
+      await announce(moved.map(m => ({ id: m.id, path: m.path, media: m.media as 'image' | 'video' | 'audio' | 'other' })));
       await invalidateCounts();
       const changed = moved.filter(m => m.id !== m.was).length;
       await logEvent({

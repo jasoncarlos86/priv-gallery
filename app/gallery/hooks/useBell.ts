@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useVisiblePoll } from '@/lib/visible-poll';
-import type { Note, NotesState, BellTab } from '../BellPanel';
+import type { FeedEntry, Note, NotesState, BellTab } from '../BellPanel';
 import type { Item, BellState, NewResp, Me } from '../types';
 
 /**
@@ -18,6 +18,9 @@ export function useBell({ kick, me, isNewView, shownItem }: {
   const [newCount, setNewCount] = useState(0);
   const [newSince, setNewSince] = useState<string | null>(null);
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
+  /** Older files that only now reached a board. */
+  const [lateIds, setLateIds] = useState<Set<string>>(new Set());
+  const [feed, setFeed] = useState<FeedEntry[] | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const [bellTab, setBellTab] = useState<BellTab>('uploads');
   const [bell, setBell] = useState<BellState>({ loading: false, err: '', items: [], count: 0, capped: false });
@@ -30,6 +33,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
     setNewCount(d.count ?? 0);
     if (d.since) setNewSince(d.since);
     if (d.seenIds) setSeenIds(new Set(d.seenIds));
+    if (d.lateIds) setLateIds(new Set(d.lateIds));
   }, []);
 
   const loadNew = useCallback(() => {
@@ -68,6 +72,17 @@ export function useBell({ kick, me, isNewView, shownItem }: {
   },10000,!!me);
   // The uploads feed uses expensive provider listings; refresh once a minute, not every notification probe.
   useVisiblePoll(async()=>{await loadNew();},60000,!!me);
+
+  const loadFeed = useCallback(async () => {
+    const d = await fetch('/api/arrivals?feed=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null) as { feed?: FeedEntry[] } | null;
+    setFeed(f => d?.feed ?? f ?? []);
+  }, []);
+  // new files just reached the boards: the number on the bell follows at once
+  useEffect(() => {
+    const on = () => { void loadNew(); if (bellOpen) void loadFeed(); };
+    window.addEventListener('gallery:arrived', on);
+    return () => window.removeEventListener('gallery:arrived', on);
+  }, [loadNew, loadFeed, bellOpen]);
 
   /* send seen / viewed ids in small batches */
   const flushAll = useCallback(() => {
@@ -108,8 +123,9 @@ export function useBell({ kick, me, isNewView, shownItem }: {
     if (it.locked) return false;
     if (seenIds.has(it.id)) return false;
     if (isNewView) return true;
+    if (lateIds.has(it.id)) return true;
     return !!newSinceMs && !!it.created && Date.parse(it.created) > newSinceMs;
-  }, [seenIds, isNewView, newSinceMs]);
+  }, [seenIds, lateIds, isNewView, newSinceMs]);
 
   // opening something: it's no longer new, and (for non-admins) it counts as a view
   useEffect(() => {
@@ -135,6 +151,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
     setBellOpen(true);
     flushAll();
     void loadNotes(true);
+    void loadFeed();
     setBell(b => ({ ...b, loading: true, err: '' }));
     try {
       const r = await fetch('/api/whatsnew?preview=12');
@@ -146,7 +163,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
     } catch (e) {
       setBell(b => ({ ...b, loading: false, err: (e as Error).message }));
     }
-  }, [bellOpen, notes.unread, kick, flushAll, applyNew, loadNotes]);
+  }, [bellOpen, notes.unread, kick, flushAll, applyNew, loadNotes, loadFeed]);
 
   useEffect(() => {
     if (!bellOpen) return;
@@ -177,6 +194,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
       if (!r.ok) throw new Error();
       setNewCount(0);
       setSeenIds(new Set());
+      setLateIds(new Set());
       setBell({ loading: false, err: '', items: [], count: 0, capped: false });
       if (d.since) setNewSince(d.since);
       return true;
@@ -186,7 +204,7 @@ export function useBell({ kick, me, isNewView, shownItem }: {
   }, []);
 
   return {
-    newCount, newSince, bellOpen, setBellOpen, bellTab, setBellTab, bell, notes,
+    newCount, newSince, bellOpen, setBellOpen, bellTab, setBellTab, bell, notes, feed,
     isNewItem, loadNew, flushAll, openBell, markNotesRead, markAllSeen
   };
 }

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer } from '@/lib/users';
 import { ikClient } from '@/lib/imagekit';
+import { announceIds } from '@/lib/arrivals';
 import { recordFiles } from '@/lib/recent';
 import { invalidateCounts } from '@/lib/counts';
 
@@ -22,6 +23,7 @@ export async function POST(req: NextRequest) {
       .filter((x): x is string => typeof x === 'string' && ID_RE.test(x)))].slice(0, 500);
 
     const n = await recordFiles(ik, ids);
+    await announceIds(ik, ids);
     await invalidateCounts();
     return NextResponse.json({ ok: true, recorded: n });
   } catch (e) {

@@ -1,19 +1,20 @@
 import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { NextResponse, type NextRequest } from 'next/server';
-import { q, ensureSchema } from '@/lib/db';
+import { q } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
-import { ikClient, mediaOf, urlsFor, cleanPath, folderOf, dim, type IKFile } from '@/lib/imagekit';
+import { ikClient, mediaOf, urlsFor, cleanPath, folderOf, dim, ikx, type IKFile } from '@/lib/imagekit';
 import { allFolders, filesIn, pool } from '@/lib/walk';
 import { versionInfo, type VersionInfo } from '@/lib/versions';
 import { ensureLockTables, under } from '@/lib/locks';
 import { hiddenIdsFor, lockShaper } from '@/lib/filelocks';
+import { ensureSeenTable, sinceFor } from '@/lib/seen';
+import { arrivedSince, lastArrival } from '@/lib/arrivals';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const PER_FOLDER_MAX = 1000;
 const TOTAL_MAX = 2000;
-const FIRST_VISIT_DAYS = 7;
 const CACHE_MS = 60_000;
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
@@ -21,34 +22,7 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 
 type IK = NonNullable<ReturnType<typeof ikClient>>;
 
-const cache = new Map<string, { at: number; files: IKFile[]; capped: boolean }>();
-
-/* files someone has opened since their "seen" mark — no longer new for them */
-let seenTableReady = false;
-async function ensureSeenTable() {
-  if (seenTableReady) return;
-  await ensureSchema();
-  await q`
-    CREATE TABLE IF NOT EXISTS seen_items (
-      username TEXT NOT NULL,
-      file_id  TEXT NOT NULL,
-      seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-      PRIMARY KEY (username, file_id)
-    )`;
-  seenTableReady = true;
-}
-
-async function sinceFor(username: string): Promise<Date> {
-  const fallback = new Date(Date.now() - FIRST_VISIT_DAYS * 86_400_000);
-  if (!process.env.DATABASE_URL) return fallback;
-  await ensureSchema();
-  const r = await q<{ seen_at: string | Date }>`SELECT seen_at FROM user_seen WHERE username = ${username}`;
-  if (r[0]) return new Date(r[0].seen_at);
-  await q`
-    INSERT INTO user_seen (username, seen_at) VALUES (${username}, ${fallback.toISOString()}::timestamptz)
-    ON CONFLICT (username) DO NOTHING`;
-  return fallback;
-}
+const cache = new Map<string, { at: number; files: IKFile[]; late: Map<string, number>; capped: boolean }>();
 
 /** Scheduled folders that opened after this person's mark — everything in them counts as new. */
 async function openedSince(since: Date): Promise<string[]> {
@@ -87,10 +61,21 @@ async function newFiles(ik: IK, root: string, folders: string[] | null, sinceMs:
     capped = true;
   });
 
-  out.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+  // files that waited in the inbox: older than the mark, but only now on a board
+  const late = new Map<string, number>(), have = new Set(out.map(f => f.fileId));
+  if (process.env.DATABASE_URL) try {
+    const { rows, files } = await arrivedSince(ik, sinceMs);
+    await pool(rows.filter(r => !have.has(r.fileId)).slice(0, TOTAL_MAX), 5, async r => {
+      const f = files.get(r.fileId) ?? ((await ikx(ik).getFileDetails(r.fileId).catch(() => null)) as IKFile | null);
+      if (f?.filePath && canSee(folders, folderOf(f.filePath))) { out.push(f); late.set(f.fileId, r.at); }
+    });
+  } catch (e) { console.warn('[whatsnew arrivals]', e); }
+
+  const when = (f: IKFile) => late.get(f.fileId) ?? (Date.parse(f.createdAt || '') || 0);
+  out.sort((a, b) => when(b) - when(a));
   if (out.length > TOTAL_MAX) { out.length = TOTAL_MAX; capped = true; }
 
-  const entry = { at: Date.now(), files: out, capped };
+  const entry = { at: Date.now(), files: out, late, capped };
   cache.set(key, entry);
   if (cache.size > 200) cache.delete(cache.keys().next().value as string);
   return entry;
@@ -133,9 +118,9 @@ export async function GET(req: NextRequest) {
     const lockIt = await lockShaper(ik, v);
     const secret = await hiddenIdsFor(v);
 
-    const { files, capped } = await newFiles(
+    const { files, late, capped } = await newFiles(
       ik, root, folders, since.getTime(), opened,
-      `${v.username}|${since.getTime()}|${opened.join(',')}`
+      `${v.username}|${since.getTime()}|${opened.join(',')}|${await lastArrival()}`
     );
     const visible = files.filter(f =>
       !vinfo.hidden.has(f.fileId) && !secret.has(f.fileId) &&
@@ -173,6 +158,7 @@ export async function GET(req: NextRequest) {
       capped,
       since: since.toISOString(),
       seenIds: [...seen],
+      lateIds: unseen.filter(f => late.has(f.fileId)).map(f => f.fileId),
       items: preview ? unseen.slice(0, preview).map(f => lockIt(toItem(ik, f, vinfo, restricted), f.filePath)) : []
     }, noStore);
   } catch (e) {

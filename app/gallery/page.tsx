@@ -458,6 +458,15 @@ export default function GalleryPage() {
     else setFolder(NEW);
   }
 
+  // "See what's new" on the message about new files
+  const viewNewRef = useRef(viewNew);
+  viewNewRef.current = viewNew;
+  useEffect(() => {
+    const on = (e: Event) => { e.preventDefault(); lbPushedRef.current = false; setTrail([]); setOpen(null); viewNewRef.current(); };
+    window.addEventListener('gallery:see-new', on);
+    return () => window.removeEventListener('gallery:see-new', on);
+  }, []);
+
   async function markAllSeen() {
     const ok = await bell.markAllSeen();
     if (!ok) { setToast('Could not save — try again'); return; }
@@ -1046,6 +1055,8 @@ export default function GalleryPage() {
           tab={bell.bellTab}
           onTab={bell.setBellTab}
           bell={bell.bell}
+          feed={bell.feed}
+          onPickBoard={f => { bell.setBellOpen(false); window.scrollTo({ top: 0 }); pickFolder(folders.some(x => x.path === f) ? f : ''); }}
           notes={bell.notes}
           sinceLabel={sinceLabel}
           onClose={() => bell.setBellOpen(false)}
@@ -1078,6 +1089,7 @@ export default function GalleryPage() {
         groupMonths={groupMonths} onGroupMonths={() => togglePreference('g.groupMonths', !groupMonths, setGroupMonths)}
         foldersHidden={foldersHidden} onFoldersHidden={() => togglePreference('g.shelfHidden', !foldersHidden, setFoldersHidden)}
         onRefresh={isForYou ? reload : undefined}
+        invite={canBoard && !isAdmin}
         showAdminTools={isAdmin && !selecting && !isInbox} canUpload={isPlainFolder && !isConnectedPath(folder)} canSelect={items.length > 0}
         onUpload={() => setUploadOpen(true)} onSelect={() => setSelecting(true)}
         onViewAs={isNewView || isLockedView || favId ? undefined : () => lookAs('*')}

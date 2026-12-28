@@ -55,7 +55,7 @@ export type Restore = { initial: boolean; key: string; y: number; n: number; ope
 export type Auth = { token: string; expire: number; signature: string };
 export type BellState = { loading: boolean; err: string; items: Item[]; count: number; capped: boolean };
 export type NewResp = {
-  count?: number; capped?: boolean; since?: string; seenIds?: string[]; items?: Item[]; error?: string;
+  count?: number; capped?: boolean; since?: string; seenIds?: string[]; lateIds?: string[]; items?: Item[]; error?: string;
 };
 
 export const NEW = 'new';

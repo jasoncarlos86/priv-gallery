@@ -9,6 +9,9 @@
 .bp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .bp-empty { margin: 40px 0; color: var(--muted-foreground); text-align: center; }
 .bp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.bp-feed { display: grid; gap: 2px; margin: 0 -8px; }
+.bp-feed h3 { margin: 8px 8px 4px; font-size: 17px; }
+.bp-feed .arr-pics { width: 92px; }
 .notes { display: grid; gap: 2px; margin: 0 -8px; }
 .note { width: 100%; display: flex; gap: 12px; align-items: center; padding: 9px; border: 0; border-radius: 18px; background: transparent; text-align: left; }
 .note:hover { background: var(--secondary); }

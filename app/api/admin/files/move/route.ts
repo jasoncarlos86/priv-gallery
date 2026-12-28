@@ -4,8 +4,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer } from '@/lib/users';
 import {
-  ikClient, ikx, cleanPath, isTrashPath, folderOf, mediaOf, posterPath, errMsg, type IKFile
-} from '@/lib/imagekit';
+  ikClient, ikx, cleanPath, isTrashPath, folderOf, mediaOf, posterPath, errMsg, type IKFile, isInboxPath } from '@/lib/imagekit';
+import { announce } from '@/lib/arrivals';
 import { isValidFolderPath } from '@/lib/folder-names';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
 import { invalidateCounts } from '@/lib/counts';
@@ -70,6 +70,7 @@ export async function POST(req: NextRequest) {
           const newName = posterPath(newPath).split('/').pop() as string;
           await x.renameFile({ filePath: posterPath(d.filePath), newFileName: newName, purgeCache: false }).catch(() => {});
         }
+        if (isInboxPath(d.filePath)) await announce([{ id, path: newPath, media: mediaOf(d) }]); // new to everybody else
         moved.push(id);
       } catch (e) {
         failed.push({ id, error: errMsg(e) });

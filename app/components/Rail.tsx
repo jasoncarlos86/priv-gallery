@@ -9,6 +9,7 @@ import {
 import Mark from './Mark';
 import ThemeSwitch, { ThemePicker } from './ThemeSwitch';
 import Shortcuts from './Shortcuts';
+import { useNudge } from './useNudge';
 import './rail.css';
 
 export type RailMe = { username: string; role: 'admin' | 'user'; restricted?: boolean };
@@ -70,6 +71,8 @@ export default function Rail(p: {
   const badge = sentIn > 0 && <span className="dot">{sentIn > 99 ? '99+' : sentIn}</span>;
   const inboxLabel = `Inbox, ${sentIn ? `${sentIn} waiting` : 'empty'}`;
   const saver = !!me && !me.restricted; // view-only accounts can't make boards
+  const invite = saver && !admin;
+  const { shake, used } = useNudge(invite && own); // on the gallery page the button in the header does it
   const leave = p.onSignOut ?? (() => void signOut());
 
   const bell = p.bell ? (
@@ -139,6 +142,7 @@ export default function Rail(p: {
         <Link href="/gallery" className="rail-mark" aria-label="Private Gallery, home"><Mark /></Link>
         {places}
         {saver && <Tip tip="Create">{create('right')}</Tip>}
+        {invite && <Tip tip="Upload your pictures"><a className={`icon-btn rail-upload${shake ? ' nudge' : ''}`} href="/gallery/boards?mode=uploads&upload=1" onClick={used} aria-label="Upload your pictures"><UploadCloud size={23} /></a></Tip>}
         <Tip tip="Notifications">{bell}</Tip>
         {admin && (
           <Tip tip="Inbox">

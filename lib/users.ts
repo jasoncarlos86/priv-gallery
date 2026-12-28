@@ -134,7 +134,7 @@ export async function sweep(): Promise<void> {
 /* ---------- an admin looking through someone else's eyes ---------- */
 
 /** Only lists of files. Anything private to a person (collections, comments, notices) stays out of it. */
-const PREVIEWED = /^\/api\/(images|foryou|search|smartsearch|similar|related|reel|versions|tags(\/items)?)$/;
+const PREVIEWED = /^\/api\/(images|arrivals|foryou|search|smartsearch|similar|related|reel|versions|tags(\/items)?)$/;
 
 /** What this person may see, worked out by the same rules. '*': someone new, with every board and no codes. */
 async function seenBy(name: string): Promise<Viewer | null> {

@@ -1,5 +1,6 @@
 'use client';
 
+import { useNudge } from '../components/useNudge';
 import * as Popover from '@radix-ui/react-popover';
 import { CheckSquare, Grid2X2, Eye, LayoutDashboard, List, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react';
 import { KINDS, SORT_KEYS, SORT_LABELS, type Density, type Kind, type Sort, type View } from './types';
@@ -34,9 +35,12 @@ export default function GalleryHeader(p: {
   canSelect: boolean;
   onUpload: () => void;
   onSelect: () => void;
+  /** Members who may add pictures of their own. */
+  invite?: boolean;
   /** Admin: look at this as other people see it. */
   onViewAs?: () => void;
 }) {
+  const { shake, used } = useNudge(!!p.invite);
   return (
     <header className="ghead">
       <div className="ghead-title">
@@ -78,6 +82,7 @@ export default function GalleryHeader(p: {
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
+        {p.invite && <a className={`btn btn-primary${shake ? ' nudge' : ''}`} href="/gallery/boards?mode=uploads&upload=1" onClick={used} title="Add your own pictures and videos"><Upload size={18} /> Upload</a>}
         {p.showAdminTools && (
           <span className="ghead-admin" data-tour="manage">
             {p.onViewAs && <button type="button" className="btn" onClick={p.onViewAs} title="See this the way other people see it"><Eye size={18} /> Preview</button>}

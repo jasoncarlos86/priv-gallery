@@ -2,6 +2,8 @@
 
 import { Sparkles, X, Music, FileText, Play, Check, MessageCircle, AtSign, Reply } from 'lucide-react';
 import type { BellState } from './types';
+import { Pics } from '../components/Arrivals';
+import { newsText, type Counts } from '@/lib/arrival-rules';
 import './bell.css';
 
 export type Note = {
@@ -16,6 +18,7 @@ export type Note = {
   at: string;
   read: boolean;
 };
+export type FeedEntry = { folder: string; name: string; at: string; counts: Counts; thumbs: { id: string; thumb: string; media: string }[] };
 export type NotesState = { loading: boolean; err: string; unread: number; items: Note[] };
 export type BellTab = 'uploads' | 'notes';
 
@@ -29,11 +32,14 @@ function ago(iso: string): string {
 }
 
 export default function BellPanel({
-  tab, onTab, bell, notes, sinceLabel, onClose, onPick, onMarkAll, onSeeAll, onPickNote, onReadAll
+  tab, onTab, bell, feed, onPickBoard, notes, sinceLabel, onClose, onPick, onMarkAll, onSeeAll, onPickNote, onReadAll
 }: {
   tab: BellTab;
   onTab: (t: BellTab) => void;
   bell: BellState;
+  /** What reached which board, newest first; null while it is being read. */
+  feed: FeedEntry[] | null;
+  onPickBoard: (folder: string) => void;
   notes: NotesState;
   sinceLabel: string;
   onClose: () => void;
@@ -91,6 +97,17 @@ export default function BellPanel({
                 See all {bell.count > 0 ? bell.count : ''}
               </button>
             </div>
+            {!!feed?.length && (
+              <section className="bp-feed" aria-label="Added lately">
+                <h3>Added lately</h3>
+                {feed.map(f => (
+                  <button key={f.folder + f.at} className="note" onClick={() => onPickBoard(f.folder)}>
+                    <Pics list={f.thumbs.slice(0, 3)} />
+                    <span className="tx"><span><b>{f.name}</b></span><span className="s">{newsText(f.counts, false)}</span><span className="t">{ago(f.at)}</span></span>
+                  </button>
+                ))}
+              </section>
+            )}
           </>
         ) : (
           <>

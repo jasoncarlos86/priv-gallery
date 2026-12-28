@@ -9,6 +9,7 @@ import { checkUsage } from './guard';
 import { pruneLogs } from './log';
 import { pruneWithRollup } from './devices';
 import { pruneFlow } from './flow';
+import { pruneArrivals } from './arrivals';
 import { takeRateLimit } from './rate-limit';
 import { purgeTrashed, TRASH_DAYS } from './trash';
 import { ikClient, type IKFile } from './imagekit';
@@ -55,6 +56,7 @@ export async function runCaretaker(ik: ImageKit | null, trigger: CareReport['tri
   await job('Old activity', pruneLogs);
   await job('Viewing history', pruneWithRollup);
   await job('Paths through the gallery', pruneFlow);
+  await job('News about new files', pruneArrivals);
   await job('Used-up limits', async () => { await q`DELETE FROM request_limits WHERE expires_at < now()`; });
   await job('Finished links', async () => { await q`DELETE FROM shares WHERE expires_at < now() - interval '30 days'`; });
   await job('Old notifications', async () => { await q`DELETE FROM notifications WHERE created_at < now() - interval '60 days'`; });
