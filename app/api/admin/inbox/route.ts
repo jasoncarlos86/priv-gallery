@@ -7,6 +7,7 @@ import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
 import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
 import { forgetLocks, lockShaper, moveLock, ownLocks } from '@/lib/filelocks';
+import { detachVersion, stacksOf, versionMoved } from '@/lib/versions';
 import { announce } from '@/lib/arrivals';
 import { recordFiles, recordFolder } from '@/lib/recent';
 import { carryOver, forgetChecks, inboxFiles } from '@/lib/inbox-dupes';
@@ -53,6 +54,12 @@ function cameraName(f: IKFile, n: number): string {
   return `${prefix}_${stamp(f.createdAt)}${n > 1 ? `_${n}` : ''}.${ext}`;
 }
 
+/** The other inbox files that are linked with these. */
+async function wholeStacks(ik: NonNullable<ReturnType<typeof ikClient>>, ids: string[]): Promise<string[]> {
+  const { members } = await stacksOf((await inboxFiles(ik)).map(f => f.fileId));
+  return ids.flatMap(id => members.get(id) ?? []);
+}
+
 /** ?count=1 → how many waiting · ?key=1 → key status · otherwise one page of the inbox as tiles, by Grok post. */
 export async function GET(req: NextRequest) {
   try {
@@ -64,7 +71,9 @@ export async function GET(req: NextRequest) {
 
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
-    const files = await inboxFiles(ik);
+    const every = await inboxFiles(ik);
+    const stacks = await stacksOf(every.map(f => f.fileId));
+    const files = every.filter(f => !stacks.behind.has(f.fileId)); // linked versions show as one
     if (sp.get('count') === '1') return NextResponse.json({ total: files.length }, noStore);
     if (sp.get('audit') === '1') {
       await ensureInboxTable();
@@ -90,7 +99,7 @@ export async function GET(req: NextRequest) {
       const r = info.get(f.fileId);
       return mark({
         id: f.fileId, name: f.name, media, size: f.size ?? null, created: f.createdAt ?? null,
-        width: dim(f.width), height: dim(f.height), versions: null,
+        width: dim(f.width), height: dim(f.height), versions: stacks.members.get(f.fileId)?.length ?? null,
         thumb: u.thumb, view: u.view, original: u.original,
         ...(r?.prompt ? { prompt: r.prompt } : {}),
         // one heading per Grok send, named the way it was sent
@@ -108,6 +117,7 @@ export async function GET(req: NextRequest) {
 /**
  * { op: 'key' }      a new key (shown once) · { op: 'key_off' } turn the key off
  * { op: 'file', ids, to | newFolder, byPost?, group?, groupName?, rename }   file them into a folder
+ *   quiet: true  members get no notice
  * { op: 'discard', ids }                                                     delete for good
  */
 export async function POST(req: NextRequest) {
@@ -132,9 +142,11 @@ export async function POST(req: NextRequest) {
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
     const x = ikx(ik);
-    const ids = [...new Set((Array.isArray(body?.ids) ? body!.ids : [])
+    const asked = [...new Set((Array.isArray(body?.ids) ? body!.ids : [])
       .filter((i): i is string => typeof i === 'string' && ID_RE.test(i)))].slice(0, 300);
-    if (!ids.length) return fail('Nothing selected');
+    if (!asked.length) return fail('Nothing selected');
+    // linked versions go together, whichever of them was picked
+    const ids = [...new Set([...asked, ...[...(await stacksOf(asked)).members.keys()].length ? await wholeStacks(ik, asked) : []])];
 
     if (op === 'discard') {
       const discardedIds: string[] = [];
@@ -154,6 +166,7 @@ export async function POST(req: NextRequest) {
         await q`DELETE FROM inbox_items WHERE file_id = ANY(${discardedIds}::text[])`;
         await forgetChecks(discardedIds).catch(() => {});
         await forgetLocks(discardedIds).catch(() => {});
+        for (const id of discardedIds) await detachVersion(id).catch(() => {});
       }
       await invalidateCounts();
       await logEvent({ actor: v.username, action: 'inbox_discard', target: `${discardedIds.length} files`, ip });
@@ -234,6 +247,7 @@ export async function POST(req: NextRequest) {
               throw new Error('Its lock could not be kept, so it went back to the inbox. Lock it again there');
             }
           }
+          await versionMoved(id, now);
           const media = mediaOf(d);
           moved.push({
             id: now, was: id, path, media,
@@ -279,7 +293,8 @@ export async function POST(req: NextRequest) {
       }
 
       await carryOver(moved);
-      await announce(moved.map(m => ({ id: m.id, path: m.path, media: m.media as 'image' | 'video' | 'audio' | 'other' })));
+      // a better copy of something that was here, or a version of it, is no news
+      if (body?.quiet !== true) await announce(moved.map(m => ({ id: m.id, path: m.path, media: m.media as 'image' | 'video' | 'audio' | 'other' })));
       await invalidateCounts();
       const changed = moved.filter(m => m.id !== m.was).length;
       await logEvent({

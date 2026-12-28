@@ -913,7 +913,7 @@ export default function GalleryPage() {
 
   const dupes = useInboxDupes(isInbox && owner && viewAs === null, counts.inboxCount);
   const [dupAt, setDupAt] = useState<string | null>(null);   // the review is open, starting at this file ('' = the first)
-  /** The review deleted these from the inbox. */
+  /** The review deleted these, put them on a board or linked them behind another one. */
   const discarded = (ids: string[]) => { const gone = new Set(ids); dropItems(gone); counts.setInboxCount(c => Math.max(0, c - gone.size)); };
 
   // Reconcile new inbox contents in place; defer while a viewer, selection or paging is active.
@@ -1299,8 +1299,8 @@ export default function GalleryPage() {
       )}
 
       {dupAt !== null && (
-        <DupReview list={dupes.list} start={dupAt} onClose={() => setDupAt(null)}
-          onDecided={(ids, deleted) => { dupes.drop(ids); if (deleted) discarded(ids); }} />
+        <DupReview list={dupes.list} start={dupAt} onClose={() => setDupAt(null)} onChange={dupes.setList} onLeft={discarded}
+          onLinked={(id, versions) => setItems(l => l.map(i => (i.id === id ? { ...i, versions } : i)))} />
       )}
 
       {fileFor && (
@@ -1313,7 +1313,7 @@ export default function GalleryPage() {
           onDone={(n, to, grouped, ids) => {
             setFileFor(null);
             dropItems(new Set(ids));
-            dupes.drop(ids);
+            dupes.setList(l => l.filter(d => !ids.includes(d.file.id)));
             exitSelect();
             counts.setInboxCount(c => Math.max(0, c - n));
             setToast(`Filed ${n} into ${to.split('/').pop() || 'the board'}${grouped ? ` · ${grouped} in groups` : ''}`);

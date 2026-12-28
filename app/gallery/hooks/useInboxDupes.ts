@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Review } from '@/lib/inbox-dupes';
+import type { Pair } from '@/lib/dup-sets';
 
-export type Dup = Review['dups'][number];
 const URL = '/api/admin/inbox/duplicates';
 
 /** Admin, in the inbox: which files the gallery has already. Reading files happens only on `check`. */
 export function useInboxDupes(on: boolean, count: number) {
-  const [list, setList] = useState<Dup[]>([]);
+  const [list, setList] = useState<Pair[]>([]);
   const [unchecked, setUnchecked] = useState(0);
   const [running, setRunning] = useState(false);
   const [text, setText] = useState('');
@@ -51,7 +51,6 @@ export function useInboxDupes(on: boolean, count: number) {
     setRunning(false);
   }, []);
   const stop = useCallback(() => { halt.current = true; setText('Stopping…'); }, []);
-  const drop = useCallback((ids: string[]) => { const gone = new Set(ids); setList(l => l.filter(d => !gone.has(d.file.id))); }, []);
   const byId = useMemo(() => new Map(on ? list.map(d => [d.file.id, d] as const) : []), [on, list]);
-  return { list, byId, unchecked, running, text, check, stop, drop };
+  return { list, byId, unchecked, running, text, check, stop, setList };
 }

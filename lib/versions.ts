@@ -44,6 +44,26 @@ export async function linkVersions(ids: string[], primary: string): Promise<numb
   return rows.length;
 }
 
+/** Files of the inbox that are linked with each other: which ones stand behind a main one that is in the inbox too, and all members of a group. */
+export async function stacksOf(ids: string[]): Promise<{ behind: Set<string>; members: Map<string, string[]>; group: Map<string, { id: string; main: boolean }> }> {
+  const behind = new Set<string>(), members = new Map<string, string[]>(), group = new Map<string, { id: string; main: boolean }>();
+  if (!process.env.DATABASE_URL || !ids.length) return { behind, members, group };
+  await ensureSchema();
+  const rows = await q<{ file_id: string; group_id: string; is_primary: boolean }>`SELECT file_id, group_id, is_primary FROM versions WHERE file_id = ANY(${ids}::text[])`;
+  const by = new Map<string, typeof rows>();
+  for (const r of rows) { by.set(r.group_id, [...(by.get(r.group_id) ?? []), r]); group.set(r.file_id, { id: r.group_id, main: r.is_primary }); }
+  for (const list of by.values()) {
+    const all = list.map(r => r.file_id), main = list.find(r => r.is_primary);
+    for (const r of list) { members.set(r.file_id, all); if (main && r !== main) behind.add(r.file_id); }
+  }
+  return { behind, members, group };
+}
+
+/** Storage gave a file a new id. */
+export async function versionMoved(was: string, now: string): Promise<void> {
+  if (was !== now) await q`UPDATE versions SET file_id = ${now} WHERE file_id = ${was}`;
+}
+
 /** Take one file out of its group; promotes a new primary or dissolves a group of one. */
 export async function detachVersion(fileId: string): Promise<void> {
   await ensureSchema();

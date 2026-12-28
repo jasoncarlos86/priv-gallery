@@ -8,7 +8,7 @@ import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import { GroupPicker } from './GroupSheets';
 import type { Folder } from './types';
 
-type Moved = { id: string; was?: string; path: string; media: string; src: string };
+export type Moved = { id: string; was?: string; path: string; media: string; src: string };
 
 /** A picture from a (CORS-enabled) address as a Blob, through a canvas. */
 function imageBlob(url: string): Promise<Blob> {
@@ -27,6 +27,20 @@ function imageBlob(url: string): Promise<Blob> {
     img.onerror = () => reject(new Error('could not load the picture'));
     img.src = url;
   });
+}
+
+/** Thumbnails for videos, and everything ready for Similar, smart search and tags. What fails can be done later from Settings. */
+export async function prepareMoved(moved: Moved[], say: (t: string) => void): Promise<void> {
+  const toIndex: ToIndex[] = [];
+  for (let i = 0; i < moved.length; i++) {
+    const m = moved[i];
+    say(`Preparing ${i + 1} of ${moved.length}…`);
+    try {
+      if (m.media === 'video') toIndex.push({ fileId: m.id, blob: await makePoster(m.src, m.path, undefined, m.id) });
+      else if (m.media === 'image') toIndex.push({ fileId: m.id, blob: await imageBlob(m.src) });
+    } catch { /* later */ }
+  }
+  if (toIndex.length) await indexNew(toIndex, say).catch(() => {});
 }
 
 /** Inbox → a folder (and groups): renamed camera-style, thumbnails made, prepared for Similar & tags. */
@@ -94,17 +108,7 @@ export function FileInboxSheet({ ids: picked, locks, duplicates, folders, onClos
       }
       const moved = d.moved ?? [];
 
-      // thumbnails for videos, and everything ready for Similar, smart search and tags
-      const toIndex: ToIndex[] = [];
-      for (let i = 0; i < moved.length; i++) {
-        const m = moved[i];
-        setMsg(`Preparing ${i + 1} of ${moved.length}…`);
-        try {
-          if (m.media === 'video') toIndex.push({ fileId: m.id, blob: await makePoster(m.src, m.path, undefined, m.id) });
-          else if (m.media === 'image') toIndex.push({ fileId: m.id, blob: await imageBlob(m.src) });
-        } catch { /* can be done later from Settings */ }
-      }
-      if (toIndex.length) await indexNew(toIndex, setMsg).catch(() => {});
+      await prepareMoved(moved, setMsg);
 
       if (d.failed?.length && !moved.length) throw new Error(d.failed[0].error);
       onDone(moved.length, d.folder || '', d.grouped ?? 0, moved.map(m => m.was ?? m.id));

@@ -1,6 +1,9 @@
 import type ImageKit from 'imagekit';
 import { q } from './db';
 import { INBOX, folderOf, ikx, isInboxPath, isTrashPath, mediaOf, dim, errMsg, urlsFor, type IKFile } from './imagekit';
+import { stacksOf } from './versions';
+import { allLocked, ensureFileLockTables } from './filelocks';
+import type { Pair, Side } from './dup-sets';
 import { recentMissing } from './recent';
 import { ALGO, fingerprint, similarity, thumbUrlFor } from './fingerprint';
 import { ensureAutoCleanTables, videoSum } from './autoclean';
@@ -147,17 +150,21 @@ export async function reviewList(ik: ImageKit) {
   const files = (await inboxFiles(ik)).filter(comparable), ids = files.map(f => f.fileId);
   const open = await openDuplicates(ids);
   const [n] = await q<{ n: number }>`SELECT count(*)::int AS n FROM inbox_checks WHERE file_id = ANY(${ids}::text[])`;
-  const show = (f: IKFile) => {
-    const media = mediaOf(f), u = urlsFor(ik, f.filePath, media), folder = folderOf(f.filePath), waiting = isInboxPath(f.filePath);
-    return { id: f.fileId, name: f.name, media, size: f.size ?? null, width: dim(f.width), height: dim(f.height), thumb: u.thumb, view: u.view, created: f.createdAt ?? null,
-      waiting, board: waiting ? 'the inbox' : (folder.split('/').filter(Boolean).pop() || 'Everything else').replace(/[-_]+/g, ' ') };
-  };
-  const dups: { kind: 'exact' | 'look'; sim: number; file: ReturnType<typeof show>; other: ReturnType<typeof show> }[] = [];
+  const found: { kind: 'exact' | 'look'; sim: number; file: IKFile; other: IKFile }[] = [];
   const stale: string[] = [];
   await pool(files.filter(f => open.has(f.fileId)).slice(0, 500), 8, async f => {
     const d = open.get(f.fileId)!, o = await alive(ik, d.other);
-    if (o) dups.push({ kind: d.kind, sim: d.sim, file: show(f), other: show(o) }); else stale.push(f.fileId);
+    if (o) found.push({ kind: d.kind, sim: d.sim, file: f, other: o }); else stale.push(f.fileId);
   });
+  const { group } = await stacksOf([...new Set(found.flatMap(p => [p.file.fileId, p.other.fileId]))]);
+  await ensureFileLockTables();
+  const locks = new Map((await allLocked()).map(r => [r.file_id, r.hides]));
+  const show = (f: IKFile): Side => {
+    const media = mediaOf(f), u = urlsFor(ik, f.filePath, media), folder = folderOf(f.filePath), waiting = isInboxPath(f.filePath);
+    return { id: f.fileId, name: f.name, media, size: f.size ?? null, width: dim(f.width), height: dim(f.height), thumb: u.thumb, view: u.view, created: f.createdAt ?? null,
+      folder, group: group.get(f.fileId)?.id ?? null, main: group.get(f.fileId)?.main ?? false, locked: locks.has(f.fileId) ? (locks.get(f.fileId) ? 'hide' : 'lock') : null, waiting, board: waiting ? 'the inbox' : (folder.split('/').filter(Boolean).pop() || 'Everything else').replace(/[-_]+/g, ' ') };
+  };
+  const dups: Pair[] = found.map(p => ({ kind: p.kind, sim: p.sim, file: show(p.file), other: show(p.other) }));
   if (stale.length) await q`DELETE FROM inbox_checks WHERE file_id = ANY(${stale}::text[])`;
   const place = new Map(ids.map((id, i) => [id, i]));
   dups.sort((a, b) => Number(b.kind === 'exact') - Number(a.kind === 'exact') || place.get(a.file.id)! - place.get(b.file.id)!);
@@ -165,18 +172,12 @@ export async function reviewList(ik: ImageKit) {
 }
 export type Review = Awaited<ReturnType<typeof reviewList>>;
 
-/** "Keep both": never ask about this pair again, here or on the Duplicates page. */
-export async function keepBoth(ids: string[]): Promise<number> {
+/** An answer was given: the files that stay are never held against each other again, and questions about files that went are closed. */
+export async function settled(keep: string[], gone: string[]): Promise<void> {
   await ensureChecks();
-  const rows = await q<{ n: number }>`
-    WITH done AS (
-      UPDATE inbox_checks SET state = 'kept' WHERE state = 'dup' AND file_id = ANY(${ids}::text[]) RETURNING file_id, other
-    ), said AS (
-      INSERT INTO dup_ignores (a, b) SELECT least(file_id COLLATE "C", other COLLATE "C"), greatest(file_id COLLATE "C", other COLLATE "C") FROM done WHERE other IS NOT NULL
-      ON CONFLICT DO NOTHING
-    )
-    SELECT count(*)::int AS n FROM done`;
-  return rows[0]?.n ?? 0;
+  await q`UPDATE inbox_checks SET state = 'kept' WHERE state = 'dup' AND file_id = ANY(${keep}::text[]) AND other = ANY(${[...keep, ...gone]}::text[])`;
+  if (keep.length > 1) await q`
+    INSERT INTO dup_ignores (a, b) SELECT x COLLATE "C", y COLLATE "C" FROM unnest(${keep}::text[]) x, unnest(${keep}::text[]) y WHERE x COLLATE "C" < y COLLATE "C" ON CONFLICT DO NOTHING`;
 }
 
 /** Files left the inbox for a board: what was read goes with them, so nothing is read twice. */

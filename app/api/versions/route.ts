@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { q, ensureSchema } from '@/lib/db';
 import { getViewer, canSee } from '@/lib/users';
-import { ikClient, ikx, mediaOf, urlsFor, isTrashPath, folderOf, dim, errMsg, type IKFile } from '@/lib/imagekit';
+import { ikClient, ikx, mediaOf, urlsFor, isTrashPath, isInboxPath, folderOf, dim, errMsg, type IKFile } from '@/lib/imagekit';
 import { detachVersion, setPrimary } from '@/lib/versions';
 import { invalidateCounts } from '@/lib/counts';
 import { lockShaper } from '@/lib/filelocks';
@@ -25,7 +25,11 @@ export async function GET(req: NextRequest) {
 
     const fileId = new URL(req.url).searchParams.get('fileId') || '';
     if (!ID_RE.test(fileId)) return fail('Bad file');
-    if (!(await (await mediaAccessFor(v)).resolve(fileId))) return fail('File not found', 404);
+    const waiting = (p?: string) => v.role === 'admin' && isInboxPath(p); // the admin can link files that are still in the inbox
+    if (!(await (await mediaAccessFor(v)).resolve(fileId))) {
+      const f = v.role === 'admin' && ikClient() ? (await ikx(ikClient()!).getFileDetails(fileId).catch(() => null)) as IKFile | null : null;
+      if (!waiting(f?.filePath)) return fail('File not found', 404);
+    }
     await ensureSchema();
 
     const g = await q<{ group_id: string }>`SELECT group_id FROM versions WHERE file_id = ${fileId}`;
@@ -51,7 +55,7 @@ export async function GET(req: NextRequest) {
     const items = members
       .map((m, k) => {
         const d = details[k];
-        if (!d?.filePath || isTrashPath(d.filePath) || !canSee(folders, folderOf(d.filePath))) return null;
+        if (!d?.filePath || (isTrashPath(d.filePath) && !waiting(d.filePath)) || !canSee(folders, folderOf(d.filePath))) return null;
         const media = mediaOf(d);
         const u = urlsFor(ik, d.filePath, media);
         return lockIt({

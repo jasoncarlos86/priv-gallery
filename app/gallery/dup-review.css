@@ -4,19 +4,32 @@
 .gm-sheet.dup-sheet { width: min(900px, 100%); }
 .dup-sheet header { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
 .dup-sheet header h3 { flex: 1; margin: 0; }
-.dup-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.dup-two figure { display: grid; gap: 8px; align-content: start; margin: 0; min-width: 0; }
-.dup-two figcaption { display: grid; }
-.dup-two figcaption span, .dup-two p { color: var(--muted-foreground); font-size: 14px; }
-.dup-two a { display: grid; place-items: center; height: min(52dvh, 480px); overflow: hidden; border-radius: 18px; background: var(--secondary); text-align: center; text-decoration: none; }
-.dup-two :is(img, video) { width: 100%; height: 100%; object-fit: contain; }
-.dup-two p { margin: 0; }
-.dup-two em { margin-left: 8px; padding: 2px 9px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); font-style: normal; font-weight: 600; font-size: 13px; }
-.dup-all { margin-right: auto; }
+.dup-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.dup-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dup-grid figure { display: grid; gap: 8px; align-content: start; margin: 0; min-width: 0; }
+.dup-pic { position: relative; display: grid; place-items: center; height: 240px; overflow: hidden; border-radius: 18px; background: var(--secondary); text-align: center; }
+.two .dup-pic { height: min(46dvh, 440px); }
+.dup-pic :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.dup-grid .on .dup-pic { box-shadow: 0 0 0 4px var(--primary); }
+.dup-pick { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.dup-pick i { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 3px solid #fff; background: #0007; color: #fff; }
+.dup-pick[aria-checked=true] i { background: var(--primary); }
+.dup-zoom { position: absolute; right: 8px; bottom: 8px; background: var(--card); }
+.dup-stack { position: absolute; left: 12px; top: 12px; }
+.dup-grid figcaption { display: grid; }
+.dup-grid figcaption b { display: flex; align-items: center; gap: 6px; }
+.dup-grid figcaption span { color: var(--muted-foreground); font-size: 14px; }
+.dup-grid em { margin-left: 8px; padding: 2px 9px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); font-style: normal; font-weight: 600; font-size: 13px; white-space: nowrap; }
+.dup-say { min-height: 1.5em; margin: 16px 0 10px; }
+.dup-swap { margin-bottom: 10px; }
+.dup-acts { flex-wrap: wrap; }
+.dup-acts .push { flex: 1; }
+.dup-all { width: 100%; margin-top: 12px; }
 @media (max-width: 760px) {
-  .dup-two { gap: 10px; }
-  .dup-two a { height: 38dvh; }
-  .dup-sheet .gm-acts .btn { flex: 1 1 40%; }
+  .dup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .dup-pic { height: 180px; } .two .dup-pic { height: 32dvh; }
+  .dup-acts .push { display: none; }
+  .dup-acts .btn { flex: 1 1 30%; justify-content: center; }
 }
 
 /* Filing: what is locked stays locked */
