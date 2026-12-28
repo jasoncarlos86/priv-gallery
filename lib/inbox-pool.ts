@@ -36,7 +36,7 @@ export async function prepareInboxPool(req: Request, body: Record<string, unknow
   const fields = {folder:'/',fileName:storedName,useUniqueFileName:'false',overwriteFile:'false',
     isPrivateFile:'true',checks:`"file.mime" IN ["${mime}"] AND "file.size" <= ${bytes}`};
   const token = await new SignJWT(fields).setProtectedHeader({alg:'HS256',typ:'JWT',kid:node.publicKey})
-    .setIssuedAt().setExpirationTime('5m').sign(new TextEncoder().encode(node.privateKey));
+    .setIssuedAt().setExpirationTime('50m').sign(new TextEncoder().encode(node.privateKey));
   const ticket = await new SignJWT(t).setProtectedHeader({alg:'HS256',typ:'JWT'})
     .setIssuer('priv-gallery').setAudience(AUDIENCE).setIssuedAt().setExpirationTime('24h').sign(secret());
   return {protocol:2,poolEnabled:true,slot:node.slot,url:'https://upload.imagekit.io/api/v2/files/upload',fields:{...fields,token},ticket};

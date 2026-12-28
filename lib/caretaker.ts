@@ -4,6 +4,7 @@ import { getSetting, setSetting } from './settings';
 import { dropStoredKeys } from './connected';
 import { flatNightly } from './flatten';
 import { sweep } from './users';
+import { tidyR2 } from './r2-store';
 import { pruneLogs } from './log';
 import { pruneWithRollup } from './devices';
 import { takeRateLimit } from './rate-limit';
@@ -67,6 +68,7 @@ export async function runCaretaker(ik: ImageKit | null, trigger: CareReport['tri
       return n ? `${n} deleted for good` : undefined;
     });
     await job('Files into boards', flatNightly);
+    await job('Cloudflare R2', tidyR2);
     await job('Unfinished uploads', () => releaseAbandoned(ik));
   }
 

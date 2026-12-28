@@ -1,16 +1,21 @@
 'use client';
 import { useRef,useState } from 'react';
 import { UploadCloud,CheckCircle2 } from 'lucide-react';
+import { noRoom,putToR2,send,videoSize } from '@/lib/pool-upload-client';
 import { request,fmtBytes,type BoardInfo,type Usage } from './client';
 type Entry={id:string;file:File;progress:number;status:'queued'|'uploading'|'registering'|'done'|'error';error?:string;reservation?:string;fileId?:string};
-function send(file:File,auth:{url:string;fields:Record<string,string>},progress:(n:number)=>void):Promise<string>{
-  return new Promise((resolve,reject)=>{
-    const xhr=new XMLHttpRequest(),form=new FormData();for(const [k,v] of Object.entries(auth.fields))form.append(k,v);form.append('file',file);
-    xhr.open('POST',auth.url);xhr.timeout=180000;
-    xhr.upload.onprogress=e=>{if(e.lengthComputable)progress(Math.round(e.loaded/e.total*100));};
-    xhr.onload=()=>{let d;try{d=JSON.parse(xhr.responseText);}catch{reject(new Error('Upload response unavailable'));return;}if(xhr.status>=200&&xhr.status<300&&d.fileId)resolve(d.fileId);else reject(new Error(d.message||'ImageKit rejected upload'));};
-    xhr.onerror=()=>reject(new Error('Connection interrupted'));xhr.ontimeout=()=>reject(new Error('Upload timed out'));xhr.send(form);
-  });
+type Auth={id:string;url:string;fields?:Record<string,string>;headers?:Record<string,string>;duplicate?:boolean;name?:string;fileId?:string};
+async function upload(file:File,auth:Auth,progress:(n:number)=>void):Promise<string>{
+  const step=(p:number)=>progress(Math.round(p*100));
+  if(auth.headers){await putToR2(file,auth as {url:string;headers:Record<string,string>},step);return auth.fileId as string;}
+  const form=new FormData();for(const [k,v] of Object.entries(auth.fields??{}))form.append(k,v);form.append('file',file);
+  const r=await send({method:'POST',url:auth.url,body:form,progress:step});
+  let d:{fileId?:string;message?:string}={};try{d=JSON.parse(r.text);}catch{throw new Error('Upload response unavailable');}
+  if(r.status>=200&&r.status<300&&d.fileId)return d.fileId;
+  const e=Object.assign(new Error(d.message||'The upload was refused'),{status:r.status});
+  if(!noRoom(e))throw e;
+  const next=await request<Auth>('/api/boards/upload',{op:'refused',id:auth.id}).catch(()=>{throw e;});
+  return upload(file,next,progress);
 }
 export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardInfo[];usage:Usage;initial?:string;onDone:()=>void}){
   const [entries,setEntries]=useState<Entry[]>([]),[board,setBoard]=useState(initial||''),[running,setRunning]=useState(false),[drag,setDrag]=useState(false);
@@ -30,7 +35,6 @@ export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardI
           patch(e.id,{status:'uploading',error:undefined});
           const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await e.file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
           const payload={op:'prepare',name:e.file.name,mime:e.file.type,size:e.file.size,boardId:board,sha256};
-          type Auth={id:string;url:string;fields:Record<string,string>;duplicate?:boolean;name?:string;fileId?:string};
           let auth=await request<Auth>('/api/boards/upload',payload);
           if(auth.duplicate){
             if(!window.confirm('Possible duplicate: '+auth.name+'. Upload another copy anyway?')){
@@ -39,9 +43,9 @@ export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardI
             auth=await request<Auth>('/api/boards/upload',{...payload,allowDuplicate:true});
           }
           reservation=auth.id;patch(e.id,{reservation});
-          fileId=await send(e.file,auth,n=>patch(e.id,{progress:n}));patch(e.id,{fileId,status:'registering'});
+          fileId=await upload(e.file,auth,n=>patch(e.id,{progress:n}));patch(e.id,{fileId,status:'registering'});
         }
-        await request('/api/boards/upload',{op:'complete',id:reservation,fileId});
+        await request('/api/boards/upload',{op:'complete',id:reservation,fileId,...await videoSize(e.file)});
         patch(e.id,{status:'done',progress:100,error:undefined});
       }catch(err){patch(e.id,{status:'error',error:(err as Error).message});}
     }

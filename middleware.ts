@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { COOKIE, readSession, createSession, cookieOptions, issuedAt, REFRESH_AFTER } from './lib/auth';
 import { pageCsp } from './lib/csp';
+import { r2Source } from './lib/r2-host';
 import { ownRequest, publicApi, keyedApi } from './lib/request-origin';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
@@ -45,7 +46,8 @@ export async function middleware(req: NextRequest) {
       admin: path.startsWith('/admin'),
       dev: process.env.NODE_ENV !== 'production',
       https: req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https',
-      imagekit: process.env.IMAGEKIT_URL_ENDPOINT
+      imagekit: process.env.IMAGEKIT_URL_ENDPOINT,
+      r2: r2Source({ R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID, R2_ENDPOINT: process.env.R2_ENDPOINT, R2_BUCKET: process.env.R2_BUCKET })
     });
     // Next.js reads the nonce from the request's policy and puts it on its own scripts
     const headers = new Headers(req.headers);

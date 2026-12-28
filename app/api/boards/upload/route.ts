@@ -7,6 +7,10 @@ import { ikClient, ikx, mediaOf, dim, type IKFile } from '@/lib/imagekit';
 import { actorFor, ensureBoardTables, ownedBoard } from '@/lib/boards';
 import { validBoardMutation, UUID, FILE_ID, prepareUpload } from '@/lib/board-policy';
 import { takeRateLimit, limited } from '@/lib/rate-limit';
+import { gallery } from '@/lib/imagekit';
+import { baseOf, dirOf } from '@/lib/places';
+import { r2 } from '@/lib/r2';
+import { claimed, grantR2, r2FileId, r2Name, receiveR2, route } from '@/lib/r2-store';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -48,11 +52,22 @@ export async function POST(req:NextRequest){
       SELECT ${id}::uuid,owner_key,${upload.path},${name},${mime},${upload.media},${bytes},now()+interval '24 hours',${board}::uuid,${digest} FROM budget
       RETURNING id::text`;
       if(!reserved)return fail('Uploads disabled or storage quota reached',403);
+      const to=await route(bytes,mime);
+      if(to.r2){const g=await grantR2(id,upload.path,mime);return json({id,url:g.url,headers:g.headers,fileId:r2FileId(id)});}
       // ImageKit Upload V2 signs all non-file multipart fields. The browser cannot
       // change the path, private flag, overwrite policy or provider size/type checks.
       const token=await new SignJWT(upload.fields).setProtectedHeader({alg:'HS256',typ:'JWT',kid:publicKey})
-        .setIssuedAt().setExpirationTime('5m').sign(new TextEncoder().encode(privateKey));
+        .setIssuedAt().setExpirationTime('50m').sign(new TextEncoder().encode(privateKey));
       return json({id,url:'https://upload.imagekit.io/api/v2/files/upload',fields:{...upload.fields,token}});
+    }
+    if(body.op==='refused'){
+      // ImageKit turned the file down: the same reservation may go to R2 instead
+      const id=typeof body.id==='string'&&UUID.test(body.id)?body.id:'';
+      const [s]=id?await q<Reservation>`SELECT * FROM board_upload_sessions WHERE id=${id}::uuid AND owner_key=${actor.key} AND file_id IS NULL AND expires_at>now()`:[];
+      if(!s)return fail('Upload reservation expired or unavailable',404);
+      if(!(await route(Number(s.bytes),s.mime,true)).r2)return fail('No storage has room for this file',507);
+      const g=await grantR2(id,s.path,s.mime);
+      return json({id,url:g.url,headers:g.headers,fileId:r2FileId(id)});
     }
     if(body.op!=='complete')return fail('Unknown operation');
     const id=typeof body.id==='string'?body.id:'',fileId=typeof body.fileId==='string'?body.fileId:'';
@@ -60,6 +75,16 @@ export async function POST(req:NextRequest){
     const [s]=await q<Reservation>`SELECT * FROM board_upload_sessions WHERE id=${id}::uuid AND owner_key=${actor.key} AND expires_at>now()`;
     if(!s)return fail('Upload reservation expired or unavailable',404);
     if(s.file_id)return s.file_id===fileId?json({ok:true,fileId}):fail('Upload already completed',409);
+    if(fileId===r2FileId(id)){
+      const g=gallery()?.g,b=r2();if(!g||!b)return fail('Media storage unavailable',503);
+      await g.places.sync(0);
+      if(!g.places.get(fileId)){
+        const stored=r2Name(id,s.path,s.mime);
+        const got=await receiveR2(stored,b.identity,Number(s.bytes),s.mime,{width:body.width,height:body.height});
+        await g.places.put({id:fileId,folder:dirOf(s.path),name:baseOf(s.path),real:got.real,data:got.data,settled:true});
+        await claimed(stored);
+      }
+    }
     // Never trust the client-provided response metadata or take ownership of an existing file.
     const f=await ikx(ik).getFileDetails(fileId) as IKFile;
     if(f.fileId!==fileId||f.filePath!==s.path||f.isPrivateFile!==true||Number(f.size)!==Number(s.bytes)||mediaOf(f)!==s.media)

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isConnectedPath, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
-import { poolMode, uploadToPool } from '@/lib/pool-upload-client';
+import { noRoom, send, storageMode, uploadToPool, type Storage } from '@/lib/pool-upload-client';
 import { makePoster } from '@/lib/poster-client';
 import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import { GroupPicker, assignGroup } from './GroupSheets';
@@ -42,40 +42,28 @@ const withSuffix = (name: string, n: number) => {
   return dot > 0 ? `${name.slice(0, dot)}_${n}${name.slice(dot)}` : `${name}_${n}`;
 };
 
-function uploadOne(
+async function uploadOne(
   file: File, fileName: string, exact: boolean, folder: string, auth: Auth, publicKey: string,
   onProgress: (p: number) => void
 ): Promise<Uploaded> {
-  return new Promise((resolve, reject) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('fileName', fileName);
-    fd.append('publicKey', publicKey);
-    fd.append('signature', auth.signature);
-    fd.append('expire', String(auth.expire));
-    fd.append('token', auth.token);
-    fd.append('folder', folder || '/');
-    // exact camera names: never overwrite — a clash comes back as an error and we try _2, _3…
-    fd.append('useUniqueFileName', exact ? 'false' : 'true');
-    if (exact) fd.append('overwriteFile', 'false');
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', 'https://upload.imagekit.io/api/v1/files/upload');
-    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try { const result = JSON.parse(xhr.responseText) as Uploaded; if (!result.fileId || !result.filePath) throw new Error(); return resolve(result); }
-        catch { return reject(new Error('Upload response could not be read. Check the gallery before retrying.')); }
-      }
-      let msg = `Upload failed (${xhr.status})`;
-      try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
-      reject(new Error(msg));
-    };
-    xhr.timeout = 120_000;
-    xhr.ontimeout = () => reject(new Error('Upload timed out. Check the gallery before retrying.'));
-    xhr.onerror = () => reject(new Error('Network error. Check the gallery before retrying.'));
-    xhr.send(fd);
-  });
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('fileName', fileName);
+  fd.append('publicKey', publicKey);
+  fd.append('signature', auth.signature);
+  fd.append('expire', String(auth.expire));
+  fd.append('token', auth.token);
+  fd.append('folder', folder || '/');
+  // exact camera names: never overwrite — a clash comes back as an error and we try _2, _3…
+  fd.append('useUniqueFileName', exact ? 'false' : 'true');
+  if (exact) fd.append('overwriteFile', 'false');
+  const r = await send({ method: 'POST', url: 'https://upload.imagekit.io/api/v1/files/upload', body: fd, progress: onProgress })
+    .catch(e => { throw new Error(`${(e as Error).message}. Check the gallery before retrying.`); });
+  let d: Partial<Uploaded> & { message?: string } = {};
+  try { d = JSON.parse(r.text); } catch { /* handled below */ }
+  if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(d.message || `Upload failed (${r.status})`), { status: r.status });
+  if (!d.fileId || !d.filePath) throw new Error('Upload response could not be read. Check the gallery before retrying.');
+  return d as Uploaded;
 }
 
 const clash = (e: unknown) => /already exists|same name/i.test((e as Error)?.message || '');
@@ -101,6 +89,8 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   const [running, setRunning] = useState(false);
   const [drag, setDrag] = useState(false);
   const [indexMsg, setIndexMsg] = useState('');
+  const [limits, setLimits] = useState<Storage['r2']>(null);
+  useEffect(() => { storageMode().then(s => setLimits(s.r2)).catch(() => {}); }, []);
   const starting = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<Up[]>([]);
@@ -118,7 +108,8 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   const add = (files: FileList | File[]) => {
     const arr: Up[] = Array.from(files).map(f => {
       const isVideo = f.type.startsWith('video/');
-      const limit = isVideo ? MAX_VIDEO_BYTES : MAX_OTHER_BYTES;
+      const kind = isVideo ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'image';
+      const limit = limits?.[kind] ?? (isVideo ? MAX_VIDEO_BYTES : MAX_OTHER_BYTES);
       const tooBig = f.size > limit;
       const unsupported = !!f.type && !/^(image|video|audio)\//.test(f.type);
       const blocked = tooBig || unsupported || f.size === 0;
@@ -127,7 +118,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         file: f,
         progress: 0,
         state: blocked ? 'error' : 'queued',
-        error: tooBig ? `Too big — the free plan allows ${isVideo ? '100' : '25'} MB` : unsupported ? 'Unsupported file type' : f.size === 0 ? 'Empty file' : undefined,
+        error: tooBig ? `Too big: ${fmtSize(limit)} is the most` : unsupported ? 'Unsupported file type' : f.size === 0 ? 'Empty file' : undefined,
         blocked
       };
     });
@@ -175,13 +166,16 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
         patch(u.key, { state: 'uploading', progress: 0 });
         try {
           let name = nameFor(u.file);
+          const first = name;
           let res: Uploaded | null = null;
-          if ((u.file.type.startsWith('image/') || u.file.type.startsWith('video/')) && await poolMode()) {
-            for (let attempt=0; !res; attempt++) {
-              try { res=await uploadToPool(u.file,name,folderPath || '/', 'media', p=>patch(u.key,{progress:p})); }
-              catch(e) { if ((e as {status?:number}).status!==409 || attempt>=8) throw e; name=withSuffix(name,attempt+2); }
+          const managed = async (excluded: number[] = []) => {
+            for (let attempt = 0; ; attempt++) {
+              try { return await uploadToPool(u.file, name, folderPath || '/', 'media', p => patch(u.key, { progress: p }), excluded); }
+              catch (e) { if ((e as { status?: number }).status !== 409 || !/already exists/.test((e as Error).message) || attempt >= 8) throw e; name = withSuffix(first, attempt + 2); }
             }
-          }
+          };
+          const store = await storageMode();
+          if ((store.enabled || store.r2) && /^(image|video|audio)\//.test(u.file.type)) res = await managed();
           for (let attempt = 0; !res; attempt++) {
             const a = await fetch(`/api/admin/upload?${new URLSearchParams({ n: '1', ...(rename ? { name, folder: folderPath || '/' } : {}) })}`);
             const d = await a.json().catch(() => ({}));
@@ -195,10 +189,12 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
             try {
               res = await uploadOne(u.file, name, rename, folderPath || '/', auth[0], publicKey, p => patch(u.key, { progress: p }));
             } catch (e) {
+              if (store.r2 && noRoom(e)) { res = await managed([1]); break; } // ImageKit has no room: R2 takes it
               if (!rename || !clash(e) || attempt >= 8) throw e;
               name = withSuffix(cameraName(u.file), attempt + 2);
             }
           }
+          if (!res) throw new Error('No storage took this file');
           patch(u.key, { state: 'done', progress: 1 });
           ok++;
           if (res.fileId) uploadedIds.push(res.fileId);
@@ -322,7 +318,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           onDrop={e => { e.preventDefault(); setDrag(false); if (!running && e.dataTransfer.files.length) add(e.dataTransfer.files); }}
         >
           Drop images, videos or audio here — or tap to choose
-          <br /><span className="muted">Up to 25 MB per image or audio file, 100 MB per video</span>
+          <br /><span className="muted">{limits ? 'Pictures up to 60 MB, videos and audio up to 2 GB' : 'Up to 25 MB per image or audio file, 100 MB per video'}</span>
           <input
             ref={inputRef}
             type="file"

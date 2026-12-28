@@ -216,3 +216,21 @@ progress { width: 220px; max-width: 100%; height: 10px; accent-color: var(--lens
 .admin-live-toast > span { overflow-wrap:anywhere; }
 @media(max-width:700px){.adm-mobile-bar .admin-live-button span:not(.dot){display:none;}.admin-live-panel{top:64px;max-height:calc(100dvh - 80px);}}
 .dup-update { min-height: 18px; }
+
+/* Cloudflare R2 */
+.r2 { display: grid; gap: 16px; }
+.r2 h3 { margin: 12px 0 0; }
+.r2 p { margin: 0; }
+.r2 pre { margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--card); color: var(--foreground); font: 13px/1.6 ui-monospace, monospace; overflow-x: auto; }
+.r2 progress { width: 100%; height: 12px; accent-color: var(--primary); }
+.r2-bar { display: grid; gap: 6px; }
+.r2-bar > div { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.r2-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.r2-row span { display: inline-flex; gap: 6px; align-items: center; }
+.r2-ok { color: var(--foreground); font-weight: 600; }
+.r2-cors summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.r2-cors[open] { display: grid; gap: 10px; }
+.r2-cors .btn { justify-self: start; }
+.r2 select { min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--foreground); font: inherit; }
+.r2-pick { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.r2-pick span { display: grid; }

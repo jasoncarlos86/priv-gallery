@@ -12,7 +12,9 @@ import { q, ensureSchema } from './db';
  * keeps a locked board locked from the first second, and are brought to the top folder later (lib/flatten.ts).
  */
 
-export type PlaceData = { fileType: string; mime?: string; size?: number; width?: number; height?: number; createdAt?: string; isPrivateFile?: boolean };
+export type PlaceData = { fileType: string; mime?: string; size?: number; width?: number; height?: number; createdAt?: string; isPrivateFile?: boolean;
+  /** Bytes of the smaller copies the gallery made itself (files in R2 only). Not set: there are none. */
+  copies?: number };
 export type Place = { id: string; folder: string; name: string; real: string; data: PlaceData; settled: boolean };
 type Row = { file_id: string; folder: string; name: string; real_path: string; data: PlaceData | string; settled: boolean; gone: boolean; rev: string | number };
 
@@ -26,7 +28,7 @@ export function tagged(name: string, tag: string): string {
   return dot > 0 ? `${name.slice(0, dot)}_${tag}${name.slice(dot)}` : `${name}_${tag}`;
 }
 export const placeData = (f: PlaceData): PlaceData => ({
-  fileType: f.fileType, mime: f.mime, size: f.size, width: f.width, height: f.height, createdAt: f.createdAt, isPrivateFile: f.isPrivateFile
+  fileType: f.fileType, mime: f.mime, size: f.size, width: f.width, height: f.height, createdAt: f.createdAt, isPrivateFile: f.isPrivateFile, copies: f.copies
 });
 
 let ready: Promise<void> | null = null;

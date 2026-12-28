@@ -1,4 +1,4 @@
-import { poolMode, uploadToPool } from './pool-upload-client';
+import { noRoom, storageMode, uploadToPool } from './pool-upload-client';
 /*
  * Browser-side helpers that make a video's thumbnail: grab one frame, save it as a
  * small JPG, and upload it to /_posters under the name the server expects.
@@ -82,7 +82,8 @@ export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 60_000)
 }
 
 export async function uploadPoster(blob: Blob, fileName: string): Promise<void> {
-  if (await poolMode()) { await uploadToPool(blob,fileName,'/_posters','poster'); return; }
+  const store = await storageMode();
+  if ((store.enabled || store.r2) && await uploadToPool(blob, fileName, '/_posters', 'poster')) return;
   const a = await fetch('/api/admin/upload?n=1');
   const d = await a.json().catch(() => ({}));
   if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
@@ -103,7 +104,9 @@ export async function uploadPoster(blob: Blob, fileName: string): Promise<void> 
   if (!r.ok) {
     let msg = `Upload failed (${r.status})`;
     try { msg = ((await r.json()) as { message?: string }).message || msg; } catch {}
-    throw new Error(msg);
+    const e = Object.assign(new Error(msg), { status: r.status });
+    if (store.r2 && noRoom(e) && await uploadToPool(blob, fileName, '/_posters', 'poster', undefined, [1])) return;
+    throw e;
   }
 }
 

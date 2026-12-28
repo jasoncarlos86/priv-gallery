@@ -1,5 +1,6 @@
 import { isPoolId, isPoolPhysicalName, poolEnabled } from './pool-config';
 import { q } from './db';
+import { isR2 } from './r2';
 import { gallery, isTrashPath, errMsg, type IKFile } from './imagekit';
 import type { Gallery } from './gallery-client';
 import { baseOf, dirOf, placeData, tagged } from './places';
@@ -48,7 +49,7 @@ async function look(g: Gallery, root: string) {
   await pool(poolEnabled() && root ? [root, ...folders] : folders, 5, async path => {
     const here = (await each<IKFile>(g, { path, type: 'file' })).filter(f => f.type !== 'folder');
     // ImageKit's list can show a file that has just left for another minute
-    const left = here.filter(f => !isPoolPhysicalName(f.name) && (!g.places.get(f.fileId)?.settled || (poolEnabled() && dirOf(f.filePath) !== '')));
+    const left = here.filter(f => !isR2(g.places.get(f.fileId)?.real) && !isPoolPhysicalName(f.name) && (!g.places.get(f.fileId)?.settled || (poolEnabled() && dirOf(f.filePath) !== '')));
     files.push(...left);
     if (here.length) full.add(path); else empty.push(path);
   });
@@ -57,7 +58,7 @@ async function look(g: Gallery, root: string) {
 
 export async function flatStatus() {
   const { g, root } = need(), l = await look(g, root), s = await state();
-  const own = g.places.all().filter(p => !isPoolId(p.id) && !/^c\d+_/.test(p.id));
+  const own = g.places.all().filter(p => !isR2(p.real) && !isPoolId(p.id) && !/^c\d+_/.test(p.id));
   return {
     on: s.on, left: l.files.length, done: own.filter(p => p.settled).length,
     folders: (poolEnabled() && root ? [root,...l.folders] : l.folders).map(path => ({ path, files: l.files.filter(f => dirOf(f.filePath) === path).length })).sort((a, b) => a.path.localeCompare(b.path)),
@@ -191,7 +192,7 @@ export async function flatNightly(): Promise<string | undefined> {
   const { g, root } = need();
   const there = new Set((await each<IKFile>(g, { path: (poolEnabled() ? '' : root) || '/', type: 'file' })).map(f => f.fileId));
   let gone = 0;
-  for (const p of g.places.all().filter(p => p.settled && !isPoolId(p.id) && !/^c\d+_/.test(p.id) && !there.has(p.id)).slice(0, 40)) {
+  for (const p of g.places.all().filter(p => p.settled && !isR2(p.real) && !isPoolId(p.id) && !/^c\d+_/.test(p.id) && !there.has(p.id)).slice(0, 40)) {
     const d = await g.raw.getFileDetails(p.id).catch(e => { if (missing(e)) return null; throw e; }) as IKFile | null;
     if (d && !isTrashPath(d.filePath)) { if (d.filePath !== p.real) await g.places.stored(p.id, d.filePath, dirOf(d.filePath) === (poolEnabled() ? '' : root)); continue; }
     await g.places.drop(p.id);

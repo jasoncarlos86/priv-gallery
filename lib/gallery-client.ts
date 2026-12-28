@@ -1,6 +1,7 @@
 import { isPoolId, isPoolPhysicalName, parsePoolReal } from './pool-config';
 import { poolClient, poolDetails, deletePoolFile } from './pool-storage';
-import type { ImageKitClient, IKFile } from './imagekit';
+import { posterPath, type ImageKitClient, type IKFile } from './imagekit';
+import { bucketOf, copyName, isR2, lookUrl } from './r2';
 import { isConnectedPath } from './folder-names';
 import { Connected, LOOK_ONLY } from './connected';
 import { Places, TAKEN, baseOf, dirOf, placeData, tagged, virtualPath, type Place } from './places';
@@ -9,6 +10,7 @@ import { Places, TAKEN, baseOf, dirOf, placeData, tagged, virtualPath, type Plac
  * What the gallery uses as "ImageKit". It looks like the plain client, but:
  *  - boards come from the database (lib/places.ts), whatever folder a file is stored in;
  *  - friends' accounts (lib/connected.ts) are joined in, look-only.
+ *  - a file can be in Cloudflare R2 instead (lib/r2-store.ts); only its row says so.
  * Hidden places (trash, archive, thumbnails, inbox, members' uploads) are real folders and pass straight through.
  */
 
@@ -20,6 +22,8 @@ const SORT: Record<string, (a: IKFile, b: IKFile) => number> = {
   SIZE: (a, b) => (a.size ?? 0) - (b.size ?? 0)
 };
 const FRIEND = /^c\d+_/;
+/** Files that never move inside ImageKit: only their row changes, also for the trash and the inbox. */
+const managed = (p: Pick<Place, 'id' | 'real'>) => isPoolId(p.id) || isR2(p.real);
 const THUMB = '/ik-thumbnail.jpg';
 const LIST_TTL = 20_000, PAGE = 1000, MAX_PAGES = 20;
 const clean = (p: unknown) => { const t = String(p ?? '').trim().replace(/^\/+|\/+$/g, ''); return t ? `/${t}` : ''; };
@@ -84,7 +88,7 @@ export class Gallery {
     const path = clean(o.path);
     await this.places.sync();
     if (this.hidden(path)) {
-      const own = this.places.all().filter(p => isPoolId(p.id));
+      const own = this.places.all().filter(managed);
       const skip = Number(o.skip) || 0, limit = Number(o.limit) || PAGE;
       if (o.type === 'folder') {
         const raw = await this.raw.listFiles(o).catch(e => { if ((e as {status?:number}).status === 404) return []; throw e; }) as IKFile[];
@@ -150,11 +154,14 @@ export class Gallery {
 
   async getFileDetails(id: string): Promise<IKFile> {
     const began = Date.now();
+    if (!isPoolId(id)) await this.places.sync();
+    const inR2 = this.places.get(id);
+    if (inR2 && isR2(inR2.real)) return this.shown(inR2);
     if (isPoolId(id)) {
       await this.places.sync(0);
       const place = this.places.get(id);
       if (!place) throw Object.assign(new Error('File not found'), { status: 404 });
-      return this.shown(place, await poolDetails(place));
+      return this.shown(place, isR2(place.real) ? null : await poolDetails(place));
     }
     const d = ((await this.connected.details(id)) ?? await this.raw.getFileDetails(id)) as IKFile;
     if (isPoolPhysicalName(d?.name || '')) throw Object.assign(new Error('Unregistered storage file'), {status:404});
@@ -172,11 +179,26 @@ export class Gallery {
 
   url(o: UrlOptions): string {
     const asked = o.path ?? '', tail = asked.endsWith(THUMB) ? THUMB : '', path = tail ? asked.slice(0, -tail.length) : asked;
-    const real = this.places.at(path)?.real ?? this.loose.get(path)?.real;
+    const place = this.places.at(path);
+    if (place && isR2(place.real)) return this.r2Url(place, o, !!tail);
+    const real = place?.real ?? this.loose.get(path)?.real;
     const location = real && parsePoolReal(real) ? poolClient(real) : null;
     if (location) return location.client.url({...o,path:location.path + tail});
     const u = real ? { ...o, path: real + tail } : o;
     return this.connected.url(u) ?? this.raw.url(u);
+  }
+
+  /** R2 can't resize or blur, so the closest copy we made is used. Never the clear picture where a blurred one was asked for. */
+  private r2Url(p: Place, o: UrlOptions, frame: boolean): string {
+    if (frame) return this.url({ ...o, path: posterPath(virtualPath(p)) });
+    let at: ReturnType<typeof bucketOf>;
+    try { at = bucketOf(p.real); } catch { return ''; } // R2 was switched off: this file can't be shown, the rest still can
+    const { b, name } = at, tr = Object.assign({}, ...(o.transformation ?? [])) as Record<string, string>;
+    const link = (n: string) => lookUrl(b, n, o.expireSeconds ?? 3600);
+    if (tr.blur) return p.data.copies ? link(copyName(name, 'blur')) : '';
+    if (!p.data.copies || tr.original || !Object.keys(tr).length) return link(name);
+    if (Number(tr.width) <= 700) return link(copyName(name, 'thumb'));
+    return link(p.data.mime === 'image/gif' ? name : copyName(name, 'view'));
   }
 
   /* ---------------- changing files ---------------- */
@@ -195,7 +217,7 @@ export class Gallery {
     if (isConnectedPath(to)) throw new Error(LOOK_ONLY);
     await this.places.sync(0);
     const pooled = this.places.at(from);
-    if (pooled && isPoolId(pooled.id)) {
+    if (pooled && managed(pooled)) {
       await this.places.put({...pooled,folder:to});
       this.forget();
       return {};
@@ -251,7 +273,7 @@ export class Gallery {
     const path = clean(o.filePath);
     await this.places.sync(0);
     const pooled = this.places.at(path);
-    if (pooled && isPoolId(pooled.id)) { await this.places.put({...pooled,name:o.newFileName}); return {}; }
+    if (pooled && managed(pooled)) { await this.places.put({...pooled,name:o.newFileName}); return {}; }
     if (this.hidden(path)) return this.raw.renameFile(o);
     const f = await this.find(path), next = `${dirOf(path)}/${o.newFileName}`;
     if (f && 'id' in f) { await this.places.put({ ...f, name: o.newFileName }); return {}; }
@@ -265,7 +287,10 @@ export class Gallery {
 
   async createFolder(o: { folderName: string; parentFolderPath: string }): Promise<unknown> {
     const path = `${clean(o.parentFolderPath)}/${o.folderName}`;
-    if (this.hidden(path)) return this.raw.createFolder(o);
+    if (this.hidden(path)) {
+      const p = this.places.get(o.folderName);
+      return p && isR2(p.real) ? {} : this.raw.createFolder(o); // a file in R2 needs no folder in ImageKit's trash
+    }
     if (isConnectedPath(path)) throw new Error(LOOK_ONLY);
     if (!process.env.DATABASE_URL) return this.raw.createFolder(o);
     await this.places.addFolder(path);
@@ -276,10 +301,10 @@ export class Gallery {
     const path = clean(folderPath);
     if (this.hidden(path)) {
       await this.places.sync(0);
-      const pooled = this.places.all().filter(p => isPoolId(p.id) && (p.folder === path || p.folder.startsWith(path+'/')));
+      const pooled = this.places.all().filter(p => managed(p) && (p.folder === path || p.folder.startsWith(path+'/')));
       if (pooled.length) {
         // Only the existing trash purge calls this for a per-file directory. Never recursively delete pooled boards.
-        if (!/^\/_trash\/p\d+_[\w-]+$/.test(path) || pooled.length !== 1 || pooled[0].folder !== path || path !== '/_trash/'+pooled[0].id) throw new Error('Delete pooled files individually');
+        if (!/^\/_trash\/[\w-]+$/.test(path) || pooled.length !== 1 || pooled[0].folder !== path || path !== '/_trash/'+pooled[0].id) throw new Error('Delete pooled files individually');
         return this.deleteFile(pooled[0].id);
       }
       return this.raw.deleteFolder(folderPath);
@@ -296,11 +321,12 @@ export class Gallery {
   }
   async deleteFile(id: string): Promise<unknown> {
     if (FRIEND.test(id)) throw new Error(LOOK_ONLY);
-    if (isPoolId(id)) {
-      await this.places.sync(0);
-      const p = this.places.get(id);
+    await this.places.sync(0);
+    const p = this.places.get(id);
+    if (isPoolId(id) || (p && isR2(p.real))) {
       if (!p) throw Object.assign(new Error('File not found'),{status:404});
-      await deletePoolFile(p);
+      if (isR2(p.real)) await (await import('./r2-store')).deleteR2(p);
+      else await deletePoolFile(p);
       await this.places.drop(id);
       this.forget();
       return {};

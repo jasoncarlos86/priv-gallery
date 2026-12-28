@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Search, ChevronRight } from 'lucide-react';
 import FlatPanel from '../_lib/flat-panel';
+import R2Panel from '../_lib/r2-panel';
 import FoldersPanel from '../_lib/folders-panel';
 import PostersPanel from '../_lib/posters-panel';
 import FileLocksPanel from '../_lib/filelocks-panel';
@@ -44,6 +45,7 @@ const GROUPS: Group[] = [
     { key: 'shares', label: 'Shared links', render: () => <SharesPanel /> }
   ] },
   { key: 'cleanup', label: 'Storage & recovery', sections: [
+    { key: 'r2', label: 'Cloudflare R2', render: () => <R2Panel /> },
     { key: 'trash', label: 'Trash', render: () => <TrashPanel /> },
     { key: 'archive', label: 'Archive', render: () => <ArchivePanel /> },
     { key: 'autoclean', label: 'Auto-clean', render: () => <AutoCleanPanel /> },

@@ -33,6 +33,12 @@ The admin uploads and organises media; invited users browse only what they're al
 - Boards, their locks and who may see them live in the database. In ImageKit all files sit at the top level, apart from hidden folders for trash, archive, thumbnails, inbox and members' uploads
 - Settings, Empty ImageKit folders brings existing files out of their folders. New uploads follow every night
 
+**Cloudflare R2 (optional second storage)**
+- Files go to ImageKit first. R2 takes over by itself when ImageKit is full, turns a file down, or the file is too big for it (videos and audio up to 2 GB, pictures up to 60 MB). Nobody sees a difference
+- The bucket stays private; every file opens through a signed link that runs out. For pictures in R2 the gallery makes its own small, large and blurred copies
+- Settings, Cloudflare R2: how full both are, a connection check, "Always R2", and moving existing files over. At 80% full, the biggest ImageKit files move by themselves at night
+- Setup: make a private bucket and an R2 API token with Object Read & Write for it, set the four variables, add the CORS rule shown in Settings, then press Check the connection
+
 **Friends' accounts**
 - A friend's own ImageKit account can appear as a folder called `@name`, set with numbered environment variables; nothing is copied
 - Nothing in a friend's account is ever changed; putting their file on another board only writes to the database. Private files and folders starting with `_` stay out
@@ -75,6 +81,8 @@ Copy `.env.example` to `.env.local` for local work, and add the same values in V
 | `DATABASE_URL` | yes | Neon connection string |
 | `IMAGEKIT_NAME_2`, `IMAGEKIT_URL_ENDPOINT_2`, `IMAGEKIT_PRIVATE_KEY_2` | no | A friend's own ImageKit account, shown as `@name`. Next friends: `_3` to `_50`. Keep each friend's number |
 | `IMAGEKIT_FOLDER_2` | no | Show only this folder of that account |
+| `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | no | Cloudflare R2. All four, or none |
+| `R2_LIMIT_GB`, `IMAGEKIT_LIMIT_GB` | no | How much each may hold: 10 and 3 unless set. Change the second when you upgrade ImageKit |
 | `SESSION_SECRET` | yes | Long random string for signing sessions |
 | `USERS` | yes | Admin account(s): `username:salt:hash`, separated by `;` |
 | `CRON_SECRET` | yes | Protects the nightly auto-clean endpoint |
