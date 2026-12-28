@@ -19,6 +19,9 @@
 .t-marks { position: absolute; z-index: 2; top: 12px; left: 12px; display: flex; gap: 5px; pointer-events: none; }
 .t-mark { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 9px; border-radius: 999px; background: rgb(255 255 255 / .93); color: #14181d; font-weight: 700; font-size: 13px; }
 .t-mark.new { background: #0b6a74; color: #fff; }
+.t-mark.dup, .tile-dup { background: #f7c948; color: #2b2000; }
+.tile-dup { position: absolute; z-index: 3; left: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 14px; border: 0; border-radius: 999px; font-weight: 700; font-size: 14px; }
+.tile-dup:hover { background: #ffd861; }
 .t-mark.gold { color: #7f5300; }
 .tile-info { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: grid; padding: 44px 104px 14px 15px; pointer-events: none; color: #fff; text-align: left; background: linear-gradient(transparent, rgb(12 8 9 / .72)); }
 .tile-info strong { font-size: 15px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

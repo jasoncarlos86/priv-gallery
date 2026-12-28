@@ -1,14 +1,14 @@
 'use client';
 
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Heart, Play, Music, Layers, Lock, MoreHorizontal, FolderPlus, Images, EyeOff, Flag, Check } from 'lucide-react';
+import { Heart, Play, Music, Layers, Lock, MoreHorizontal, FolderPlus, Images, EyeOff, Flag, Check, Copy } from 'lucide-react';
 import Thumb from './Thumb';
 import { fmtSize, prettyName, type Item } from './types';
 import './tile.css';
 
 export type TileMenu = { onSaveTo?: () => void; onSimilar?: () => void; onHide?: () => void; onReport?: () => void };
 
-export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, saved, onActivate, onFav, onSave, menu }: {
+export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, saved, onActivate, onFav, onSave, menu, dup }: {
   it: Item;
   ratio?: number;
   selecting: boolean;
@@ -23,6 +23,8 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
   /** One press: onto the board used last. */
   onSave?: () => void;
   menu?: TileMenu;
+  /** Inbox: the gallery seems to have this one already. */
+  dup?: { exact: boolean; onOpen: () => void };
 }) {
   // the aspect ratio is per tile, so it stays inline
   const style = ratio !== undefined ? { aspectRatio: `1 / ${ratio}` } : undefined;
@@ -50,9 +52,11 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
         {it.media === 'video' && <span className="t-mark"><Play size={12} fill="currentColor" /></span>}
         {it.media === 'audio' && <span className="t-mark"><Music size={12} /></span>}
         {!!it.versions && it.versions > 1 && <span className="t-mark"><Layers size={12} /> {it.versions}</span>}
+        {selecting && dup && <span className="t-mark dup"><Copy size={12} /> {dup.exact ? 'Exact copy' : 'Duplicate?'}</span>}
         {it.lockMark && (it.hideMark ? <span className="t-mark gold" title="Hidden from others"><EyeOff size={12} /> Hidden</span> : <span className="t-mark gold" title="Locked for others"><Lock size={12} /></span>)}
       </span>
 
+      {!selecting && dup && <button type="button" className="tile-dup" onClick={dup.onOpen}><Copy size={15} /> {dup.exact ? 'Exact copy' : 'Duplicate?'}</button>}
       {!selecting && (
         <>
           {onSave && <button type="button" className={`tile-save${saved ? ' done' : ''}`} onClick={onSave}>{saved ? <><Check size={17} /> Saved</> : 'Save'}</button>}

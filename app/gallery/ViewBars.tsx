@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  Bookmark, Check, FolderInput, Heart, Images, Inbox, Lock, LockOpen, Pencil, Sparkles, Trash2
+  Bookmark, Check, Copy, FolderInput, Heart, Images, Inbox, Lock, LockOpen, Pencil, ScanSearch, Sparkles, Trash2
 } from 'lucide-react';
 import type { Collection } from './types';
 import './viewbars.css';
@@ -27,6 +27,8 @@ export default function ViewBars(p: {
   onClearSelect: () => void;
   onFile: () => void;
   onDiscard: () => void;
+  /** Looking for files the gallery already has: runs only when the button is pressed. */
+  dupes: { found: number; unchecked: number; running: boolean; text: string; onCheck: () => void; onStop: () => void; onReview: () => void };
   onDoneSelect: () => void;
   isLockedView: boolean;
   lockedGroup: string;
@@ -68,8 +70,12 @@ export default function ViewBars(p: {
       {p.isInbox && (
         <div className={`newbar inboxbar${p.selecting ? ' on' : ''}`}>
           <span className="nb-title"><Inbox size={15} /> Inbox</span>
-          {p.selecting ? <b className="nb-count" aria-live="polite">{p.selectedCount} selected</b> : <span className="muted">Only you see these. Select files or a whole set, then file them into a board.</span>}
+          {p.selecting ? <b className="nb-count" aria-live="polite">{p.selectedCount} selected</b> : <span className="muted" role="status">{p.dupes.text || 'Only you see these. Select files or a whole set, then file them into a board.'}</span>}
           <span className="push" />
+          {!p.selecting && !p.dupes.running && p.dupes.found > 0 && <button className="btn btn-dup btn-ic" onClick={p.dupes.onReview}><Copy size={16} /> {p.dupes.found} {p.dupes.found === 1 ? 'duplicate' : 'duplicates'} to decide</button>}
+          {!p.selecting && (p.dupes.running
+            ? <button className="btn" onClick={p.dupes.onStop}>Stop checking</button>
+            : p.dupes.unchecked > 0 && <button className="btn btn-ic" onClick={p.dupes.onCheck} title="Compare what came in with everything in the gallery. Each file is read only once"><ScanSearch size={16} /> Check {p.dupes.unchecked} for duplicates</button>)}
           {!p.selecting && <button className="btn" onClick={p.onStartSelect} disabled={!p.itemsCount}>Select</button>}
           {p.selecting && (
             <>

@@ -2,12 +2,13 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { isUnder } from '@/lib/access-policy';
 import { getViewer } from '@/lib/users';
-import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isInboxPath, dim, errMsg, INBOX, type IKFile, originalUrl } from '@/lib/imagekit';
+import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isInboxPath, dim, errMsg, type IKFile, originalUrl } from '@/lib/imagekit';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
 import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
 import { announce } from '@/lib/arrivals';
-import { recordFiles, recordFolder, recentMissing } from '@/lib/recent';
+import { recordFiles, recordFolder } from '@/lib/recent';
+import { carryOver, forgetChecks, inboxFiles } from '@/lib/inbox-dupes';
 import { invalidateCounts } from '@/lib/counts';
 import { pool } from '@/lib/walk';
 import { logEvent } from '@/lib/log';
@@ -22,20 +23,7 @@ const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-type IK = NonNullable<ReturnType<typeof ikClient>>;
 type Row = { file_id: string; note: string | null; batch: string | null; batch_label: string | null; prompt: string | null };
-
-async function inboxFiles(ik: IK): Promise<IKFile[]> {
-  const out: IKFile[] = [];
-  for (let skip = 0; skip < 5000; skip += 1000) {
-    const batch = ((await ik.listFiles({ path: INBOX, type: 'file', sort: 'DESC_CREATED', skip, limit: 1000 } as never)
-      ) as unknown as IKFile[]).filter(f => f.type !== 'folder');
-    out.push(...batch);
-    if (batch.length < 1000) break;
-  }
-  const fresh = await recentMissing(ik, INBOX, new Set(out.map(f => f.fileId))).catch(() => []);
-  return [...fresh, ...out];
-}
 
 async function rowsFor(ids: string[]): Promise<Map<string, Row>> {
   if (!process.env.DATABASE_URL || !ids.length) return new Map();
@@ -162,6 +150,7 @@ export async function POST(req: NextRequest) {
       if (process.env.DATABASE_URL && discardedIds.length) {
         await ensureInboxTable();
         await q`DELETE FROM inbox_items WHERE file_id = ANY(${discardedIds}::text[])`;
+        await forgetChecks(discardedIds).catch(() => {});
       }
       await invalidateCounts();
       await logEvent({ actor: v.username, action: 'inbox_discard', target: `${discardedIds.length} files`, ip });
@@ -273,6 +262,7 @@ export async function POST(req: NextRequest) {
         await recordFiles(ik, movedIds).catch(() => {});
       }
 
+      await carryOver(moved);
       await announce(moved.map(m => ({ id: m.id, path: m.path, media: m.media as 'image' | 'video' | 'audio' | 'other' })));
       await invalidateCounts();
       const changed = moved.filter(m => m.id !== m.was).length;

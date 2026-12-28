@@ -30,6 +30,8 @@ import { BulkTagSheet, loadAllTags } from './TagSheets';
 import { LockFilesSheet, UnlockFileSheet } from './FileLockSheets';
 import { GroupSheet } from './GroupSheets';
 import { FileInboxSheet } from './InboxSheets';
+import DupReview from './DupReview';
+import { useInboxDupes } from './hooks/useInboxDupes';
 import Account from './Account';
 import GalleryHeader from './GalleryHeader';
 import ViewBars from './ViewBars';
@@ -900,6 +902,11 @@ export default function GalleryPage() {
     window.location.href = '/login';
   }
 
+  const dupes = useInboxDupes(isInbox && owner && viewAs === null, counts.inboxCount);
+  const [dupAt, setDupAt] = useState<string | null>(null);   // the review is open, starting at this file ('' = the first)
+  /** The review deleted these from the inbox. */
+  const discarded = (ids: string[]) => { const gone = new Set(ids); dropItems(gone); counts.setInboxCount(c => Math.max(0, c - gone.size)); };
+
   // Reconcile new inbox contents in place; defer while a viewer, selection or paging is active.
   const inboxSeen = useRef<number|null>(null);
   const inboxSyncing=useRef(false);
@@ -1002,6 +1009,7 @@ export default function GalleryPage() {
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
       onSave={canBoard ? () => void quickSave(it) : undefined}
+      dup={isInbox && dupes.byId.has(it.id) ? { exact: dupes.byId.get(it.id)!.kind === 'exact', onOpen: () => setDupAt(it.id) } : undefined}
       menu={isInbox ? undefined : {
         onSaveTo: () => setSaveFor(it),
         onSimilar: it.media === 'image' || it.media === 'video' ? () => followFrom(i) : undefined,
@@ -1113,6 +1121,7 @@ export default function GalleryPage() {
         onClearSelect={() => { setSelected(new Set()); setGrow(''); }}
         onFile={() => setFileFor([...selected])}
         onDiscard={() => void discardSelected()}
+        dupes={{ ...dupes, found: dupes.list.length, onCheck: () => void dupes.check(), onStop: dupes.stop, onReview: () => setDupAt('') }}
         onDoneSelect={exitSelect}
         isLockedView={isLockedView}
         lockedGroup={lockedGroup}
@@ -1275,14 +1284,21 @@ export default function GalleryPage() {
         />
       )}
 
+      {dupAt !== null && (
+        <DupReview list={dupes.list} start={dupAt} onClose={() => setDupAt(null)}
+          onDecided={(ids, deleted) => { dupes.drop(ids); if (deleted) discarded(ids); }} />
+      )}
+
       {fileFor && (
         <FileInboxSheet
           ids={fileFor}
+          duplicates={new Set(dupes.byId.keys())}
           folders={folders}
           onClose={() => setFileFor(null)}
-          onDone={(n, to, grouped) => {
+          onDone={(n, to, grouped, ids) => {
             setFileFor(null);
-            dropItems(new Set(fileFor));
+            dropItems(new Set(ids));
+            dupes.drop(ids);
             exitSelect();
             counts.setInboxCount(c => Math.max(0, c - n));
             setToast(`Filed ${n} into ${to.split('/').pop() || 'the board'}${grouped ? ` · ${grouped} in groups` : ''}`);

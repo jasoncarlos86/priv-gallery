@@ -189,7 +189,7 @@ async function readRange(url: string, start: number, len: number): Promise<Buffe
 }
 
 /** Exact-copy fingerprint of a video: its size plus its first and last 64 KB. */
-async function videoSum(ik: ImageKit, path: string, size: number): Promise<string> {
+export async function videoSum(ik: ImageKit, path: string, size: number): Promise<string> {
   const url = signedUrl(ik, path);
   const n = Math.min(size, VIDEO_CHUNK);
   const head = await readRange(url, 0, n);
@@ -206,7 +206,7 @@ function summarize(reasons: Map<string, number>): string {
     .join('; ');
 }
 
-async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: number) {
+async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: number, remember = true) {
   const all = [...live.values()];
   const imageIds = all.filter(f => f.media === 'image').map(f => f.id);
   const videoIds = all.filter(f => f.media === 'video').map(f => f.id);
@@ -283,7 +283,7 @@ async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: numb
       failed++;
       const why = `${f.media}: ${errMsg(e).slice(0, 70)}`;
       reasons.set(why, (reasons.get(why) ?? 0) + 1);
-      await q`
+      if (remember) await q`
         INSERT INTO hash_failures (file_id, media, tries, last_error)
         VALUES (${f.id}, ${f.media}, 1, ${errMsg(e).slice(0, 300)})
         ON CONFLICT (file_id) DO UPDATE
@@ -298,6 +298,18 @@ async function hashMissing(ik: ImageKit, live: Map<string, Live>, deadline: numb
     skipped: gaveUp.size,
     why: summarize(reasons)
   };
+}
+
+/**
+ * Read whatever in the library has no fingerprint yet, for a while. Used by the inbox check, which has nothing to compare with otherwise.
+ * A failure here isn't counted against the file: only the nightly run decides to give up on one.
+ */
+export async function fingerprintLibrary(ik: ImageKit, ms: number) {
+  await ensureAutoCleanTables();
+  const deadline = Date.now() + ms;
+  const { live, complete } = await listLive(ik, deadline);
+  const r = await hashMissing(ik, live, deadline, false);
+  return { total: live.size, hashed: r.hashed, failed: r.failed, left: r.remaining, complete, why: r.why };
 }
 
 /* ---------- 3. decide ---------- */

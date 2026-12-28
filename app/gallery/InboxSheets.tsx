@@ -8,7 +8,7 @@ import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import { GroupPicker } from './GroupSheets';
 import type { Folder } from './types';
 
-type Moved = { id: string; path: string; media: string; src: string };
+type Moved = { id: string; was?: string; path: string; media: string; src: string };
 
 /** A picture from a (CORS-enabled) address as a Blob, through a canvas. */
 function imageBlob(url: string): Promise<Blob> {
@@ -30,12 +30,17 @@ function imageBlob(url: string): Promise<Blob> {
 }
 
 /** Inbox → a folder (and groups): renamed camera-style, thumbnails made, prepared for Similar & tags. */
-export function FileInboxSheet({ ids, folders, onClose, onDone }: {
+export function FileInboxSheet({ ids: picked, duplicates, folders, onClose, onDone }: {
   ids: string[];
+  /** Which of all inbox files still wait for a decision as a duplicate. */
+  duplicates: Set<string>;
   folders: Folder[];
   onClose: () => void;
-  onDone: (n: number, folder: string, grouped: number) => void;
+  onDone: (n: number, folder: string, grouped: number, ids: string[]) => void;
 }) {
+  const twins = picked.filter(id => duplicates.has(id)).length;
+  const [without, setWithout] = useState(twins > 0 && twins < picked.length);
+  const ids = without ? picked.filter(id => !duplicates.has(id)) : picked;
   const writable = folders.filter(f => isValidFolderPath(f.path));
   const [target, setTarget] = useState(writable[0]?.path ?? '__new');
   const [newName, setNewName] = useState('');
@@ -99,7 +104,7 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
       if (toIndex.length) await indexNew(toIndex, setMsg).catch(() => {});
 
       if (d.failed?.length && !moved.length) throw new Error(d.failed[0].error);
-      onDone(moved.length, d.folder || '', d.grouped ?? 0);
+      onDone(moved.length, d.folder || '', d.grouped ?? 0, moved.map(m => m.was ?? m.id));
     } catch (x) {
       setErr((x as Error).message);
       setBusy(false);
@@ -111,6 +116,13 @@ export function FileInboxSheet({ ids, folders, onClose, onDone }: {
     <div className="gm" onClick={() => { if (!busy) onClose(); }}>
       <div className="gm-sheet" onClick={e => e.stopPropagation()}>
         <h3 className="sheet-title"><Inbox size={18} /> File {ids.length} {ids.length === 1 ? 'file' : 'files'}</h3>
+
+        {twins > 0 && (
+          <label className="check-row dup-row">
+            <input type="checkbox" checked={without} onChange={e => setWithout(e.target.checked)} disabled={busy || twins === picked.length} />
+            <span><b>Leave out {twins} {twins === 1 ? 'duplicate' : 'duplicates'}</b><br /><span className="muted">{twins === picked.length ? 'Everything you picked seems to be in the gallery already.' : 'They stay in the inbox until you decide about them.'}</span></span>
+          </label>
+        )}
 
         <div className="field">
           <label>Into board</label>
