@@ -5,6 +5,7 @@ import { getViewer } from '@/lib/users';
 import { ikClient, ikx, cleanPath, folderOf, mediaOf, posterPath, isTrashPath, errMsg, type IKFile } from '@/lib/imagekit';
 import { hashCode } from '@/lib/locks';
 import { ensureFileLockTables } from '@/lib/filelocks';
+import { ensureInboxTable } from '@/lib/inbox';
 import { ensureEngageTables, folderLabel } from '@/lib/engage';
 import { allFolders, pool } from '@/lib/walk';
 import { allFiles, toItem } from '@/lib/library';
@@ -58,15 +59,18 @@ export async function GET(req: NextRequest) {
 
     /* how many files are locked — for the admin's chip */
     if (sp.get('count') === '1') {
-      const [c] = await q<{ n: number }>`SELECT count(*)::int AS n FROM file_locks`;
+      // files still in the inbox aren't in the list of locked files, so they don't count here
+      await ensureInboxTable();
+      const [c] = await q<{ n: number }>`SELECT count(*)::int AS n FROM file_locks f WHERE NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.file_id = f.file_id)`;
       return NextResponse.json({ total: c?.n ?? 0 }, noStore);
     }
 
     /* just the groups, for the dropdown in the gallery */
     if (sp.get('groups') === '1') {
+      await ensureInboxTable();
       const gs = await q<{ id: string; name: string; n: number }>`
         SELECT g.id::text AS id, g.name, count(fl.file_id)::int AS n
-          FROM lock_groups g LEFT JOIN file_locks fl ON fl.group_id = g.id
+          FROM lock_groups g LEFT JOIN file_locks fl ON fl.group_id = g.id AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.file_id = fl.file_id)
          GROUP BY g.id ORDER BY g.is_default DESC, g.created_at DESC`;
       return NextResponse.json({ groups: gs }, noStore);
     }
@@ -246,10 +250,11 @@ export async function POST(req: NextRequest) {
 
     /* unlock every file with one code — or every locked file */
     if (op === 'unlock_group') {
+      await ensureInboxTable(); // what waits in the inbox keeps its lock: it isn't in the list this button belongs to
       const gone = groupId === 'all'
-        ? await q`DELETE FROM file_locks RETURNING 1`
+        ? await q`DELETE FROM file_locks f WHERE NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.file_id = f.file_id) RETURNING 1`
         : /^\d+$/.test(groupId)
-          ? await q`DELETE FROM file_locks WHERE group_id = ${groupId}::bigint RETURNING 1`
+          ? await q`DELETE FROM file_locks f WHERE group_id = ${groupId}::bigint AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.file_id = f.file_id) RETURNING 1`
           : null;
       if (!gone) return fail('Bad group');
       await logEvent({ actor: v.username, action: 'file_unlock', target: `${gone.length} file${gone.length === 1 ? '' : 's'}`, ip });

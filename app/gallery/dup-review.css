@@ -18,3 +18,7 @@
   .dup-two a { height: 38dvh; }
   .dup-sheet .gm-acts .btn { flex: 1 1 40%; }
 }
+
+/* Filing: what is locked stays locked */
+.lock-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 14px; }
+.lock-note span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }

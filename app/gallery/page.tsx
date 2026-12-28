@@ -711,8 +711,16 @@ export default function GalleryPage() {
     loadTags();
   }
 
+  /** In the inbox the selection stays, so the next press can file the same files. */
+  const markLocks = (ids: string[], hidden: boolean | null) => {
+    const hit = new Set(ids);
+    dropFromFeed(new Set()); // a refresh that is on its way still has the old marks
+    setItems(prev => prev.map(i => (hit.has(i.id) ? { ...i, lockMark: hidden !== null, hideMark: hidden === true } : i)));
+  };
+  const lockMarks = useMemo(() => new Map(isInbox ? items.filter(i => i.lockMark).map(i => [i.id, !!i.hideMark]) : []), [items, isInbox]);
+
   async function unlockSelected() {
-    const ids = [...selected];
+    const ids = [...selected].filter(id => !isInbox || lockMarks.has(id)).slice(0, 500);
     if (!ids.length) return;
     const r = await fetch('/api/admin/filelocks', {
       method: 'POST',
@@ -721,6 +729,7 @@ export default function GalleryPage() {
     });
     const d = (await r.json().catch(() => ({}))) as { unlocked?: number; error?: string };
     if (!r.ok) { setToast(d.error || 'Could not unlock'); return; }
+    if (isInbox) { markLocks(ids, null); setToast(`Unlocked ${d.unlocked ?? 0}`); return; }
     exitSelect();
     setToast(d.unlocked ? `Unlocked ${d.unlocked}` : 'None of those were locked');
     refreshInPlace();
@@ -1121,6 +1130,9 @@ export default function GalleryPage() {
         onClearSelect={() => { setSelected(new Set()); setGrow(''); }}
         onFile={() => setFileFor([...selected])}
         onDiscard={() => void discardSelected()}
+        onLock={() => setLockFor([...selected])}
+        onUnlock={() => void unlockSelected()}
+        selectedLocked={[...selected].filter(id => lockMarks.has(id)).length}
         dupes={{ ...dupes, found: dupes.list.length, onCheck: () => void dupes.check(), onStop: dupes.stop, onReview: () => setDupAt('') }}
         onDoneSelect={exitSelect}
         isLockedView={isLockedView}
@@ -1252,10 +1264,12 @@ export default function GalleryPage() {
       {lockFor && (
         <LockFilesSheet
           ids={lockFor}
+          inbox={isInbox}
           onClose={() => setLockFor(null)}
           onDone={hidden => {
             const n = lockFor.length;
             setLockFor(null);
+            if (isInbox) { markLocks(lockFor, hidden); setToast(`${hidden ? 'Hidden' : 'Locked'} ${n}. Now file them into any board`); return; }
             exitSelect();
             setToast(hidden ? `Hidden ${n}. Press Preview to check` : `Locked ${n}. Press Preview to check`);
             refreshInPlace();
@@ -1292,6 +1306,7 @@ export default function GalleryPage() {
       {fileFor && (
         <FileInboxSheet
           ids={fileFor}
+          locks={lockMarks}
           duplicates={new Set(dupes.byId.keys())}
           folders={folders}
           onClose={() => setFileFor(null)}

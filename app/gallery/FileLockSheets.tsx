@@ -9,10 +9,12 @@ type Group = { id: string; name: string; hides: boolean; admitted: string[]; isD
 const randomCode = () => Math.random().toString(36).slice(2, 8);
 
 /** Admin: lock the selected files — default code, an existing code, or a new one — and pick who's let in. */
-export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
+export function LockFilesSheet({ ids, fileGroup, inbox, onClose, onDone }: {
   ids: string[];
   /** Lock a whole folder group instead of single files. */
   fileGroup?: { id: string; name: string };
+  /** They wait in the inbox: the lock goes with them to whatever board they're filed into. */
+  inbox?: boolean;
   onClose: () => void;
   onDone: (hidden: boolean) => void;
 }) {
@@ -59,19 +61,24 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
     if (needsCode && code.trim().length < 4) return setErr('Use a code of 4 or more characters');
     setBusy(true); setErr('');
     try {
-      const r = await fetch('/api/admin/filelocks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          op: 'lock', ids, fileGroupId: fileGroup?.id,
-          group: hide ? 'hide' : mode === 'existing' ? existing : mode,
-          code: needsCode ? code.trim() : undefined,
-          name: !hide && mode === 'new' ? name : undefined,
-          users: [...picked]
-        })
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error((d as { error?: string }).error || 'Could not lock');
+      // a very big set goes in parts; the later parts use the lock the first one made
+      let made = '';
+      for (let at = 0; at === 0 || at < ids.length; at += 500) {
+        const r = await fetch('/api/admin/filelocks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            op: 'lock', ids: ids.slice(at, at + 500), fileGroupId: fileGroup?.id,
+            group: hide ? 'hide' : made || (mode === 'existing' ? existing : mode),
+            code: needsCode && !made ? code.trim() : undefined,
+            name: !hide && mode === 'new' ? name : undefined,
+            users: [...picked]
+          })
+        });
+        const d = (await r.json().catch(() => ({}))) as { error?: string; groupId?: string };
+        if (!r.ok) throw new Error(d.error || 'Could not lock');
+        made = d.groupId || '';
+      }
       onDone(hide);
     } catch (x) {
       setErr((x as Error).message);
@@ -90,8 +97,9 @@ export function LockFilesSheet({ ids, fileGroup, onClose, onDone }: {
           <button type="button" role="radio" aria-checked={hide} disabled={busy} onClick={() => choose(true)}><EyeOff size={20} /><b>Lock and hide</b><small>Others can’t tell that it is there</small></button>
         </div>
         <p className="muted" style={{ margin: '0 0 12px' }}>
-          {hide ? 'No blur, no lock and no code: it is left out of boards, search, tags and counts. You still see it, marked “Hidden”.' : fileGroup
+          {hide ? inbox ? 'Nobody but you sees the inbox. On the board you file them into, others won’t see them at all, and no notice is sent about them.' : 'No blur, no lock and no code: it is left out of boards, search, tags and counts. You still see it, marked “Hidden”.' : fileGroup
             ? 'Every file in this group — and any you add to it later — is locked. They stay where they are; others see one blurred row and need the code.'
+            : inbox ? 'Nobody but you sees the inbox. The lock goes with them: on the board you file them into, others see a blurred picture and need the code.'
             : 'They stay where they are. Everyone else sees them heavily blurred with a lock, and needs the code to open them.'}
         </p>
 

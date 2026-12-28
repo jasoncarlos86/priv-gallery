@@ -2,10 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { q } from '@/lib/db';
 import { isUnder } from '@/lib/access-policy';
 import { getViewer } from '@/lib/users';
-import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, isTrashPath, isInboxPath, dim, errMsg, type IKFile, originalUrl } from '@/lib/imagekit';
+import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, INBOX, isTrashPath, isInboxPath, dim, errMsg, type IKFile, originalUrl } from '@/lib/imagekit';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
 import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
+import { forgetLocks, lockShaper, moveLock, ownLocks } from '@/lib/filelocks';
 import { announce } from '@/lib/arrivals';
 import { recordFiles, recordFolder } from '@/lib/recent';
 import { carryOver, forgetChecks, inboxFiles } from '@/lib/inbox-dupes';
@@ -82,11 +83,12 @@ export async function GET(req: NextRequest) {
     const first = new Map<string, number>();
     files.forEach((f, i) => { const s = setOf(f); if (s && !first.has(s)) first.set(s, i); });
     const page = files.map((f, i) => ({ f, i, at: first.get(setOf(f)) ?? i })).sort((a, b) => a.at - b.at || a.i - b.i).slice(skip, skip + limit).map(x => x.f);
+    const mark = await lockShaper(ik, v);
     const items = page.map(f => {
       const media = mediaOf(f);
       const u = urlsFor(ik, f.filePath, media);
       const r = info.get(f.fileId);
-      return {
+      return mark({
         id: f.fileId, name: f.name, media, size: f.size ?? null, created: f.createdAt ?? null,
         width: dim(f.width), height: dim(f.height), versions: null,
         thumb: u.thumb, view: u.view, original: u.original,
@@ -94,7 +96,7 @@ export async function GET(req: NextRequest) {
         // one heading per Grok send, named the way it was sent
         ...(r?.batch ? { groupId: `inbox:${r.batch}:${r.batch_label || ''}`, group: r.batch_label || 'Grok post' }
           : r?.note ? { reason: r.note } : {})
-      };
+      }, f.filePath);
     });
     return NextResponse.json({ items, nextSkip: skip + limit < files.length ? skip + limit : null }, noStore);
   } catch (e) {
@@ -151,6 +153,7 @@ export async function POST(req: NextRequest) {
         await ensureInboxTable();
         await q`DELETE FROM inbox_items WHERE file_id = ANY(${discardedIds}::text[])`;
         await forgetChecks(discardedIds).catch(() => {});
+        await forgetLocks(discardedIds).catch(() => {});
       }
       await invalidateCounts();
       await logEvent({ actor: v.username, action: 'inbox_discard', target: `${discardedIds.length} files`, ip });
@@ -182,21 +185,23 @@ export async function POST(req: NextRequest) {
 
       // read the Grok details before the inbox rows go
       const info = await rowsFor(ids);
+      // locked here means locked there: if this can't be read, nothing leaves the inbox
+      const locked = await ownLocks(ids);
 
       /** After a move, make sure we know the file by its current id (ask ImageKit, by its new path). */
-      const idAt = async (oldId: string, path: string): Promise<string> => {
+      const idAt = async (oldId: string, path: string): Promise<{ id: string; sure: boolean }> => {
         const d = (await x.getFileDetails(oldId).catch(() => null)) as IKFile | null;
-        if (d?.filePath === path) return oldId;
+        if (d?.filePath === path) return { id: oldId, sure: true };
         const name = path.split('/').pop() as string;
         const dir = path.slice(0, -(name.length + 1)) || '/';
         for (let a = 0; a < 4; a++) {
           const hits = (await ik.listFiles({ path: dir, type: 'file', searchQuery: `name = "${name}"`, limit: 5 } as never)
             .catch(() => [])) as unknown as IKFile[];
           const h = hits.find(f => f.filePath === path);
-          if (h) return h.fileId;
+          if (h) return { id: h.fileId, sure: true };
           await sleep(700);
         }
-        return oldId;
+        return { id: oldId, sure: !!d };
       };
 
       const moved: { id: string; was: string; path: string; media: string; src: string }[] = [];
@@ -217,7 +222,18 @@ export async function POST(req: NextRequest) {
               } catch { /* name taken — try the next number */ }
             }
           }
-          const now = await idAt(id, path);
+          const { id: now, sure } = await idAt(id, path);
+          if (locked.has(id)) {
+            // never leave a locked file open on a board: without its lock it goes back
+            try {
+              if (!sure) throw new Error('new id unknown');
+              await moveLock(id, now);
+            } catch (e) {
+              console.error('[inbox lock]', e);
+              await x.moveFile({ sourceFilePath: path, destinationPath: INBOX });
+              throw new Error('Its lock could not be kept, so it went back to the inbox. Lock it again there');
+            }
+          }
           const media = mediaOf(d);
           moved.push({
             id: now, was: id, path, media,

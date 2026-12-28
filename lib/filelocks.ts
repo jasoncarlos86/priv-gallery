@@ -60,6 +60,30 @@ export type Shaper = <T extends LockableItem>(item: T, filePath: string) => T & 
 
 const pass: Shaper = <T extends LockableItem>(item: T) => item as T & LockFields;
 
+/** Which of these files carry a lock of their own. Throws if that can't be read. */
+export async function ownLocks(ids: string[]): Promise<Set<string>> {
+  if (!process.env.DATABASE_URL || !ids.length) return new Set();
+  await ensureFileLockTables();
+  return new Set((await q<{ file_id: string }>`SELECT file_id FROM file_locks WHERE file_id = ANY(${ids}::text[])`).map(r => r.file_id));
+}
+
+/** Storage gave a moved file a new id: its lock goes along. Throws if that didn't work, so the caller can take the move back. */
+export async function moveLock(was: string, now: string): Promise<void> {
+  if (was === now) return;
+  const put = await q`
+    INSERT INTO file_locks (file_id, group_id, locked_by, locked_at)
+    SELECT ${now}, group_id, locked_by, locked_at FROM file_locks WHERE file_id = ${was}
+    ON CONFLICT (file_id) DO UPDATE SET group_id = EXCLUDED.group_id, locked_by = EXCLUDED.locked_by RETURNING 1`;
+  if (!put.length) throw new Error('lock not found');
+  await q`DELETE FROM file_locks WHERE file_id = ${was}`.catch(() => {});
+}
+
+export async function forgetLocks(ids: string[]): Promise<void> {
+  if (!process.env.DATABASE_URL || !ids.length) return;
+  await ensureFileLockTables();
+  await q`DELETE FROM file_locks WHERE file_id = ANY(${ids}::text[])`;
+}
+
 type LockRow = { file_id: string; group_id: string; hides: boolean };
 /** Every locked file with its lock: its own lock first, otherwise its folder group's. */
 export async function allLocked(): Promise<LockRow[]> {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Inbox } from 'lucide-react';
+import { EyeOff, Inbox, Lock } from 'lucide-react';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { makePoster } from '@/lib/poster-client';
 import { indexNew, type ToIndex } from '@/lib/autoindex-client';
@@ -30,8 +30,10 @@ function imageBlob(url: string): Promise<Blob> {
 }
 
 /** Inbox → a folder (and groups): renamed camera-style, thumbnails made, prepared for Similar & tags. */
-export function FileInboxSheet({ ids: picked, duplicates, folders, onClose, onDone }: {
+export function FileInboxSheet({ ids: picked, locks, duplicates, folders, onClose, onDone }: {
   ids: string[];
+  /** Locked files, and whether they are hidden too. */
+  locks: Map<string, boolean>;
   /** Which of all inbox files still wait for a decision as a duplicate. */
   duplicates: Set<string>;
   folders: Folder[];
@@ -41,6 +43,7 @@ export function FileInboxSheet({ ids: picked, duplicates, folders, onClose, onDo
   const twins = picked.filter(id => duplicates.has(id)).length;
   const [without, setWithout] = useState(twins > 0 && twins < picked.length);
   const ids = without ? picked.filter(id => !duplicates.has(id)) : picked;
+  const hidden = ids.filter(id => locks.get(id) === true).length, locked = ids.filter(id => locks.get(id) === false).length;
   const writable = folders.filter(f => isValidFolderPath(f.path));
   const [target, setTarget] = useState(writable[0]?.path ?? '__new');
   const [newName, setNewName] = useState('');
@@ -122,6 +125,14 @@ export function FileInboxSheet({ ids: picked, duplicates, folders, onClose, onDo
             <input type="checkbox" checked={without} onChange={e => setWithout(e.target.checked)} disabled={busy || twins === picked.length} />
             <span><b>Leave out {twins} {twins === 1 ? 'duplicate' : 'duplicates'}</b><br /><span className="muted">{twins === picked.length ? 'Everything you picked seems to be in the gallery already.' : 'They stay in the inbox until you decide about them.'}</span></span>
           </label>
+        )}
+
+        {locked + hidden > 0 && (
+          <p className="lock-note">
+            {locked > 0 && <span><Lock size={15} /> {locked} locked</span>}
+            {hidden > 0 && <span><EyeOff size={15} /> {hidden} hidden</span>}
+            <small className="muted">They stay that way on the board.</small>
+          </p>
         )}
 
         <div className="field">

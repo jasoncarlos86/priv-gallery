@@ -27,6 +27,10 @@ export default function ViewBars(p: {
   onClearSelect: () => void;
   onFile: () => void;
   onDiscard: () => void;
+  /** Lock, or lock and hide, before filing. */
+  onLock: () => void;
+  onUnlock: () => void;
+  selectedLocked: number;
   /** Looking for files the gallery already has: runs only when the button is pressed. */
   dupes: { found: number; unchecked: number; running: boolean; text: string; onCheck: () => void; onStop: () => void; onReview: () => void };
   onDoneSelect: () => void;
@@ -81,6 +85,8 @@ export default function ViewBars(p: {
             <>
               <button className="btn" onClick={p.onSelectAll}>All {p.itemsCount}</button>
               {p.selectedCount > 0 && <button className="btn" onClick={p.onClearSelect}>Clear</button>}
+              <button className="btn btn-ic" disabled={!p.selectedCount} onClick={p.onLock} title="Lock them with a code, or hide them completely, before they go to a board"><Lock size={16} /> Lock…</button>
+              {p.selectedLocked > 0 && <button className="btn btn-ic" onClick={p.onUnlock} title="Take the lock off"><LockOpen size={16} /> Unlock {p.selectedLocked}</button>}
               <button className="btn btn-primary btn-ic" disabled={!p.selectedCount} onClick={p.onFile}>
                 <FolderInput size={16} /> File to…
               </button>
