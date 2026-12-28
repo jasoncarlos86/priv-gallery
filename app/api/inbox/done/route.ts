@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { clientIp } from '@/lib/ip';
 import { q } from '@/lib/db';
-import { ikClient, ikx, isInboxPath, type IKFile } from '@/lib/imagekit';
+import { ikClient, ikx, INBOX, isInboxPath, type IKFile } from '@/lib/imagekit';
 import { keyOk, ensureInboxTable } from '@/lib/inbox';
 import { verifyInboxPool } from '@/lib/inbox-pool';
+import { arrivedFile } from '@/lib/inbox-place';
 import { ensurePlaceTables, placeData } from '@/lib/places';
 import { gallery } from '@/lib/imagekit';
 import { invalidateCounts } from '@/lib/counts';
@@ -13,6 +14,7 @@ import { recordFiles } from '@/lib/recent';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60; // makes the small copies of a picture in R2
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 
@@ -37,11 +39,12 @@ export async function POST(req: Request) {
     const quota = await takeRateLimit('inbox-done', 'active-key', 180, 60);
     if (!quota.allowed) return limited(quota.retryAfter);
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    const fileId = String(body?.fileId ?? '');
+    const found = body?.protocol === 3 ? await arrivedFile(req, body.ticket) : null;
+    const fileId = found ? found.id : String(body?.fileId ?? '');
     if (!ID_RE.test(fileId)) return NextResponse.json({ error: 'Bad file' }, { status: 400 });
 
-    if (typeof body?.ticket === 'string' && body.ticket) {
-      const p = await verifyInboxPool(req,body.ticket,fileId);
+    if (found ? found.real : typeof body?.ticket === 'string' && body.ticket) {
+      const p = found ? { id: found.id, folder: INBOX, name: found.name, real: found.real!, file: found.data } : await verifyInboxPool(req,String(body?.ticket),fileId);
       await ensurePlaceTables();
       await ensureInboxTable();
       // Never overwrite an existing row: a duplicate or delayed completion must not move
@@ -62,13 +65,14 @@ export async function POST(req: Request) {
           batch=COALESCE(EXCLUDED.batch,inbox_items.batch),batch_label=COALESCE(EXCLUDED.batch_label,inbox_items.batch_label),prompt=COALESCE(EXCLUDED.prompt,inbox_items.prompt)
         RETURNING file_id`;
       if (!rows.length) return NextResponse.json({error:'Upload already filed, deleted, or conflicting; check the inbox before retrying'},{status:409});
+      await found?.after();
       const g=gallery()?.g;
       await g?.places.sync(0);
       g?.forget();
       await invalidateCounts().catch(()=>{});
       return NextResponse.json({ok:true,fileId:p.id},{headers:{'Cache-Control':'no-store'}});
     }
-    if (isPoolId(fileId)) return NextResponse.json({error:'Pooled upload requires its completion ticket'},{status:400});
+    if (!found && isPoolId(fileId)) return NextResponse.json({error:'Pooled upload requires its completion ticket'},{status:400});
     const ik = ikClient();
     if (!ik) return NextResponse.json({ error: 'ImageKit is not configured' }, { status: 500 });
     const d = (await ikx(ik).getFileDetails(fileId).catch(() => null)) as IKFile | null;
@@ -89,6 +93,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     const status = (e as {status?:number}).status;
+    if (status === 404 && (e as {missing?:boolean}).missing) return NextResponse.json({error:(e as Error).message,missing:true},{status,headers:{'Cache-Control':'no-store'}});
     if (status && [400,403,409,503].includes(status)) return NextResponse.json({error:status===503?'Storage unavailable; retry completion only':(e as Error).message},{status,headers:{'Cache-Control':'no-store'}});
     console.error('[inbox done]', e);
     return NextResponse.json({ error: 'Could not record' }, { status: 500 });

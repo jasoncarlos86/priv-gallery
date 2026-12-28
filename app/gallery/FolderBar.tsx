@@ -125,7 +125,7 @@ export default function FolderBar({ folders, collections, tags, current, newCoun
         <ScrollRow className="shelf" label="Boards" tour="shelf">
           {reel.length > 2 && (
             <button className={`reel-card${reelSeen ? ' seen' : ''}`} data-tour="reel" onClick={onReel}>
-              <span className="reel-stack">{reel.slice(0, 3).map(it => <img key={it.id} src={it.thumb} alt="" draggable={false} />)}<i><Play size={20} fill="currentColor" /></i></span>
+              <span className="reel-stack">{reel.slice(0, 3).map(it => <img key={it.id} src={it.thumb} alt="" draggable={false} onError={e => { e.currentTarget.style.visibility = 'hidden'; }} />)}<i><Play size={20} fill="currentColor" /></i></span>
               <b>Today’s reel</b>
               <small>{reel.length} you haven’t seen</small>
             </button>

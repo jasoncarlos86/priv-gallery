@@ -1,12 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { CircleAlert, RefreshCw } from 'lucide-react';
+import { CircleAlert, CloudMoon, RefreshCw } from 'lucide-react';
 import { amount, levelOf, part, type Account, type Meter, type Pause } from '@/lib/guard-rules';
 import { api, ago } from './ui';
 
 type Usage = {
   at: number; accounts: Account[]; blind: string; dbBytes: number | null; dbLimitBytes: number;
+  closed: { until: string; status: number } | null;
+  rescue: { state: 'idle' | 'on' | 'off'; left: number | null; moved: number; note: string } | null;
   hold: { writes: string; reads: string; pause: Pause } | null;
 };
 const WORD = ['', 'Keep an eye on it', 'Nearly full', 'At the limit'];
@@ -47,6 +49,23 @@ export default function UsagePanel() {
         <button className="btn push" disabled={busy} onClick={() => void run({ op: 'check' })}><RefreshCw size={16} /> {busy ? 'Checking…' : 'Check now'}</button>
       </div>
       {err && <p role="alert" className="gm-err">{err}</p>}
+      {d.closed && (
+        <div className="usage-held" role="alert"><CloudMoon size={20} /> <div>
+          <b>ImageKit has stopped showing files.</b> This month’s free amount is used up. It opens again on {new Date(d.closed.until).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}. Nothing is lost.
+          {d.rescue?.state === 'on' && ' Then everything moves to R2 by itself, so this doesn’t happen again.'}
+        </div></div>
+      )}
+      {d.rescue && (d.rescue.state !== 'idle' || d.closed) && (
+        <label className="r2-pick rescue"><input type="checkbox" disabled={busy} checked={d.rescue.state === 'on'} onChange={e => void run({ op: 'rescue', on: e.target.checked })} />
+          <span><b>Move everything to R2 by itself</b><small className="muted">
+            {d.rescue.state !== 'on' ? 'Off. Files stay in ImageKit.'
+              : d.closed ? `Starts when ImageKit opens.${d.rescue.left ? ` ${d.rescue.left} files to go.` : ''}`
+              : d.rescue.left === 0 ? `Done. ${d.rescue.moved} files moved.`
+              : `${d.rescue.moved} files moved${d.rescue.left ? `, ${d.rescue.left} to go` : ''}. It carries on while someone has the gallery open.${d.rescue.note ? ` Last stop: ${d.rescue.note}.` : ''}`}
+            {' '}Boards, likes, tags and locks stay as they are.
+          </small></span>
+        </label>
+      )}
       {d.hold?.reads ? <p className="usage-held" role="alert"><CircleAlert size={20} /> <span><b>Files in R2 don’t open right now.</b> {d.hold.reads}.</span></p>
         : d.hold?.writes && <p className="usage-held" role="alert"><CircleAlert size={20} /> <span><b>No new files go to R2 right now.</b> {d.hold.writes}.</span></p>}
 

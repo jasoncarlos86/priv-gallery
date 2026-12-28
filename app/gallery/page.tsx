@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './gallery-refresh.css';
 import './groups.css';
-import { ArrowUp, Images, SearchX, RefreshCw } from 'lucide-react';
+import { ArrowUp, Images, SearchX, RefreshCw, CloudMoon } from 'lucide-react';
 import Rail from '../components/Rail';
 import Tour from '../components/Tour';
 import { galleryTour } from './tourSteps';
@@ -39,6 +39,7 @@ import { useAccess } from './hooks/useAccess';
 import { useFeed } from './hooks/useFeed';
 import { useBell } from './hooks/useBell';
 import { isConnectedPath } from '@/lib/folder-names';
+import Link from 'next/link';
 import UsageNotice from '../components/UsageNotice';
 import { useAdminCounts } from './hooks/useAdminCounts';
 import {
@@ -1017,6 +1018,12 @@ export default function GalleryPage() {
         lockedCount={isAdmin ? counts.lockedTotal : 0} inboxCount={isAdmin ? counts.inboxCount : undefined}
         reel={reel} reelSeen={reelSeen} hideShelf={foldersHidden || isSearch || isSmart} onReel={openReel}
         onPick={pickFolder} onNew={() => viewNew()} />
+
+      {me?.resting && (
+        <p className="resting" role="status"><CloudMoon size={24} aria-hidden />
+          <span><b>Some pictures are resting until {new Date(me.resting).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.</b> The free picture service has reached its monthly limit. Nothing is lost.{isAdmin && <> <Link href="/admin/settings?tab=system&sub=usage">See usage</Link></>}</span>
+        </p>
+      )}
 
       <GalleryHeader
         title={contextTitle} count={countLabel}

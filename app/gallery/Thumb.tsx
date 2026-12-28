@@ -1,16 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Music, FileText, Play } from 'lucide-react';
-import type { Item } from './types';
+import { Music, FileText, Play, ImageOff } from 'lucide-react';
+import { prettyName, type Item } from './types';
 
 /** What goes inside a tile: the thumbnail, or a placeholder for audio/other files. */
 export default function Thumb({ it }: { it: Item }) {
   const [failed, setFailed] = useState(false);
+  const [noVideo, setNoVideo] = useState(false);
   const [visible, setVisible] = useState(false);
   const videoPlaceholder = useRef<HTMLDivElement>(null);
   const needsVideo = it.media === 'video' && (failed || !it.thumb);
-  useEffect(() => { setFailed(false); }, [it.thumb, it.view]);
+  useEffect(() => { setFailed(false); setNoVideo(false); }, [it.thumb, it.view]);
   useEffect(() => {
     if (!needsVideo || visible) return;
     const element = videoPlaceholder.current;
@@ -39,14 +40,14 @@ export default function Thumb({ it }: { it: Item }) {
     );
   }
   if (needsVideo) {
-    if (!visible) return <div className="ph" ref={videoPlaceholder}><span className="ph-ico"><Play size={28} /></span><span className="ph-name">{it.name}</span></div>;
-    return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture />;
+    if (!visible || noVideo) return <div className="ph" ref={videoPlaceholder}><span className="ph-ico"><Play size={28} /></span><span className="ph-name">{it.name}</span></div>;
+    return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture onError={() => setNoVideo(true)} />;
   }
   if (failed) {
     return (
       <div className="ph">
-        <span className="ph-ico">⚠</span>
-        <span className="ph-name">{it.name}</span>
+        <span className="ph-ico"><ImageOff size={28} /></span>
+        <span className="ph-name">{prettyName(it.name)}</span>
       </div>
     );
   }

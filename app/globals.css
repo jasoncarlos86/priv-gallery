@@ -292,3 +292,6 @@ body.vo :is(textarea, input) { -webkit-user-select: text; user-select: text; }
 .usage-notice p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
 .usage-notice div > div { display: flex; gap: 8px; margin-top: 12px; }
 @media (max-width: 760px) { .usage-notice { bottom: calc(88px + env(safe-area-inset-bottom)); } }
+
+.resting { display: flex; gap: 12px; align-items: center; margin: 4px 0 20px; padding: 14px 18px; border-radius: 20px; background: var(--lens-soft); font-size: 15px; line-height: 1.45; }
+.resting svg { flex: none; color: var(--lens); }

@@ -43,7 +43,8 @@ export function useAccess() {
           prev.username === d.username &&
           prev.role === d.role &&
           prev.expiresAt === d.expiresAt &&
-          prev.restricted === d.restricted
+          prev.restricted === d.restricted &&
+          prev.resting === d.resting
             ? prev
             : d
         );

@@ -8,6 +8,7 @@ import { r2, type R2 } from './r2';
 import { loadHold, saveHold } from './r2-hold';
 import { r2Used } from './r2-store';
 import { takeRateLimit } from './rate-limit';
+import { probe, wantRescue, type Closed } from './rescue';
 import { getSetting, setSetting } from './settings';
 
 /*
@@ -20,8 +21,8 @@ import { getSetting, setSetting } from './settings';
  */
 
 export const EVERY_MS = 10 * 60_000;
-export type Snapshot = { at: number; accounts: Account[]; blind: string };
-const EMPTY: Snapshot = { at: 0, accounts: [], blind: '' };
+export type Snapshot = { at: number; accounts: Account[]; blind: string; closed: Closed };
+const EMPTY: Snapshot = { at: 0, accounts: [], blind: '', closed: null };
 export const lastUsage = () => getSetting<Snapshot>('guard', EMPTY, true);
 
 const num = (name: string, or: number) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : or; };
@@ -109,7 +110,7 @@ async function r2Account(b: R2, had?: Account): Promise<{ account: Account; blin
   const old = (key: string) => had?.meters.find(m => m.id === `r2.${key}`)?.used ?? null;
   const mine = (await r2Used()).bytes;
   let writes: number | null = null, reads: number | null = null, storage = mine, blind = '';
-  if (!token()) blind = 'Add CLOUDFLARE_ANALYTICS_TOKEN in Vercel, so the gallery can count R2 uploads and views and stop before they cost money';
+  if (!token()) blind = 'R2 uploads and views aren’t counted yet: this version of the site was published without CLOUDFLARE_ANALYTICS_TOKEN. Add it in Vercel for Production. If it is there already, redeploy, because Vercel only gives new variables to a new deployment';
   else try {
     const c = await cloudflare(b);
     ({ writes, reads } = c);
@@ -157,7 +158,7 @@ export async function notices(): Promise<Notice[]> {
 }
 export async function markSeen(): Promise<void> { await ensureNotices(); await q`UPDATE usage_notices SET seen = true WHERE NOT seen`; }
 
-async function notify(accounts: Account[], blind: string): Promise<void> {
+async function notify(accounts: Account[], blind: string, closed: Closed): Promise<void> {
   const had = new Map((await notices()).map(n => [n.key, n])), keep: string[] = [];
   const put = async (key: string, level: Level, text: string) => {
     keep.push(key);
@@ -172,6 +173,7 @@ async function notify(accounts: Account[], blind: string): Promise<void> {
     const p = part(m), level = noticeLevel(p, had.get(m.id)?.level ?? 0);
     if (level) await put(m.id, level, `${a.name}, ${m.label.toLowerCase()}: ${amount(m.used, m.unit)} of ${amount(m.limit, m.unit)} (${Math.round(p * 100)}%). ${m.does}.`);
   }
+  if (closed) await put('ik1.closed', 3, `ImageKit has stopped showing files, because this month’s free amount is used up. It opens again on ${closed.until.slice(0, 10)}. Nothing is lost.`);
   if (blind) await put('r2.blind', 1, `${blind}.`);
   await q`DELETE FROM usage_notices WHERE NOT (key = ANY(${keep}::text[]))`;
 }
@@ -182,12 +184,16 @@ export async function checkUsage(): Promise<Snapshot> {
   const old = await lastUsage(), b = r2(), before = (id: string) => old.accounts.find(a => a.id === id);
   const [ik, cf] = await Promise.all([Promise.all(imagekitAccounts().map(w => imagekit(w, before(`ik${w.slot}`)))), b ? r2Account(b, before('r2')) : null]);
   const accounts = [...ik.filter(a => a.kind === 'own'), ...(cf ? [cf.account] : []), ...ik.filter(a => a.kind === 'friend')];
-  const snap: Snapshot = { at: Date.now(), accounts, blind: cf?.blind ?? '' };
+  // used up, or refused last time: see whether ImageKit still hands out files
+  const mine = accounts.find(a => a.id === 'ik1')?.meters ?? [], full = (key: string) => { const m = mine.find(x => x.id === `ik1.${key}`); return !!m && levelOf(part(m)) === 3; };
+  const closed = old.closed || full('bandwidth') ? await probe(old.closed).catch(() => old.closed) : null;
+  if (b && (closed || full('bandwidth') || full('storage'))) await wantRescue();
+  const snap: Snapshot = { at: Date.now(), accounts, blind: cf?.blind ?? '', closed };
   // first the brake, then the news
   const { pause } = await loadHold(0);
   await saveHold({ ...holdFrom(cf?.account.meters ?? [], pause), pause });
   await setSetting('guard', snap);
-  await notify(accounts, snap.blind);
+  await notify(accounts, snap.blind, closed);
   return snap;
 }
 

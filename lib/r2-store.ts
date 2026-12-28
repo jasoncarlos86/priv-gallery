@@ -6,7 +6,7 @@ import { isPoolId, parsePoolReal, storageNodes } from './pool-config';
 import { bucketOf, copyName, isR2, parseR2, putGrant, r2, r2Delete, r2Get, r2Head, r2Put, r2Real, type R2 } from './r2';
 import { getSetting, setSetting } from './settings';
 import { invalidateLibraryCache } from './library';
-import { bandwidthHigh } from './guard';
+import { bandwidthHigh, lastUsage } from './guard';
 import { STOP } from './guard-rules';
 import { loadHold } from './r2-hold';
 
@@ -246,26 +246,38 @@ async function bringOver(b: R2, p: Place): Promise<void> {
   await claimed(stored);
 }
 
-/** Move as many as fit in the time. */
-export async function moveToR2(what: Which, ms: number, enough = Infinity) {
+type How = { enough?: number; first?: 'big' | 'pictures'; skip?: Set<string> };
+/** Move as many as fit in the time: small files a few at once, big ones alone. */
+export async function moveToR2(what: Which, ms: number, { enough = Infinity, first = 'big', skip }: How = {}) {
   const b = r2(), until = Date.now() + ms;
   if (!b || !process.env.DATABASE_URL) throw new Error('R2 is not set up');
+  const none = (stop: string) => ({ moved: 0, bytes: 0, left: 0, failed: [] as { id: string; name: string; error: string }[], stop });
   await ensureR2Tables();
-  const held = (await loadHold(0)).writes;
-  if (held) return { moved: 0, bytes: 0, left: 0, failed: [], stop: held };
+  const held = (await loadHold(0)).writes, closed = (await lastUsage()).closed;
+  if (held) return none(held);
   invalidateLibraryCache(); // files uploaded a minute ago count too
-  const list = await candidatesFor(what);
+  const picture = (p: Place) => (p.data.fileType === 'image' ? 0 : 1);
+  const list = (await candidatesFor(what)).filter(p => !skip?.has(p.id));
+  if (first === 'pictures') list.sort((x, y) => picture(x) - picture(y) || (x.data.size ?? 0) - (y.data.size ?? 0));
+  if (closed && list.length) return { ...none(`ImageKit isn’t handing out files until ${closed.until.slice(0, 10)}`), left: list.length };
   let room = b.limit * STOP - await r2Taken(), moved = 0, bytes = 0, stop = '';
-  const failed: { name: string; error: string }[] = [];
-  for (const p of list) {
-    if (Date.now() > until || bytes >= enough || stop) break;
-    const size = p.data.size ?? 0;
-    if (size * 1.05 > room) { stop = 'R2 has reached its limit'; break; }
-    try { await bringOver(b, p); moved++; bytes += size; room -= size * 1.05; }
-    catch (e) {
-      failed.push({ name: p.name, error: errMsg(e) });
-      if (failed.length >= 4 || (e as { status?: number }).status === 403) stop = errMsg(e);
+  const failed: { id: string; name: string; error: string }[] = [];
+  for (let at = 0; at < list.length && Date.now() < until && bytes < enough && !stop;) {
+    const batch: Place[] = [];
+    for (let sum = 0; at < list.length && batch.length < 4; at++) {
+      const size = list[at].data.size ?? 0;
+      if (batch.length && sum + size > 30 * MB) break;
+      if (size * 1.05 > room) { stop = 'R2 has reached its limit'; break; }
+      sum += size; room -= size * 1.05;
+      batch.push(list[at]);
     }
+    await Promise.all(batch.map(async p => {
+      try { await bringOver(b, p); moved++; bytes += p.data.size ?? 0; }
+      catch (e) {
+        failed.push({ id: p.id, name: p.name, error: errMsg(e) });
+        if (failed.length >= 4 || (e as { status?: number }).status === 403) stop = errMsg(e);
+      }
+    }));
   }
   if (moved) { gallery()!.g.forget(); invalidateLibraryCache(); }
   return { moved, bytes, left: list.length - moved, failed, stop };
@@ -296,6 +308,24 @@ export async function waiting(): Promise<{ files: number; bytes: number }> {
   return { files: rows.length, bytes: rows.reduce((n, r) => n + (Number((JSON.parse(r.info) as { bytes?: number }).bytes) || 0), 0) };
 }
 
+/** Originals in ImageKit whose copy in R2 is complete, once older links to them have run out. */
+export async function clearSources(ms: number): Promise<number> {
+  const b = r2(), g = gallery()?.g, until = Date.now() + ms;
+  if (!b || !g) return 0;
+  await g.places.sync(0);
+  let cleared = 0;
+  for (const j of await q<{ id: string; info: string }>`
+    SELECT id, info FROM r2_jobs WHERE kind = 'source' AND at < now() - make_interval(hours => ${SOURCE_HOURS}::int) ORDER BY at LIMIT 400`) {
+    if (Date.now() > until) break;
+    const p = g.places.get(j.id), at = p && parseR2(p.real);
+    // only with the copy really there; otherwise the original is the only one left
+    if (!at || at.identity !== b.identity || (await r2Head(b, at.name))?.size !== p.data.size) continue;
+    await removeSource(j.id, j.info);
+    cleared++;
+  }
+  return cleared;
+}
+
 /** Every night: clear originals of moved files, uploads nobody finished, and make room in a nearly full ImageKit. */
 export async function tidyR2(): Promise<string | undefined> {
   const b = r2(), g = gallery()?.g;
@@ -305,15 +335,7 @@ export async function tidyR2(): Promise<string | undefined> {
   await g.places.sync(0);
   const notes: string[] = [];
 
-  let cleared = 0;
-  for (const j of await q<{ id: string; info: string }>`
-    SELECT id, info FROM r2_jobs WHERE kind = 'source' AND at < now() - make_interval(hours => ${SOURCE_HOURS}::int) ORDER BY at LIMIT 200`) {
-    const p = g.places.get(j.id), at = p && parseR2(p.real);
-    // only with the copy really there; otherwise the original is the only one left
-    if (!at || at.identity !== b.identity || (await r2Head(b, at.name))?.size !== p.data.size) continue;
-    await removeSource(j.id, j.info);
-    cleared++;
-  }
+  const cleared = await clearSources(15_000);
   if (cleared) notes.push(`${cleared} original${cleared === 1 ? '' : 's'} cleared from ImageKit`);
 
   const used = new Set(g.places.all().map(p => parseR2(p.real)?.name).filter(Boolean));
@@ -326,7 +348,7 @@ export async function tidyR2(): Promise<string | undefined> {
 
   const u = await imagekitUsage(true), soon = (await waiting()).bytes;
   if (u.used !== null && !u.error && u.used - soon > u.limit * HIGH) {
-    const r = await moveToR2('all', 15_000, u.used - soon - u.limit * LOW);
+    const r = await moveToR2('all', 15_000, { enough: u.used - soon - u.limit * LOW });
     if (r.moved) notes.push(`${r.moved} moved to R2 to make room`);
   }
   return notes.join(', ') || undefined;
