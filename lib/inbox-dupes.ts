@@ -1,6 +1,7 @@
 import type ImageKit from 'imagekit';
 import { q } from './db';
 import { INBOX, folderOf, ikx, isInboxPath, isTrashPath, mediaOf, dim, errMsg, urlsFor, type IKFile } from './imagekit';
+import { goneFromInbox } from './inbox';
 import { stacksOf } from './versions';
 import { allLocked, ensureFileLockTables } from './filelocks';
 import type { Pair, Side } from './dup-sets';
@@ -50,8 +51,9 @@ export async function inboxFiles(ik: ImageKit): Promise<IKFile[]> {
     out.push(...batch);
     if (batch.length < 1000) break;
   }
+  const gone = await goneFromInbox();
   const fresh = await recentMissing(ik, INBOX, new Set(out.map(f => f.fileId))).catch(() => []);
-  return [...fresh, ...out];
+  return [...fresh, ...out].filter(f => !gone.has(f.fileId));
 }
 
 type Check = { file_id: string; state: string; kind: 'exact' | 'look' | null; other: string | null; sim: number | null };

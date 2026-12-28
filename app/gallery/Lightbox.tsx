@@ -65,6 +65,8 @@ export default function Lightbox(p: {
   onCollections: () => void;
   onReport: () => void;
   onTrash: () => void;
+  /** In the inbox: deleted for good, not moved to the trash. */
+  forever?: boolean;
   onPickVersion: (v: VItem) => void;
   onVersionAction: (op: 'primary' | 'unlink', fileId: string) => void;
   onTag: (t: { id: string; name: string }) => void;
@@ -394,7 +396,7 @@ export default function Lightbox(p: {
                     {canCopy && <Menu.Item className="menu-item" onSelect={p.onCopy}><Link2 size={19} /> {p.copied ? 'Copied' : 'Copy file link'}</Menu.Item>}
                     {p.onSimilar && visual && <Menu.Item className="menu-item" onSelect={() => p.onSimilar?.(shown)}><Images size={19} /> See all lookalikes</Menu.Item>}
                     {!isAdmin && <Menu.Item className="menu-item" onSelect={p.onReport}><Flag size={19} /> Report a problem</Menu.Item>}
-                    {isAdmin && <Menu.Item className="menu-item danger" onSelect={p.onTrash}><Trash2 size={19} /> Move to Trash <kbd>Del</kbd></Menu.Item>}
+                    {isAdmin && <Menu.Item className="menu-item danger" onSelect={p.onTrash}><Trash2 size={19} /> {p.forever ? 'Delete from inbox' : 'Move to Trash'} <kbd>Del</kbd></Menu.Item>}
                   </Menu.Content>
                 </Menu.Portal>
               </Menu.Root>

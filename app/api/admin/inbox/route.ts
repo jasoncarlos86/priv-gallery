@@ -4,7 +4,7 @@ import { isUnder } from '@/lib/access-policy';
 import { getViewer } from '@/lib/users';
 import { ikClient, ikx, mediaOf, urlsFor, signedUrl, cleanPath, INBOX, isTrashPath, isInboxPath, dim, errMsg, type IKFile, originalUrl } from '@/lib/imagekit';
 import { isValidFolderPath, safeFolderName } from '@/lib/folder-names';
-import { ensureInboxTable, inboxKeyInfo, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
+import { ensureInboxTable, inboxKeyInfo, leftInbox, newInboxKey, turnOffInboxKey } from '@/lib/inbox';
 import { ensureGroupTables, cleanGroupName, groupNamed, addToGroup } from '@/lib/groups';
 import { forgetLocks, lockShaper, moveLock, ownLocks } from '@/lib/filelocks';
 import { detachVersion, stacksOf, versionMoved } from '@/lib/versions';
@@ -153,16 +153,17 @@ export async function POST(req: NextRequest) {
       const failed: { id: string; error: string }[] = [];
       await pool(ids, 5, async id => {
         try {
-          const d = (await x.getFileDetails(id)) as IKFile;
-          if (d?.fileId !== id || !isInboxPath(d.filePath)) throw new Error('Not in the inbox');
-          await x.deleteFile(id);
+          const missing = (e: unknown) => { if ((e as { status?: number }).status !== 404) throw e; return null; }; // gone already is what was asked for
+          const d = (await x.getFileDetails(id).catch(missing)) as IKFile | null;
+          if (d && !isInboxPath(d.filePath)) throw new Error('This file is on a board by now. Refresh the inbox');
+          if (d) await x.deleteFile(id).catch(missing);
           discardedIds.push(id);
         } catch (e) {
           failed.push({ id, error: errMsg(e) });
         }
       });
       if (process.env.DATABASE_URL && discardedIds.length) {
-        await ensureInboxTable();
+        await leftInbox(discardedIds);
         await q`DELETE FROM inbox_items WHERE file_id = ANY(${discardedIds}::text[])`;
         await forgetChecks(discardedIds).catch(() => {});
         await forgetLocks(discardedIds).catch(() => {});
@@ -288,6 +289,7 @@ export async function POST(req: NextRequest) {
           grouped += await addToGroup(group, movedIds);
         }
 
+        await leftInbox(moved.map(m => m.was));
         await q`DELETE FROM inbox_items WHERE file_id = ANY(${moved.map(m => m.was)}::text[])`;
         await recordFiles(ik, movedIds).catch(() => {});
       }

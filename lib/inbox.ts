@@ -32,7 +32,21 @@ export async function ensureInboxTable(): Promise<void> {
       source  TEXT,
       at      TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  await q`CREATE TABLE IF NOT EXISTS inbox_gone (file_id TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now())`;
   ready = true;
+}
+
+/** These were deleted or filed. ImageKit's list can go on showing them for a while; the inbox must not. */
+export async function leftInbox(ids: string[]): Promise<void> {
+  if (!process.env.DATABASE_URL || !ids.length) return;
+  await ensureInboxTable();
+  await q`INSERT INTO inbox_gone (file_id) SELECT unnest(${ids}::text[]) ON CONFLICT (file_id) DO UPDATE SET at = now()`;
+  if (Math.random() < 0.05) await q`DELETE FROM inbox_gone WHERE at < now() - interval '2 days'`;
+}
+export async function goneFromInbox(): Promise<Set<string>> {
+  if (!process.env.DATABASE_URL) return new Set();
+  await ensureInboxTable();
+  return new Set((await q<{ file_id: string }>`SELECT file_id FROM inbox_gone WHERE at > now() - interval '1 day'`).map(r => r.file_id));
 }
 
 /** Every stored prompt, by file id (for search). */

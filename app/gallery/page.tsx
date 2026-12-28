@@ -102,6 +102,7 @@ export default function GalleryPage() {
 
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [delStep, setDelStep] = useState('');
   const [confirm, setConfirm] = useState<{ ids: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [delErr, setDelErr] = useState('');
@@ -748,24 +749,28 @@ export default function GalleryPage() {
     reload();
   }
 
-  async function discardSelected() {
-    if (!window.confirm(`Delete ${selected.size} file${selected.size === 1 ? '' : 's'} from the inbox for good?`)) return;
-    const ids = [...selected];
+  /** Inbox files are deleted for good. In parts, so any number works, and what didn't work says why. */
+  async function discard(ids: string[]) {
+    setDeleting(true); setDelErr('');
+    let gone = 0, left = 0, why = '';
     try {
-    const r = await fetch('/api/admin/inbox', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op: 'discard', ids })
-    });
-    const d = (await r.json().catch(() => ({}))) as { discarded?: number; discardedIds?: string[]; failed?: { id: string }[]; error?: string };
-    if (!r.ok) { setToast(d.error || 'Could not discard'); return; }
-    const removed = new Set(d.discardedIds ?? []);
-    setToast(`Discarded ${removed.size}${d.failed?.length ? ` · ${d.failed.length} failed; kept selected` : ''}`);
-    dropItems(removed);
-    setSelected(new Set(ids.filter(id => !removed.has(id))));
-    if (removed.size === ids.length) exitSelect();
-    counts.setInboxCount(c => Math.max(0, c - removed.size));
-    } catch { setToast('Could not reach the server. Refresh the inbox before retrying.'); }
+      for (let at = 0; at < ids.length; at += 50) {
+        if (ids.length > 50) setDelStep(`Deleting ${at} of ${ids.length}…`);
+        const r = await fetch('/api/admin/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'discard', ids: ids.slice(at, at + 50) }) });
+        const d = (await r.json().catch(() => ({}))) as { discardedIds?: string[]; failed?: { id: string; error: string }[]; error?: string };
+        if (r.status === 401) { kick(); return; }
+        if (!r.ok) throw new Error(d.error || `The server answered ${r.status}`);
+        const removed = new Set(d.discardedIds ?? []);
+        dropItems(removed); gone += removed.size;
+        dupes.setList(l => l.filter(p => !removed.has(p.file.id) && !removed.has(p.other.id)));
+        counts.setInboxCount(c => Math.max(0, c - removed.size));
+        if (d.failed?.length) { left += d.failed.length; why ||= d.failed[0].error; }
+      }
+      if (gone) setToast(`Deleted ${gone} from the inbox`);
+      if (left) setDelErr(`${left} could not be deleted: ${why}`);
+      else { setConfirm(null); if (selecting) exitSelect(); }
+    } catch (e) { setDelErr(`${gone ? `${gone} deleted, then it stopped. ` : ''}${(e as Error).message || 'Could not reach the server'}`); }
+    finally { setDeleting(false); setDelStep(''); }
   }
 
   async function doDelete(ids: string[]) {
@@ -1129,7 +1134,7 @@ export default function GalleryPage() {
         onSelectAll={() => setSelected(new Set(items.map(i => i.id)))}
         onClearSelect={() => { setSelected(new Set()); setGrow(''); }}
         onFile={() => setFileFor([...selected])}
-        onDiscard={() => void discardSelected()}
+        onDiscard={() => { setDelErr(''); setConfirm({ ids: [...selected] }); }}
         onLock={() => setLockFor([...selected])}
         onUnlock={() => void unlockSelected()}
         selectedLocked={[...selected].filter(id => lockMarks.has(id)).length}
@@ -1225,6 +1230,7 @@ export default function GalleryPage() {
           onFav={() => void toggleFav(shown)}
           onCollections={() => setSaveFor(shown)}
           onReport={() => { pauseAll(); setReportFor(shown); }}
+          forever={isInbox}
           onTrash={() => { setDelErr(''); setConfirm({ ids: [shown.id] }); }}
           onPickVersion={v => setAlt(v.id === current.id ? null : v)}
           onVersionAction={(op, id) => void versionAction(op, id)}
@@ -1249,7 +1255,9 @@ export default function GalleryPage() {
           err={delErr}
           busy={deleting}
           onCancel={() => setConfirm(null)}
-          onConfirm={() => void doDelete(confirm.ids)}
+          forever={isInbox}
+          progress={delStep}
+          onConfirm={() => void (isInbox ? discard(confirm.ids) : doDelete(confirm.ids))}
         />
       )}
 
