@@ -35,6 +35,8 @@ import GalleryHeader from './GalleryHeader';
 import ViewBars from './ViewBars';
 import SelectBar from './SelectBar';
 import Sections, { buildSections, type Section } from './Sections';
+import { useStep } from '../components/useStep';
+import { placeOf } from '@/lib/flow-rules';
 import { useAccess } from './hooks/useAccess';
 import { useFeed } from './hooks/useFeed';
 import { useBell } from './hooks/useBell';
@@ -209,6 +211,8 @@ export default function GalleryPage() {
   const shownItem: Item | null = trail[trail.length - 1] ?? alt ?? (open !== null ? items[open] ?? null : null);
 
   const bell = useBell({ kick, me, isNewView, shownItem });
+  // which place is on screen, for the admin's Insights (an admin's own browsing and previews are not recorded)
+  useStep(me && !owner && folder !== null ? (reelOpen ? 'reel' : placeOf(folder)) : null, reelOpen ? '' : searchText, reelOpen ? null : total);
   const counts = useAdminCounts(owner, reloadTick);
 
   useEffect(() => {

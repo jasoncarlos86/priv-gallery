@@ -5,6 +5,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { ArrowLeft,Compass,Folder,Globe,Lock,Users,Upload,Plus,Image,Play,Search,MoreHorizontal,Share2,ChevronLeft,ChevronRight,X,Flag,UserPlus,Heart,UserRound,Pin,ScanSearch,Bell,GripVertical,Settings2,Pencil,Trash2 } from 'lucide-react';
 import Rail from '../../components/Rail';
 import Tour from '../../components/Tour';
+import { useStep } from '../../components/useStep';
 import { prettyName } from '../types';
 import { boardsTour } from './tourSteps';
 import { boardPost,request,visibilityLabels,visibilityNotes,type BoardInfo,type MediaItem,type Usage,type Visibility } from './client';
@@ -63,6 +64,7 @@ function Workspace(){
   const [targets,setTargets]=useState<BoardInfo[]>([]),[pin,setPin]=useState<MediaItem|null>(null);
   const [data,setData]=useState<ResponseData|null>(null),[mine,setMine]=useState<BoardInfo[]>([]),[query,setQuery]=useState(p.get('q')||''),[search,setSearch]=useState(p.get('q')||''),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[notice,setNotice]=useState(''),[form,setForm]=useState<'new'|'edit'|null>(p.get('new')==='1'?'new':null),[viewer,setViewer]=useState<number|null>(null),[invite,setInvite]=useState(''),[upload,setUpload]=useState(p.get('upload')==='1'),[saving,setSaving]=useState(false);
   const version=useRef(0);
+  useStep(id?(data?.board?(data.board.owned?'myboard':'communityboard'):null):isFeed||isProfile?'community':'myboards');
   const reload=useCallback(async(append=false,skip=0,keep=false)=>{
     const seq=++version.current;if(mode==='activity'&&!id){setData(null);setBusy(false);return;}setBusy(true);setErr('');
     if(!append&&!keep)setData(null);

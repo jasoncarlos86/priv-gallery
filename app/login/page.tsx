@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useState } from 'react';
+import { noteArrival } from '../components/useStep';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import Mark from '../components/Mark';
@@ -65,6 +66,7 @@ function SignIn({ signups, info, onJoin, show }: { signups: boolean; info: strin
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
 
+  useEffect(noteArrival, []);
   useEffect(() => { if (info) { setMsg(info); setMode('login'); } }, [info]);
 
   function back(message = '') {

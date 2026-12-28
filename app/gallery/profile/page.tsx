@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { KeyRound, ShieldQuestion, MonitorSmartphone, Route, SunMoon, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldQuestion, MonitorSmartphone, Route, SunMoon, ShieldCheck, Eye } from 'lucide-react';
 import Rail from '../../components/Rail';
+import { useStep } from '../../components/useStep';
 import { ThemePicker } from '../../components/ThemeSwitch';
 import './profile.css';
 import { SecurityFields, emptyQA, qaItems, qaProblem, QUESTIONS, CUSTOM, type QAState } from '../SecurityFields';
@@ -50,6 +51,7 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useStep(acc?.role === 'user' ? 'profile' : null);
 
   return (
     <div className="with-rail">
@@ -87,6 +89,10 @@ export default function ProfilePage() {
             <h2><MonitorSmartphone size={21} /> Other devices</h2>
             <p className="muted">Signed in on a phone or computer you don’t use any more? This signs out all of them except this one.</p>
             <SignOutOthers />
+          </section>
+          <section className="you-card">
+            <h2><Eye size={21} /> What the admin can see</h2>
+            <p className="muted">When you visit and from which device, the boards and pictures you open and for how long, and what you search for. It is deleted after 90 days. The names of your own collections and private boards are not recorded with your visits.</p>
           </section>
           <Look />
         </div>

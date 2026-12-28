@@ -4,6 +4,8 @@ import { q } from '@/lib/db';
 import { getViewer } from '@/lib/users';
 import { ensureTrackingTables, deviceIdOf, pruneWithRollup } from '@/lib/devices';
 import { ensureEngageTables } from '@/lib/engage';
+import { ensureFlowTable } from '@/lib/flow';
+import { readStep } from '@/lib/flow-rules';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,11 +50,29 @@ export async function POST(req: NextRequest) {
     if (!process.env.DATABASE_URL) return ok();
     await ensureTrackingTables();
 
-    const quota = await takeRateLimit('track', v.username, 40, 60);
-    if (!quota.allowed) return ok(); // quietly dropped
     const body = (await req.json().catch(() => null)) as
-      { op?: unknown; ids?: unknown; items?: unknown; info?: unknown } | null;
+      { op?: unknown; ids?: unknown; items?: unknown; info?: unknown; step?: unknown; visit?: unknown } | null;
+    const moving = body?.op === 'step' || body?.op === 'leave';
+    const quota = await takeRateLimit(moving ? 'track-step' : 'track', v.username, 40, 60);
+    if (!quota.allowed) return ok(); // quietly dropped
     const device = deviceIdOf(req);
+
+    // which place someone opened, and when they put the gallery away
+    if (moving) {
+      if (v.role === 'admin') return ok();
+      await ensureFlowTable();
+      const s = body?.op === 'step' ? readStep(body.step) : null;
+      if (s) {
+        await q`
+          INSERT INTO flow_steps (username, visit, device_id, place, note, found, src)
+          VALUES (${v.username}, ${s.visit}, ${device}, ${s.place}, ${s.note}, ${s.found}, ${s.src})`;
+      } else if (body?.op === 'leave' && typeof body.visit === 'string' && /^[a-z0-9]{8,32}$/.test(body.visit)) {
+        await q`
+          UPDATE flow_steps SET until = now()
+           WHERE id = (SELECT id FROM flow_steps WHERE username = ${v.username} AND visit = ${body.visit} ORDER BY id DESC LIMIT 1)`;
+      }
+      return ok();
+    }
 
     if (body?.op === 'views') {
       if (v.role === 'admin') return ok(); // the admin's own browsing isn't recorded
