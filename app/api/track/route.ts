@@ -5,10 +5,15 @@ import { getViewer } from '@/lib/users';
 import { ensureTrackingTables, deviceIdOf, pruneWithRollup } from '@/lib/devices';
 import { ensureEngageTables } from '@/lib/engage';
 import { ensureFlowTable } from '@/lib/flow';
+import { allFiles } from '@/lib/library';
+import { ikClient, folderOf } from '@/lib/imagekit';
+import { canSee } from '@/lib/users';
+import { reportBroken } from '@/lib/reach';
 import { readStep } from '@/lib/flow-rules';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const MEDIA = ['image', 'video', 'audio', 'other'];
@@ -55,6 +60,13 @@ export async function POST(req: NextRequest) {
     const moving = body?.op === 'step' || body?.op === 'leave';
     const quota = await takeRateLimit(moving ? 'track-step' : 'track', v.username, 40, 60);
     if (!quota.allowed) return ok(); // quietly dropped
+    // a browser could not show these: the server looks for itself
+    if (body?.op === 'broken') {
+      const ask = new Set((Array.isArray(body.ids) ? body.ids : []).filter((x): x is string => typeof x === 'string' && ID_RE.test(x)).slice(0, 24)), ik = ikClient();
+      if (!ik || !ask.size) return ok();
+      const files = (await allFiles(ik)).filter(f => ask.has(f.fileId) && canSee(v.folders ?? null, folderOf(f.filePath)));
+      return NextResponse.json({ down: await reportBroken(files) }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const device = deviceIdOf(req);
 
     // which place someone opened, and when they put the gallery away

@@ -5,13 +5,16 @@ import { Music, FileText, Play, ImageOff } from 'lucide-react';
 import { prettyName, type Item } from './types';
 
 /** What goes inside a tile: the thumbnail, or a placeholder for audio/other files. */
-export default function Thumb({ it }: { it: Item }) {
+export default function Thumb({ it, onBroken }: { it: Item; onBroken?: (id: string) => void }) {
   const [failed, setFailed] = useState(false);
   const [noVideo, setNoVideo] = useState(false);
   const [visible, setVisible] = useState(false);
   const videoPlaceholder = useRef<HTMLDivElement>(null);
+  const [again, setAgain] = useState(false);
+  /** One more try after a moment: a single slip of the network is not a missing picture. */
+  const slipped = () => { if (again) { setFailed(true); if (it.media === 'image') onBroken?.(it.id); } else setTimeout(() => setAgain(true), 1500); };
   const needsVideo = it.media === 'video' && (failed || !it.thumb);
-  useEffect(() => { setFailed(false); setNoVideo(false); }, [it.thumb, it.view]);
+  useEffect(() => { setFailed(false); setNoVideo(false); setAgain(false); }, [it.thumb, it.view]);
   useEffect(() => {
     if (!needsVideo || visible) return;
     const element = videoPlaceholder.current;
@@ -41,7 +44,7 @@ export default function Thumb({ it }: { it: Item }) {
   }
   if (needsVideo) {
     if (!visible || noVideo) return <div className="ph" ref={videoPlaceholder}><span className="ph-ico"><Play size={28} /></span><span className="ph-name">{it.name}</span></div>;
-    return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture onError={() => setNoVideo(true)} />;
+    return <video src={`${it.view}#t=0.5`} preload="metadata" muted playsInline disablePictureInPicture onError={() => { setNoVideo(true); onBroken?.(it.id); }} />;
   }
   if (failed) {
     return (
@@ -51,5 +54,5 @@ export default function Thumb({ it }: { it: Item }) {
       </div>
     );
   }
-  return <img src={it.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
+  return <img key={again ? 'again' : 'first'} src={it.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={slipped} />;
 }

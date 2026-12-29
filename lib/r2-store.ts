@@ -3,7 +3,7 @@ import { q, ensureSchema } from './db';
 import { gallery, ImageKitClient, isTrashPath, mediaOf, errMsg, type IKFile } from './imagekit';
 import { dirOf, placeData, type Place, type PlaceData } from './places';
 import { isPoolId, parsePoolReal, storageNodes } from './pool-config';
-import { bucketOf, copyName, isR2, parseR2, putGrant, r2, r2Delete, r2Get, r2Head, r2Put, r2Real, type R2 } from './r2';
+import { bucketOf, copyName, isR2, parseR2, putGrant, r2, r2Delete, r2Get, r2Head, r2Put, r2Real, type R2, partsGrant, partsJoin, partsDrop } from './r2';
 import { getSetting, setSetting } from './settings';
 import { invalidateLibraryCache } from './library';
 import { bandwidthHigh, lastUsage } from './guard';
@@ -72,18 +72,19 @@ async function r2Taken(): Promise<number> {
 /** Too big for one ImageKit upload? The free plan's limits, unless IMAGEKIT_MAX_UPLOAD_BYTES says otherwise. */
 export function tooBigForImageKit(bytes: number, mime: string): boolean {
   const own = Number(process.env.IMAGEKIT_MAX_UPLOAD_BYTES);
-  return bytes > (Number.isSafeInteger(own) && own > 0 ? own : mime.startsWith('video/') ? 100 * MB : 25 * MB);
+  return bytes > (Number.isSafeInteger(own) && own > 0 ? own : mime.startsWith('video/') ? 100 * MB : 20 * MB);
 }
 
 export type Route = { r2: boolean; why: string };
 /** Where should this file go? `refused`: ImageKit has just turned it down. */
-export async function route(bytes: number, mime: string, refused = false): Promise<Route> {
+export async function route(bytes: number, mime: string, refused = false, inParts = false): Promise<Route> {
   const b = r2(), kind = mime.split('/')[0] as keyof typeof R2_MAX;
   if (!b || !process.env.DATABASE_URL) return { r2: false, why: 'R2 is not set up' };
   if (!R2_MAX[kind]) return { r2: false, why: 'R2 takes pictures, videos and audio' };
   if (NEEDS_IMAGEKIT.test(mime)) return { r2: false, why: 'This picture format has to be converted by ImageKit' };
   if (bytes > R2_MAX[kind]) return { r2: false, why: `Too big: ${kind === 'image' ? '60 MB' : '2 GB'} is the most` };
   const wants = refused ? 'ImageKit turned it down'
+    : inParts ? 'Big files travel in parts, which ImageKit doesn’t take'
     : tooBigForImageKit(bytes, mime) ? 'Too big for ImageKit'
     : (await r2Mode()) === 'r2' ? 'Set to always use R2'
     : await bandwidthHigh() ? 'ImageKit’s bandwidth is nearly used up'
@@ -132,6 +133,21 @@ export async function grantR2(uuid: string, name: string, mime: string, bytes: n
   await q`INSERT INTO r2_jobs (id, kind, info, bytes) VALUES (${stored}, 'upload', ${b.identity}, ${bytes}) ON CONFLICT (id) DO NOTHING`;
   return { stored, identity: b.identity, ...putGrant(b, stored, mime) };
 }
+/** The same for a big file: a link for every part. */
+export async function grantParts(uuid: string, name: string, mime: string, bytes: number) {
+  const b = r2();
+  if (!b) throw new Error('R2 is not set up');
+  await ensureR2Tables();
+  const stored = r2Name(uuid, name, mime);
+  await q`INSERT INTO r2_jobs (id, kind, info, bytes) VALUES (${stored}, 'upload', ${b.identity}, ${bytes}) ON CONFLICT (id) DO NOTHING`;
+  return { stored, identity: b.identity, ...await partsGrant(b, stored, mime, bytes) };
+}
+export async function joinParts(stored: string, uploadId: string, bytes: number): Promise<boolean> {
+  const b = r2();
+  if (!b) throw Object.assign(new Error('The R2 settings changed during this upload'), { status: 503 });
+  return partsJoin(b, stored, uploadId, bytes);
+}
+export async function dropParts(stored: string, uploadId: string): Promise<void> { const b = r2(); if (b) await partsDrop(b, stored, uploadId); }
 
 /** Make the smaller copies of a picture. Null: it can't be read as a picture, so the original is shown as it is. */
 async function copies(b: R2, name: string, body: Buffer): Promise<{ bytes: number; width?: number; height?: number } | null> {

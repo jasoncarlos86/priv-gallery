@@ -1,6 +1,7 @@
 import { NextResponse, after, type NextRequest } from 'next/server';
 import { maybeCheckUsage, notices } from '@/lib/guard';
 import { rescueStep } from '@/lib/rescue';
+import { onlineNow } from '@/lib/presence';
 import { getViewer } from '@/lib/users';
 import { q, ensureSchema } from '@/lib/db';
 import { ensureInboxTable } from '@/lib/inbox';
@@ -15,6 +16,7 @@ const headers={'Cache-Control':'private, no-store'};
 export async function GET(req:NextRequest){
   try{
     if((await getViewer(req))?.role!=='admin')return NextResponse.json({error:'Forbidden'},{status:403,headers});
+    if(req.nextUrl.searchParams.get('online')==='1')return NextResponse.json({online:await onlineNow()},{headers});
     await ensureSchema();await ensureInboxTable();
     const [counts]=await q<{reports:number;inbox:number;signups:number;indexed:number;revision:string}>`
       SELECT (SELECT count(DISTINCT file_id)::int FROM reports WHERE status='open') AS reports,
@@ -31,6 +33,6 @@ export async function GET(req:NextRequest){
       SELECT id::text,at::text,actor,action,target FROM activity_log ORDER BY id DESC LIMIT 12`;
     after(()=>maybeCheckUsage().then(()=>rescueStep()).catch(e=>console.warn('[usage]',e)));
     const usage=await notices().catch(()=>[]);
-    return NextResponse.json({ ...counts,events,notices:usage },{headers});
+    return NextResponse.json({ ...counts,events,notices:usage,online:await onlineNow().catch(()=>[]) },{headers});
   }catch(e){console.error('[admin live]',e);return NextResponse.json({error:'Live updates unavailable'},{status:503,headers});}
 }

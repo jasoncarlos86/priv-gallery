@@ -8,6 +8,7 @@ import { hiddenIdsFor, lockShaper } from '@/lib/filelocks';
 import { versionInfo } from '@/lib/versions';
 import { ensureSeenTable, sinceFor } from '@/lib/seen';
 import { pool } from '@/lib/walk';
+import { hereNow } from '@/lib/presence';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,6 +65,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (v.role === 'admin') return NextResponse.json({ off: true }, noStore); // the one who added them
+    if (!req.headers.has('x-view-as')) await hereNow(v.username).catch(() => {});
     const last = await lastArrival(), after = readMark(sp.get('mark'), v.username), mark = `${v.username}:${last}`;
     if (after !== null && last <= after) return NextResponse.json({ mark }, noStore);
 

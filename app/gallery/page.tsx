@@ -41,6 +41,7 @@ import { useStep } from '../components/useStep';
 import { placeOf } from '@/lib/flow-rules';
 import { useAccess } from './hooks/useAccess';
 import { useFeed } from './hooks/useFeed';
+import { useBroken } from './hooks/useBroken';
 import { useBell } from './hooks/useBell';
 import { isConnectedPath } from '@/lib/folder-names';
 import Link from 'next/link';
@@ -197,7 +198,7 @@ export default function GalleryPage() {
   const onReset = useCallback(() => { setOpen(null); setTrail([]); setSelected(new Set()); }, []);
   const onRestoreOpen = useCallback((i: number) => setOpen(i), []);
   const {
-    items, setItems, total, busy, done, err, restoring, reloadTick,
+    items, setItems, total, resting, busy, done, err, restoring, reloadTick,
     sentinel, loadRef, restoringRef, loadedAtRef,
     reload, refreshInPlace, refreshInbox, restoreTo, dropFromFeed
   } = useFeed({
@@ -211,6 +212,18 @@ export default function GalleryPage() {
   const currentVersions = open !== null ? items[open]?.versions ?? null : null;
   const following = trail.length > 0;
   const viewing = open !== null || following;
+  // what can't be loaded leaves the screen; the admin still sees it on the boards, to look after it
+  const { broken, onBroken } = useBroken(`${folder}|${kind}|${sort}|${reloadTick}`);
+  const hideBroken = isForYou || !isAdmin;
+  useEffect(() => {
+    if (!broken.size || viewing) return; // the open picture is found by its place in the list
+    setItems(l => (l.some(i => broken.has(i.id)) ? l.filter(i => !broken.has(i.id)) : l));
+    const t = setTimeout(() => {
+      const el = sentinel.current;
+      if (el && el.getBoundingClientRect().top < window.innerHeight + 600) void loadRef.current();
+    }, 60);
+    return () => clearTimeout(t);
+  }, [broken, viewing, setItems, sentinel, loadRef]);
   const shownItem: Item | null = trail[trail.length - 1] ?? alt ?? (open !== null ? items[open] ?? null : null);
 
   const bell = useBell({ kick, me, isNewView, shownItem });
@@ -1022,6 +1035,7 @@ export default function GalleryPage() {
       saved={savedIds.has(it.id)}
       onActivate={() => (selecting ? toggle(it.id) : openAt(i))}
       onFav={() => void toggleFav(it)}
+      onBroken={hideBroken ? onBroken : undefined}
       onSave={canBoard ? () => void quickSave(it) : undefined}
       dup={isInbox && dupes.byId.has(it.id) ? { exact: dupes.byId.get(it.id)!.kind === 'exact', onOpen: () => setDupAt(it.id) } : undefined}
       menu={isInbox ? undefined : {
@@ -1034,6 +1048,7 @@ export default function GalleryPage() {
   );
 
   const emptyText = isNewView ? 'Nothing new right now.'
+    : (isForYou && resting) || broken.size ? 'The pictures can’t be reached just now. Nothing is lost: they come back by themselves.'
     : isForYou ? 'Nothing to pick from yet.'
     : isSearch ? `No matches for “${searchText}”.`
     : isSmart ? `Nothing matched “${searchText}”. Try describing it differently.`
@@ -1055,6 +1070,7 @@ export default function GalleryPage() {
     <div className="with-rail">
     <Rail
       spot={isInbox ? 'inbox' : 'home'} me={me} adminDot={adminDot} adminHref={adminHref}
+      online={counts.online}
       inbox={{ count: counts.inboxCount, onOpen: () => pickFolder(INBOX) }}
       bell={{ open: bell.bellOpen, count: bellCount, title: bell.notes.unread ? `${bell.notes.unread} replies and mentions` : bell.newCount ? `${bell.newCount} new` : 'Nothing new', onClick: () => void bell.openBell() }}
       onUpload={uploadTo} uploadLabel={`Upload to ${contextTitle}`}
@@ -1186,7 +1202,7 @@ export default function GalleryPage() {
       {busy && !restoring && !items.length && !err && <div className="feed-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <span key={i} />)}</div>}
       {(busy || restoring) && <p className={items.length ? 'muted page-note' : 'sr'} role="status">{loadingText}</p>}
       {done && items.length > 0 && !busy && !restoring && (
-        <p className="muted page-note">You’ve seen all {items.length} {noun}</p>
+        <p className="muted page-note">You’ve seen all {items.length} {noun}{(isForYou ? Math.max(resting, broken.size) : broken.size) > 0 && `. ${isForYou ? Math.max(resting, broken.size) : broken.size} can’t be loaded just now and will come back by themselves`}</p>
       )}
 
       {showTop && !selecting && !shown && <button className="icon-btn gallery-top" aria-label="Back to top" title="Back to top" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={20} /></button>}

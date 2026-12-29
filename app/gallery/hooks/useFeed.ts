@@ -33,6 +33,8 @@ export function useFeed(o: Opts) {
 
   const [items, setItems] = useState<Item[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  /** For you: how many are left out because their storage can't hand them out just now. */
+  const [resting, setResting] = useState(0);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [err, setErr] = useState('');
@@ -54,6 +56,7 @@ export function useFeed(o: Opts) {
   const restoreRef = useRef<Restore | null>(null);
   const restoringRef = useRef(false);
   const loadedAtRef = useRef(Date.now());
+  const startedRef = useRef(false);
 
   useEffect(() => { lenRef.current = items.length; }, [items.length]);
 
@@ -170,6 +173,10 @@ export function useFeed(o: Opts) {
     loadedAtRef.current = Date.now();
 
     const r = restoreRef.current;
+    // "For you" is mixed anew on every visit, so there is no old place to go back to. Kept while a picture is open, and when the list is only refreshed.
+    const sameMix = folder === 'foryou' && !!r?.initial && (!!r.openId || startedRef.current);
+    if (folder === 'foryou' && r?.initial && !sameMix) { r.y = 0; r.n = 0; }
+    startedRef.current = true;
     if (r?.initial) {
       r.initial = false;
       if (r.key !== key) { r.y = 0; r.n = 0; }
@@ -186,7 +193,10 @@ export function useFeed(o: Opts) {
     }
 
     skipRef.current = 0;
-    feedRef.current = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now());
+    let mix = feedRef.current;
+    if (sameMix && !mix) try { mix = sessionStorage.getItem('g.mix') || ''; } catch {}
+    feedRef.current = sameMix && mix ? mix : typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Date.now()) + Math.random();
+    if (folder === 'foryou') try { sessionStorage.setItem('g.mix', feedRef.current); } catch {}
     busyRef.current = false;
     idsRef.current = new Set();
     setItems([]);
@@ -206,6 +216,7 @@ export function useFeed(o: Opts) {
     }
 
     setTotal(null);
+    setResting(0);
     const countReq = isSmartKey(folder)
       ? smartVector(folder.slice(SMART.length)).then(v => fetch(countUrl(folder, kind, v)))
       : fetch(countUrl(folder, kind) + (folder === 'foryou' ? '&feed=' + encodeURIComponent(feedRef.current) : ''));
@@ -214,8 +225,9 @@ export function useFeed(o: Opts) {
         if (r2.status === 401) { kick(); return {}; }
         return r2.ok ? r2.json() : {};
       })
-      .then((d: { total?: number | null; count?: number }) => {
+      .then((d: { total?: number | null; count?: number; resting?: number }) => {
         if (keyRef.current !== key) return;
+        setResting(d.resting ?? 0);
         setTotal(typeof d.total === 'number' ? d.total : typeof d.count === 'number' ? d.count : null);
       })
       .catch(() => {});
@@ -316,7 +328,7 @@ export function useFeed(o: Opts) {
   }, [saveScroll]);
 
   return {
-    items, setItems, total, busy, done, err, restoring, reloadTick,
+    items, setItems, total, resting, busy, done, err, restoring, reloadTick,
     sentinel, loadRef, restoringRef, loadedAtRef,
     reload, refreshInPlace, refreshInbox, restoreTo, dropFromFeed
   };

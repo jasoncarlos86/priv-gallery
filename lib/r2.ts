@@ -63,7 +63,7 @@ const mac = (k: string | Buffer, s: string) => createHmac('sha256', k).update(s,
 const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
 type Sign = {
-  method: 'GET' | 'PUT' | 'HEAD' | 'DELETE'; host: string; path: string; key: string; secret: string;
+  method: 'GET' | 'PUT' | 'POST' | 'HEAD' | 'DELETE'; host: string; path: string; key: string; secret: string;
   expires: number; at: Date; region?: string; headers?: Record<string, string>; query?: Record<string, string>;
 };
 /** An S3 link that carries its own signature. Any header named here must be sent exactly as given. */
@@ -102,8 +102,8 @@ export function putGrant(b: R2, name: string, mime: string, expires = 900) {
 
 /* ---------------- the server's own calls ---------------- */
 
-async function call(b: R2, method: Sign['method'], name: string, o: { headers?: Record<string, string>; body?: Uint8Array; ms?: number } = {}): Promise<Response> {
-  const url = presign({ method, host: b.host, path: `/${b.bucket}/${name}`, key: b.key, secret: b.secret, at: new Date(), expires: 300, headers: o.headers });
+async function call(b: R2, method: Sign['method'], name: string, o: { headers?: Record<string, string>; body?: Uint8Array; ms?: number; query?: Record<string, string> } = {}): Promise<Response> {
+  const url = presign({ method, host: b.host, path: `/${b.bucket}/${name}`, key: b.key, secret: b.secret, at: new Date(), expires: 300, headers: o.headers, query: o.query });
   for (let n = 0; ; n++) {
     const r = await fetch(url, { method, headers: o.headers, body: o.body as BodyInit | undefined, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(o.ms ?? 15_000) });
     if ((r.status === 429 || r.status >= 500) && n < 2) { await new Promise(x => setTimeout(x, 500 * (n + 1))); continue; }
@@ -122,6 +122,34 @@ function explain(status: number, code: string): string {
   return `Cloudflare R2 error ${status}${code ? ` (${code})` : ''}`;
 }
 const missing = (e: unknown) => (e as { status?: number })?.status === 404 && (e as { code?: string }).code !== 'NoSuchBucket';
+
+/* ---------------- big files in parts ----------------
+ * One very big request from a userscript can hang in the browser without a word. Parts of 8 MB show progress, and a lost one is
+ * sent again by itself. R2 clears uploads that nobody finished after 7 days. */
+
+export const PART = 8 * 1024 * 1024;
+export async function partsGrant(b: R2, name: string, mime: string, bytes: number, expires = 6 * 3600): Promise<{ uploadId: string; urls: string[] }> {
+  const xml = await (await call(b, 'POST', name, { headers: { 'content-type': mime }, query: { uploads: '' } })).text();
+  const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(xml)?.[1];
+  if (!uploadId) throw new Error('Cloudflare R2 did not start the upload');
+  const at = new Date(), urls = Array.from({ length: Math.ceil(bytes / PART) }, (_, i) =>
+    presign({ method: 'PUT', host: b.host, path: `/${b.bucket}/${name}`, key: b.key, secret: b.secret, at, expires, query: { partNumber: String(i + 1), uploadId } }));
+  return { uploadId, urls };
+}
+/** Put the parts together. False: some are missing. R2 says itself what it has, so a lost answer doesn't matter. */
+export async function partsJoin(b: R2, name: string, uploadId: string, bytes: number): Promise<boolean> {
+  if (await r2Head(b, name)) return true; // joined before
+  const xml = await call(b, 'GET', name, { query: { uploadId, 'max-parts': '1000' } }).then(r => r.text()).catch(e => { if (missing(e)) return ''; throw e; });
+  const parts = [...xml.matchAll(/<Part>([\s\S]*?)<\/Part>/g)].map(m => ({
+    n: Number(/<PartNumber>(\d+)</.exec(m[1])?.[1]), size: Number(/<Size>(\d+)</.exec(m[1])?.[1]), tag: (/<ETag>([^<]+)</.exec(m[1])?.[1] ?? '').replace(/&quot;|"/g, '')
+  })).sort((x, y) => x.n - y.n);
+  if (parts.length !== Math.ceil(bytes / PART) || parts.reduce((s, p) => s + p.size, 0) !== bytes) return false;
+  const body = `<CompleteMultipartUpload>${parts.map(p => `<Part><PartNumber>${p.n}</PartNumber><ETag>&quot;${p.tag}&quot;</ETag></Part>`).join('')}</CompleteMultipartUpload>`;
+  const answer = await (await call(b, 'POST', name, { query: { uploadId }, headers: { 'content-type': 'application/xml' }, body: new TextEncoder().encode(body), ms: 45_000 })).text();
+  if (/<Error>/.test(answer)) throw new Error('Cloudflare R2 could not put the parts together');
+  return true;
+}
+export const partsDrop = (b: R2, name: string, uploadId: string) => call(b, 'DELETE', name, { query: { uploadId } }).then(() => {}).catch(() => {});
 
 export async function r2Head(b: R2, name: string): Promise<{ size: number; mime: string } | null> {
   const r = await call(b, 'HEAD', name).catch(e => { if (missing(e)) return null; throw e; });

@@ -7,6 +7,8 @@ import { LayoutDashboard, Users, Activity, Flag, Settings, ArrowLeft, Route, Sca
 import Mark from '../components/Mark';
 import ThemeSwitch from '../components/ThemeSwitch';
 import Tour from '../components/Tour';
+import OnlineNow from '../components/OnlineNow';
+import type { Online } from '@/lib/presence';
 import UsageNotice, { type UsageNews } from '../components/UsageNotice';
 import { adminTour } from './tourSteps';
 import { useVisiblePoll } from '@/lib/visible-poll';
@@ -31,7 +33,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [mobileOpen,setMobileOpen]=useState(false);
   useEffect(()=>setMobileOpen(false),[path]);
 
-  type Live={reports:number;inbox:number;signups:number;indexed:number;revision:string;notices?:UsageNews[];events:{id:string;actor:string|null;action:string;target:string|null}[]};
+  type Live={reports:number;inbox:number;signups:number;indexed:number;revision:string;notices?:UsageNews[];online?:Online[];events:{id:string;actor:string|null;action:string;target:string|null}[]};
   const previous=useRef<Live|null>(null);
   const [live,setLive]=useState<Live|null>(null);
   const [updates,setUpdates]=useState<string[]>([]);
@@ -75,10 +77,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="adm">
-      <header className="adm-mobile-bar"><strong><Mark size={28}/> Admin</strong><ThemeSwitch/>{notificationButton}<button className="btn" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(x=>!x)}>{mobileOpen?<X size={20}/>:<Menu size={20}/>} {mobileOpen?'Close':'Menu'}</button></header>
+      <header className="adm-mobile-bar"><strong><Mark size={28}/> Admin</strong><ThemeSwitch/><OnlineNow look="nav" list={live?.online??[]}/>{notificationButton}<button className="btn" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(x=>!x)}>{mobileOpen?<X size={20}/>:<Menu size={20}/>} {mobileOpen?'Close':'Menu'}</button></header>
       <nav id="admin-navigation" className={'adm-nav'+(mobileOpen?' mobile-open':'')} aria-label="Admin" data-tour="admin-nav">
         <div className="adm-brand"><Mark size={36} /><span>Admin</span><ThemeSwitch /></div>
-        <div className="admin-live-nav">{notificationButton}<small className="muted">{connected?'Live · checks every 8s':'Connecting / reconnecting'}</small></div>
+        <div className="admin-live-nav"><OnlineNow look="nav" list={live?.online??[]}/>{notificationButton}<small className="muted">{connected?'Live · checks every 8s':'Connecting / reconnecting'}</small></div>
         {NAV.map((n,i) => {
           const Icon = n.icon;
           return (

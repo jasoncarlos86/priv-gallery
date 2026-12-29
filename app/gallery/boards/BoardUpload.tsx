@@ -57,7 +57,7 @@ export default function BoardUpload({boards,usage,initial,onDone}:{boards:BoardI
     {!usage.enabled?<p role="status">Uploads are disabled by your administrator.</p>:<>
       <input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" hidden onChange={e=>{if(e.target.files)select(e.target.files);e.target.value='';}}/>
       <button className={`board-drop${drag?' dragging':''}`} disabled={running} onClick={()=>input.current?.click()} onDragOver={e=>{e.preventDefault();if(!running)setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!running)select(e.dataTransfer.files);}}>
-        <UploadCloud size={28}/><strong>Choose images or videos</strong><span>or drop files here · pictures up to 25 MB, videos up to 100 MB</span>
+        <UploadCloud size={28}/><strong>Choose images or videos</strong><span>or drop files here · pictures up to 20 MB, videos up to 100 MB</span>
       </button>
       <div className="board-upload-queue">{entries.map(e=><div key={e.id} className="board-upload-row"><span><strong>{e.file.name}</strong><small>{e.error||e.status} · {fmtBytes(e.file.size)}</small>{e.status==='uploading'&&<progress max={100} value={e.progress}/>}</span>{e.status==='done'?<CheckCircle2 size={18}/>:<button disabled={running} onClick={()=>setEntries(p=>p.filter(x=>x.id!==e.id))}>Remove</button>}</div>)}</div>
       <button className="board-primary" disabled={running||!entries.some(e=>e.status==='queued'||(e.status==='error'&&e.fileId&&e.reservation))} onClick={()=>void start()}>{running?'Uploading…':'Upload'}</button>

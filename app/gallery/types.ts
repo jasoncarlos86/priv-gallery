@@ -66,7 +66,7 @@ export const HEARTBEAT = 30_000;
 export const MIN_CHECK_GAP = 10_000;
 export const UPLOAD_CONCURRENCY = 3;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
-export const MAX_OTHER_BYTES = 25 * 1024 * 1024;
+export const MAX_OTHER_BYTES = 20 * 1024 * 1024;
 // signed links last at least an hour; refresh the page's links well before that
 export const STALE_MS = 50 * 60_000;
 

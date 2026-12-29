@@ -17,6 +17,8 @@ export type Pick = { file: IKFile; reason: string };
 
 const TTL = 10 * 60_000;
 const DAY = 86_400_000;
+/** How much each visit is mixed. Taste, news and what was seen before still count, but the top is a new one every time. */
+const SHUFFLE = 6;
 const cache = new Map<string, { at: number; picks: Pick[] }>();
 const inFlight = new Map<string, Promise<Pick[]>>();
 
@@ -26,7 +28,7 @@ type Scored = RankedCandidate & { file: IKFile; reason: string };
  * A personal ranking of everything this person may see:
  * pictures close to ones they loved (and to their taste overall), folders and kinds they favour,
  * tags of what they loved, what's popular, what's new — minus dislikes, with seen and saved
- * things pushed down, and no long runs from one folder.
+ * things pushed down, no long runs from one folder, and mixed anew for every visit (`feed`).
  */
 export async function forYou(ik: ImageKit, username: string, folders: string[] | null, kind: string, locked: Set<string> = new Set(), feed = ''): Promise<Pick[]> {
   const key = createHash('sha256').update(JSON.stringify([username,kind,folders?.slice().sort() ?? null,[...locked].sort(),feed])).digest('hex');
@@ -35,7 +37,7 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
 
   const running = inFlight.get(key);
   if (running) return running;
-  const work = buildPicks(ik, username, folders, kind, locked);
+  const work = buildPicks(ik, username, folders, kind, locked, feed);
   inFlight.set(key, work);
   try {
     const picks = await work;
@@ -45,7 +47,7 @@ export async function forYou(ik: ImageKit, username: string, folders: string[] |
   } finally { inFlight.delete(key); }
 }
 
-async function buildPicks(ik: ImageKit, username: string, folders: string[] | null, kind: string, locked: Set<string>): Promise<Pick[]> {
+async function buildPicks(ik: ImageKit, username: string, folders: string[] | null, kind: string, locked: Set<string>, feed: string): Promise<Pick[]> {
   await ensureTrackingTables();
   await ensureEngageTables();
   await ensureTagTables();
@@ -174,6 +176,8 @@ async function buildPicks(ik: ImageKit, username: string, folders: string[] | nu
   }
 
   const now = Date.now();
+  // every visit has its own shuffle; nothing known about someone yet: only the shuffle
+  const seed = username + '|' + (feed || Math.floor(now / DAY)), stranger = !loved.length && seenRows.length < 12;
   const scored: Scored[] = [];
 
   for (const f of files) {
@@ -219,16 +223,16 @@ async function buildPicks(ik: ImageKit, username: string, folders: string[] | nu
       [2 * fresh, 'Recently added'],
       [1 * ma, '']
     ];
-    const ageDays = Math.floor(now / DAY);
     const negative = Math.max(0, ...(tagsOf.get(f.fileId) ?? []).map(t => (negatives.get(t) ?? 0) / (1 + (tagWeight.get(t) ?? 0))));
-    let score = parts.reduce((s, [v]) => s + v, 0) + dailyJitter(username + '|' + ageDays + '|' + f.fileId) * 0.5 - Math.min(4, negative * 0.8);
+    let score = parts.reduce((s, [v]) => s + v, 0) + dailyJitter(seed + '|' + f.fileId) * SHUFFLE - Math.min(4, negative * 0.8);
     const top = parts.filter(([, r]) => r).sort((a, b) => b[0] - a[0])[0];
-    const reason = top && top[0] > 0.15 ? top[1] : 'Something different';
+    let reason = top && top[0] > 0.15 ? top[1] : 'Something different';
 
     const previous = seen.get(f.fileId);
     if (previous) score -= 1.5 + 4 * Math.exp(-Math.max(0, Number(previous.age)) / 10) + Math.min(2, Math.log1p(previous.n));
     else score += 2;
     if (liked.has(f.fileId)) score -= 5;
+    if (stranger) { score = dailyJitter(seed + '|' + f.fileId) * 10; reason = ''; }
     scored.push({ file: f, id: f.fileId, media, folder, score, reason, unseen: !previous, fingerprint: hashes.get(f.fileId) });
   }
 

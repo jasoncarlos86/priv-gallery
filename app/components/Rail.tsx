@@ -4,11 +4,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import {
-  Bell, CircleHelp, Inbox, Compass, FolderHeart, FolderPlus, Home, Keyboard, LogOut, Plus, Route, ShieldCheck, ImageUp, UserRound, UploadCloud
+  Bell, CircleHelp, Inbox, Compass, FolderHeart, FolderPlus, Home, Keyboard, LogOut, Plus, Route, ShieldCheck, ImageUp, UserRound, UsersRound, UploadCloud
 } from 'lucide-react';
 import Mark from './Mark';
 import ThemeSwitch, { ThemePicker } from './ThemeSwitch';
 import Shortcuts from './Shortcuts';
+import OnlineNow from './OnlineNow';
+import type { Online } from '@/lib/presence';
 import { useNudge } from './useNudge';
 import './rail.css';
 
@@ -33,6 +35,8 @@ export default function Rail(p: {
   adminDot?: number;
   /** Admin: what was sent in and waits to be filed. Pages without this ask for the number themselves. */
   inbox?: { count: number; onOpen: () => void };
+  /** Admin: who has the gallery open. Pages without this ask for themselves. */
+  online?: Online[];
   adminHref?: string;
   /** Admin, inside a folder: upload straight into it. */
   onUpload?: () => void;
@@ -118,6 +122,7 @@ export default function Rail(p: {
           <Menu.Item className="menu-item" asChild><Link href="/gallery/profile"><UserRound size={20} /> Account and security</Link></Menu.Item>
           {admin && <Menu.Item className="menu-item" asChild><a href="/gallery?f=inbox"><Inbox size={20} /> Inbox {badge}</a></Menu.Item>}
           {admin && <Menu.Item className="menu-item" asChild><Link href={p.adminHref || '/admin'}><ShieldCheck size={20} /> Admin {!!p.adminDot && <span className="dot">{p.adminDot}</span>}</Link></Menu.Item>}
+          {admin && withHelp && p.online && <Menu.Item className="menu-item" asChild><Link href="/admin"><UsersRound size={20} /> {p.online.length} online now</Link></Menu.Item>}
           {withHelp && helpItems}
           <div className="menu-sep" />
           <div style={{ padding: '2px 4px 6px' }}><ThemePicker /></div>
@@ -151,6 +156,7 @@ export default function Rail(p: {
               : <a className="icon-btn" href="/gallery?f=inbox" aria-label={inboxLabel}><Inbox size={23} />{badge}</a>}
           </Tip>
         )}
+        {admin && <Tip tip="Online now"><OnlineNow list={p.online} /></Tip>}
         <span className="rail-gap" />
         <Tip tip="Light or dark"><ThemeSwitch /></Tip>
         <Menu.Root>

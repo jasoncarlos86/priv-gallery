@@ -4,7 +4,8 @@ import { gallery, ImageKitClient, INBOX, mediaOf, type IKFile } from './imagekit
 import { parseInboxUpload } from './inbox-pool';
 import { placeData, tagged, type PlaceData } from './places';
 import { candidates, POOL_PREFIX, poolEnabled, poolFileId, poolReal, storageNodes } from './pool-config';
-import { claimed, grantR2, r2FileId, receiveR2, route, tooBigForImageKit } from './r2-store';
+import { PART } from './r2';
+import { claimed, dropParts, grantParts, grantR2, joinParts, r2FileId, receiveR2, route, tooBigForImageKit } from './r2-store';
 
 /*
  * Inbox protocol 3. The gallery alone decides where a file goes. The Grok and X script says what it has, gets one
@@ -13,6 +14,8 @@ import { claimed, grantR2, r2FileId, receiveR2, route, tooBigForImageKit } from 
  *
  *   choose  { mime, versions: [bytes, ...] }   which version of a video fits, best first   -> { pick }
  *   place   { name, mime, bytes }              -> { ticket, send: { method, url, headers?, fields? } }
+ *           can: ['parts']                 this script can send a big file in parts   -> send: { method: 'PARTS', size, urls }
+ *           can: ['url']                   it knows a public address of the file, which ImageKit can fetch by itself
  *   refused { ticket, status, message }        the storage said no                          -> another order, or why not
  *   done    (/api/inbox/done) { ticket, … }    the gallery looks for the file itself; 404 + missing: it never arrived
  */
@@ -27,7 +30,9 @@ const secret = () => {
 const keyId = (req: Request) => createHash('sha256').update(req.headers.get('x-inbox-key') || '').digest('hex');
 
 /** slot 0 is R2, 1 the gallery's own ImageKit, more only with the pool on. */
-type Ticket = { slot: number; identity: string; name: string; stored: string; bytes: number; mime: string; uuid: string; keyId: string; not: number[] };
+type Ticket = { slot: number; identity: string; name: string; stored: string; bytes: number; mime: string; uuid: string; keyId: string; not: number[]; can?: string[]; up?: string };
+/** From here on one request from a userscript is not safe any more. */
+const BIG = 12 * 1024 * 1024;
 
 /** The best version some storage will take. */
 export async function chooseVersion(body: Record<string, unknown>): Promise<{ pick: number }> {
@@ -43,13 +48,17 @@ export async function chooseVersion(body: Record<string, unknown>): Promise<{ pi
 }
 
 /** One order for one file. `not`: storages that already refused it. */
-async function order(req: Request, f: { name: string; mime: string; bytes: number }, not: number[]) {
-  const uuid = randomUUID(), base = { ...f, uuid, keyId: keyId(req), not };
+async function order(req: Request, f: { name: string; mime: string; bytes: number }, not: number[], can: string[] = []) {
+  const uuid = randomUUID(), base = { ...f, uuid, keyId: keyId(req), not, ...(can.length ? { can } : {}) }, parts = can.includes('parts') && f.bytes > BIG;
   const give = async (t: Omit<Ticket, keyof typeof base>, send: object) => ({
     protocol: 3, send, ticket: await new SignJWT({ ...base, ...t }).setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer('priv-gallery').setAudience(AUDIENCE).setIssuedAt().setExpirationTime('24h').sign(secret())
   });
-  const to = not.includes(0) ? { r2: false, why: '' } : await route(f.bytes, f.mime, not.includes(1));
+  const to = not.includes(0) ? { r2: false, why: '' } : await route(f.bytes, f.mime, not.includes(1), parts && !can.includes('url'));
+  if (to.r2 && parts) {
+    const g = await grantParts(uuid, f.name, f.mime, f.bytes);
+    return give({ slot: 0, identity: g.identity, stored: g.stored, up: g.uploadId }, { method: 'PARTS', size: PART, urls: g.urls });
+  }
   if (to.r2) {
     const g = await grantR2(uuid, f.name, f.mime, f.bytes);
     return give({ slot: 0, identity: g.identity, stored: g.stored }, { method: 'PUT', url: g.url, headers: g.headers });
@@ -68,7 +77,8 @@ async function order(req: Request, f: { name: string; mime: string; bytes: numbe
 export async function placeFile(req: Request, body: Record<string, unknown>) {
   if (!process.env.DATABASE_URL) throw oops('Storage database unavailable', 503);
   const { name, mime, bytes } = parseInboxUpload(body);
-  return order(req, { name, mime, bytes }, []);
+  const can = (Array.isArray(body.can) ? body.can : []).filter((x): x is string => x === 'parts' || x === 'url');
+  return order(req, { name, mime, bytes }, [], can);
 }
 
 async function open(req: Request, ticket: unknown): Promise<Ticket> {
@@ -84,8 +94,8 @@ async function open(req: Request, ticket: unknown): Promise<Ticket> {
 export async function refusedFile(req: Request, body: Record<string, unknown>) {
   const t = await open(req, body.ticket), said = String(body.message ?? '').replace(/\s+/g, ' ').slice(0, 200);
   console.warn('[inbox] storage', t.slot, 'refused', t.bytes, 'bytes:', Number(body.status) || 0, said);
-  if (t.slot === 0) await claimed(t.stored);
-  return order(req, { name: t.name, mime: t.mime, bytes: t.bytes }, [...t.not, t.slot])
+  if (t.slot === 0) { if (t.up) await dropParts(t.stored, t.up); await claimed(t.stored); }
+  return order(req, { name: t.name, mime: t.mime, bytes: t.bytes }, [...t.not, t.slot], t.can)
     .catch(e => { throw (e as { status?: number }).status === 507 && said ? oops(`${(e as Error).message}. The last storage said: ${said}`, 507) : e; });
 }
 
@@ -99,6 +109,7 @@ export async function arrivedFile(req: Request, ticket: unknown): Promise<Arrive
     await had?.sync(0);
     const row = had?.get(id);
     if (row) return { id, name: row.name, real: row.real, data: row.data, after: nothing };
+    if (t.up && !(await joinParts(t.stored, t.up, t.bytes))) throw never();
     const got = await receiveR2(t.stored, t.identity, t.bytes, t.mime).catch(e => { throw (e as { status?: number }).status === 409 ? never() : e; });
     return { id, name, ...got, after: () => claimed(t.stored) };
   }

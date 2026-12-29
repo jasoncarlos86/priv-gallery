@@ -8,7 +8,7 @@ import './tile.css';
 
 export type TileMenu = { onSaveTo?: () => void; onSimilar?: () => void; onHide?: () => void; onReport?: () => void };
 
-export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, saved, onActivate, onFav, onSave, menu, dup }: {
+export default function Tile({ it, ratio, selecting, selected, fav, isNew, details, saved, onActivate, onFav, onSave, menu, dup, onBroken }: {
   it: Item;
   ratio?: number;
   selecting: boolean;
@@ -20,6 +20,8 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
   saved?: boolean;
   onActivate: () => void;
   onFav: () => void;
+  /** The picture can't be loaded. */
+  onBroken?: (id: string) => void;
   /** One press: onto the board used last. */
   onSave?: () => void;
   menu?: TileMenu;
@@ -43,7 +45,7 @@ export default function Tile({ it, ratio, selecting, selected, fav, isNew, detai
   const hasMenu = !!menu && Object.values(menu).some(Boolean);
   return (
     <div className={`cell${details ? ' with-details' : ''}${selected ? ' sel' : ''}${selecting ? ' picking' : ''}`} style={style}>
-      <Thumb it={it} />
+      <Thumb it={it} onBroken={onBroken} />
       {/* Inline on purpose: the picture stays pressable even if the stylesheet fails to load. */}
       <button type="button" className="tile-activate" style={{ position: 'absolute', inset: 0, zIndex: 1, width: '100%', height: '100%' }} aria-label={it.reason ? `${title}. ${it.reason}` : title} aria-pressed={selecting ? selected : undefined} onClick={onActivate} />
 

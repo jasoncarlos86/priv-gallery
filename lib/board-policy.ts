@@ -21,8 +21,8 @@ export function mayReadBoardItem(actor: BoardActor, board: { owner_key: string; 
 export const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export const FILE_ID = /^[A-Za-z0-9_-]{6,64}$/;
 export const UPLOAD_TYPES: Record<string,{ ext: string; media: 'image' | 'video'; max: number }> = {
-  'image/jpeg': {ext:'jpg',media:'image',max:25*1024*1024}, 'image/png': {ext:'png',media:'image',max:25*1024*1024},
-  'image/webp': {ext:'webp',media:'image',max:25*1024*1024}, 'image/gif': {ext:'gif',media:'image',max:25*1024*1024},
+  'image/jpeg': {ext:'jpg',media:'image',max:20*1024*1024}, 'image/png': {ext:'png',media:'image',max:20*1024*1024},
+  'image/webp': {ext:'webp',media:'image',max:20*1024*1024}, 'image/gif': {ext:'gif',media:'image',max:20*1024*1024},
   'video/mp4': {ext:'mp4',media:'video',max:100*1024*1024}, 'video/webm': {ext:'webm',media:'video',max:100*1024*1024},
   'video/quicktime': {ext:'mov',media:'video',max:100*1024*1024}
 };

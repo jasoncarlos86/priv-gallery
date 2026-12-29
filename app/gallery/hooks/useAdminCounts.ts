@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useVisiblePoll } from '@/lib/visible-poll';
+import type { Online } from '@/lib/presence';
 import type { UsageNews } from '@/app/components/UsageNotice';
 
 type LockGroup = { id: string; name: string; n: number };
@@ -12,6 +13,7 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
   const [openReports, setOpenReports] = useState(0);
   const [pendingSignups, setPendingSignups] = useState(0);
   const [usageNews, setUsageNews] = useState<UsageNews[]>([]);
+  const [online, setOnline] = useState<Online[]>([]);
   const [inboxCount, setInboxCount] = useState(0);
   const [inboxReady,setInboxReady]=useState(false);
   const [lockedTotal, setLockedTotal] = useState(0);
@@ -21,9 +23,9 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
   useVisiblePoll(async signal=>{
     const r=await fetch('/api/admin/live',{cache:'no-store',signal});
     if(!r.ok)return;
-    const d=await r.json() as {reports:number;signups:number;inbox:number;notices?:UsageNews[]};
+    const d=await r.json() as {reports:number;signups:number;inbox:number;notices?:UsageNews[];online?:Online[]};
     if(signal.aborted)return;
-    setOpenReports(d.reports);setPendingSignups(d.signups);setUsageNews(d.notices??[]);
+    setOpenReports(d.reports);setPendingSignups(d.signups);setUsageNews(d.notices??[]);setOnline(d.online??[]);
     if(inboxRevision.current!==d.inbox){
       const c=await fetch('/api/admin/inbox?count=1',{cache:'no-store',signal});
       if(c.ok){const x=await c.json();if(!signal.aborted&&typeof x.total==='number'){setInboxCount(x.total);setInboxReady(true);inboxRevision.current=d.inbox;}}
@@ -59,5 +61,5 @@ export function useAdminCounts(isAdmin: boolean, reloadTick: number) {
     return () => { clearInterval(t); window.removeEventListener('focus', load); document.removeEventListener('visibilitychange', load); };
   }, [isAdmin, reloadTick]);
 
-  return { usageNews, openReports, pendingSignups, inboxCount, inboxReady, setInboxCount, lockedTotal, lockGroups };
+  return { online, usageNews, openReports, pendingSignups, inboxCount, inboxReady, setInboxCount, lockedTotal, lockGroups };
 }

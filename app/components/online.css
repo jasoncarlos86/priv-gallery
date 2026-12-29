@@ -1,0 +1,11 @@
+.on-dot { background: var(--ok); color: var(--background); }
+.on-dot.none { background: var(--secondary); color: var(--muted-foreground); }
+.online i, .online-menu i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.online i.none { background: var(--muted-foreground); }
+.online-menu { max-height: min(60dvh, 440px); overflow: auto; }
+.online-menu p { margin: 4px 12px 10px; }
+.online-menu small { margin-left: auto; padding-left: 18px; color: var(--muted-foreground); }
+.btn.online { display: flex; align-items: center; gap: 8px; }
+.adm-mobile-bar .btn:is(.online, .admin-live-button) > span:not(.dot) { display: none; }
+.adm-mobile-bar { gap: 6px; } .adm-mobile-bar .btn { padding-inline: 11px; }
+.adm-mobile-bar .online i { display: none; }

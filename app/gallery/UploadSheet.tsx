@@ -318,7 +318,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           onDrop={e => { e.preventDefault(); setDrag(false); if (!running && e.dataTransfer.files.length) add(e.dataTransfer.files); }}
         >
           Drop images, videos or audio here — or tap to choose
-          <br /><span className="muted">{limits ? 'Pictures up to 60 MB, videos and audio up to 2 GB' : 'Up to 25 MB per image or audio file, 100 MB per video'}</span>
+          <br /><span className="muted">{limits ? 'Pictures up to 60 MB, videos and audio up to 2 GB' : 'Up to 20 MB per image or audio file, 100 MB per video'}</span>
           <input
             ref={inputRef}
             type="file"
