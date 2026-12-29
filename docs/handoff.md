@@ -110,7 +110,7 @@ app/
 - Hidden folders (never listed to users): `/_trash`, `/_archive`, `/_posters`, `/_inbox`.
 - **Video thumbnails** are made in the browser (ImageKit's video processing is 403 on this plan): a frame ~3 s in, or the first frame if seeking is slow; stored at `/_posters/<sha1(path)[0:16]>.jpg`. Settings → Folders → Video thumbnails does the backlog (with a "try the failed ones again" slow pass). HEVC phone videos may need Safari.
 - **ImageKit list lag:** new uploads/folders are remembered 15 min (`lib/recent.ts`) and merged into listings.
-- Upload limits: 25 MB images/audio, 100 MB video, direct browser → ImageKit, 3 at a time.
+- Videos never go to ImageKit (`lib/video-rule.ts`): they go to Cloudflare R2 or are refused with the reason. Pictures and audio go browser → ImageKit first, 3 at a time.
 - **Camera-style names on upload** (default on): `IMG_/VID_/AUD_YYYYMMDD_HHMMSS.ext` from the file's own date; clashes get `_2`, `_3` (never overwrites).
 
 ---

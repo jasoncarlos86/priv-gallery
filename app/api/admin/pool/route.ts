@@ -9,7 +9,8 @@ import { candidates, poolEnabled, poolFileId, poolReal, storageNodes, POOL_PREFI
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
 import { r2 } from '@/lib/r2';
-import { claimed, grantR2, r2FileId, receiveR2, route, R2_MAX } from '@/lib/r2-store';
+import { isVideo } from '@/lib/video-rule';
+import { claimed, grantR2, r2FileId, receiveR2, route, R2_MAX, type Route } from '@/lib/r2-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const viewer = await getViewer(req);
   if (viewer?.role !== 'admin' || ['cross-site','same-site'].includes(req.headers.get('sec-fetch-site') || '') || !(req.headers.get('content-type') || '').startsWith('application/json')) return fail('Forbidden',403);
-  if ((!poolEnabled() && !r2()) || !process.env.DATABASE_URL) return fail('Managed storage pool is disabled or missing database',503);
+  if (!process.env.DATABASE_URL) return fail('Managed storage pool is disabled or missing database',503);
   const g = gallery()?.g;
   if (!g) return fail('Primary storage is not configured',503);
   try {
@@ -59,7 +60,7 @@ export async function POST(req: NextRequest) {
       if (existing) return fail('A file with that name already exists',409);
       const excluded: number[] = Array.isArray(body.excluded) ? body.excluded.filter((x:unknown)=>Number.isInteger(x)) : [];
       // R2 comes right after the gallery's own ImageKit account
-      const to = excluded.includes(0) ? {r2:false,why:''} : await route(bytes,mime,excluded.includes(1));
+      const to: Route = excluded.includes(0) ? {r2:false,why:'R2 did not take this file'} : await route(bytes,mime,excluded.includes(1));
       if (to.r2) {
         const uuid = randomUUID(), g2 = await grantR2(uuid,name,mime,bytes);
         const t: Ticket = {node:g2.identity,slot:0,name,storedName:g2.stored,folder,bytes,mime,actor:viewer.username,poster,uuid,why:to.why};
@@ -67,6 +68,7 @@ export async function POST(req: NextRequest) {
           .setIssuedAt().setExpirationTime('24h').sign(secret());
         return json({slot:0,url:g2.url,headers:g2.headers,fileId:r2FileId(uuid),ticket});
       }
+      if (to.only || isVideo(mime,name)) return fail(to.why,507); // R2 or nowhere
       // without the pool, ImageKit uploads keep using the way they always had
       if (!poolEnabled() || mime.startsWith('audio/')) return excluded.includes(1) ? fail(to.why || 'No storage has room for this file',507) : json({imagekit:true});
       const eligible = candidates(nodes,bytes,excluded);

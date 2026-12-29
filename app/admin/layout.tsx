@@ -77,7 +77,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="adm">
-      <header className="adm-mobile-bar"><strong><Mark size={28}/> Admin</strong><ThemeSwitch/><OnlineNow look="nav" list={live?.online??[]}/>{notificationButton}<button className="btn" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(x=>!x)}>{mobileOpen?<X size={20}/>:<Menu size={20}/>} {mobileOpen?'Close':'Menu'}</button></header>
+      <header className="adm-mobile-bar"><strong><Mark size={28}/> Admin</strong><ThemeSwitch/><OnlineNow look="nav" list={live?.online??[]}/>{notificationButton}<button className="btn" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(x=>!x)}>{mobileOpen?<X size={20}/>:<Menu size={20}/>} <span>{mobileOpen?'Close':'Menu'}</span></button></header>
       <nav id="admin-navigation" className={'adm-nav'+(mobileOpen?' mobile-open':'')} aria-label="Admin" data-tour="admin-nav">
         <div className="adm-brand"><Mark size={36} /><span>Admin</span><ThemeSwitch /></div>
         <div className="admin-live-nav"><OnlineNow look="nav" list={live?.online??[]}/>{notificationButton}<small className="muted">{connected?'Live · checks every 8s':'Connecting / reconnecting'}</small></div>

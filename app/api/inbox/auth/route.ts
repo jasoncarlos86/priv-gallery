@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { ikClient, ikx, INBOX } from '@/lib/imagekit';
 import { takeRateLimit, limited } from '@/lib/rate-limit';
 import { clientIp } from '@/lib/ip';
 import { poolEnabled } from '@/lib/pool-config';
@@ -28,17 +27,11 @@ export async function POST(req: Request) {
     if (body?.protocol === 2 && poolEnabled()) {
       return NextResponse.json(await prepareInboxPool(req,body), {headers:{'Cache-Control':'no-store'}});
     }
-    const ik = ikClient();
-    if (!ik) return NextResponse.json({ error: 'ImageKit is not configured' }, { status: 500 });
-    // one use only, but long enough for a big video on a slow line (ImageKit allows under an hour)
-    const a = ikx(ik).getAuthenticationParameters(undefined, Math.floor(Date.now() / 1000) + 50 * 60);
-    return NextResponse.json(
-      { ...a, poolEnabled:false, publicKey: process.env.IMAGEKIT_PUBLIC_KEY, folder: INBOX },
-      { headers: { 'Cache-Control': 'no-store' } }
-    );
+    // the oldest scripts got a signature that fits any file, so also a video. Videos never go to ImageKit
+    return NextResponse.json({ error: 'This script is too old for the gallery. Install the newest version' }, { status: 409, headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     const status = (e as {status?:number}).status;
-    if (status && [400,403,404,413,503,507].includes(status)) return NextResponse.json({error:(e as Error).message,missing:!!(e as {missing?:boolean}).missing},{status,headers:{'Cache-Control':'no-store'}});
+    if (status && [400,403,404,409,413,503,507].includes(status)) return NextResponse.json({error:(e as Error).message,missing:!!(e as {missing?:boolean}).missing},{status,headers:{'Cache-Control':'no-store'}});
     console.error('[inbox auth]', e);
     return NextResponse.json({ error: 'Could not authorize upload' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }

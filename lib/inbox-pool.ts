@@ -3,6 +3,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import { ImageKitClient, INBOX, mediaOf, type IKFile } from './imagekit';
 import { candidates, POOL_PREFIX, poolFileId, poolReal, storageNodes } from './pool-config';
 import { baseOf, tagged } from './places';
+import { isVideo } from './video-rule';
 
 const AUDIENCE = 'priv-gallery-inbox-pool-v2';
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
@@ -29,6 +30,7 @@ export function parseInboxUpload(body: Record<string, unknown>) {
 export async function prepareInboxPool(req: Request, body: Record<string, unknown>) {
   if (!process.env.DATABASE_URL) throw fail('Storage database unavailable', 503);
   const {bytes, mime, name, excluded} = parseInboxUpload(body);
+  if (isVideo(mime, name)) throw fail('Videos no longer go to ImageKit. Install the newest version of the script', 409);
   const node = candidates(storageNodes(), bytes, excluded)[0];
   if (!node) throw fail('No eligible storage account remains', 503);
   const storedName = POOL_PREFIX + randomUUID() + (/\.[a-zA-Z0-9]{1,12}$/.exec(name)?.[0] || '');

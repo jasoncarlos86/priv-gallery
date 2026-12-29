@@ -54,6 +54,11 @@ export async function POST(req:NextRequest){
       if(!reserved)return fail('Uploads disabled or storage quota reached',403);
       const to=await route(bytes,mime);
       if(to.r2){const g=await grantR2(id,upload.path,mime,bytes);return json({id,url:g.url,headers:g.headers,fileId:r2FileId(id)});}
+      if(to.only){ // a video, and R2 can't take it: give the reserved room back
+        await q`WITH gone AS (DELETE FROM board_upload_sessions WHERE id=${id}::uuid AND file_id IS NULL RETURNING owner_key,bytes)
+          UPDATE board_upload_usage u SET reserved_bytes=greatest(0,u.reserved_bytes-gone.bytes) FROM gone WHERE u.owner_key=gone.owner_key`;
+        return fail('Videos can’t be uploaded right now. Pictures still work',507);
+      }
       // ImageKit Upload V2 signs all non-file multipart fields. The browser cannot
       // change the path, private flag, overwrite policy or provider size/type checks.
       const token=await new SignJWT(upload.fields).setProtectedHeader({alg:'HS256',typ:'JWT',kid:publicKey})

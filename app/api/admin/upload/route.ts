@@ -4,6 +4,7 @@ import { ikClient, ikx, cleanPath, gallery } from '@/lib/imagekit';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
+import { isVideo, VIDEO_NEEDS_R2 } from '@/lib/video-rule';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,11 @@ export async function GET(req: NextRequest) {
     if (!(await adminName(req))) return fail('forbidden', 403);
     const ik = ikClient();
     if (!ik) return fail('ImageKit keys are not configured', 500);
+
+    // no signature without saying what it is for: videos are never uploaded to ImageKit
+    const type = req.nextUrl.searchParams.get('type') ?? '';
+    if (isVideo(type, req.nextUrl.searchParams.get('name') ?? '')) return fail(VIDEO_NEEDS_R2, 415);
+    if (!/^(image|audio)\/[\w.+-]+$/.test(type)) return fail('Reload the page and try again', 400);
 
     const n = Math.min(20, Math.max(1, parseInt(new URL(req.url).searchParams.get('n') || '1', 10) || 1));
     const x = ikx(ik);

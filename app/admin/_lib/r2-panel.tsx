@@ -94,7 +94,7 @@ export default function R2Panel() {
   if (!s) return err ? <p role="alert" className="gm-err">{err}</p> : <p className="muted">Looking at both storages…</p>;
   if (!s.on) return (
     <div className="r2">
-      <p className="muted">Cloudflare R2 is a second storage. When ImageKit is full, or a file is too big for it, the file goes to R2 by itself. Nobody sees a difference.</p>
+      <p className="muted">Cloudflare R2 is the second storage. Videos are only kept there, never in ImageKit, so until R2 is set up no video can be uploaded. Other files go to R2 when ImageKit is full or they are too big for it.</p>
       {s.problems?.map(p => <p key={p} className="gm-err">{p}</p>)}
       <p>Add these in Vercel (Settings, Environment Variables), then redeploy:</p>
       <pre>{'R2_ACCOUNT_ID=\nR2_BUCKET=\nR2_ACCESS_KEY_ID=\nR2_SECRET_ACCESS_KEY=\nCLOUDFLARE_ANALYTICS_TOKEN='}</pre>
@@ -114,7 +114,8 @@ export default function R2Panel() {
       {rule}
 
       <h3>New files</h3>
-      <label className="r2-pick"><input type="radio" name="r2mode" checked={s.mode === 'auto'} onChange={() => void post({ op: 'mode', mode: 'auto' }).then(load, e => setErr((e as Error).message))} /> <span><b>ImageKit first, R2 when needed</b><small className="muted">Recommended</small></span></label>
+      <p className="muted">Videos always go to R2, never to ImageKit. When R2 has no room or is paused, a video is refused and says why.{s.can.videos.files > 0 && ` Still in ImageKit from before: ${s.can.videos.files} video${s.can.videos.files === 1 ? '' : 's'}. You can move them below.`}</p>
+      <label className="r2-pick"><input type="radio" name="r2mode" checked={s.mode === 'auto'} onChange={() => void post({ op: 'mode', mode: 'auto' }).then(load, e => setErr((e as Error).message))} /> <span><b>Pictures to ImageKit first, R2 when needed</b><small className="muted">Recommended</small></span></label>
       <label className="r2-pick"><input type="radio" name="r2mode" checked={s.mode === 'r2'} onChange={() => void post({ op: 'mode', mode: 'r2' }).then(load, e => setErr((e as Error).message))} /> <span><b>Always R2</b><small className="muted">As if ImageKit were full. Good for showing how it takes over</small></span></label>
 
       <h3>Move files to R2</h3>

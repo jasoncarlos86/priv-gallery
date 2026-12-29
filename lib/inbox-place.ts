@@ -5,7 +5,8 @@ import { parseInboxUpload } from './inbox-pool';
 import { placeData, tagged, type PlaceData } from './places';
 import { candidates, POOL_PREFIX, poolEnabled, poolFileId, poolReal, storageNodes } from './pool-config';
 import { PART } from './r2';
-import { claimed, dropParts, grantParts, grantR2, joinParts, r2FileId, receiveR2, route, tooBigForImageKit } from './r2-store';
+import { isVideo } from './video-rule';
+import { claimed, dropParts, grantParts, grantR2, joinParts, r2FileId, receiveR2, route, tooBigForImageKit, type Route } from './r2-store';
 
 /*
  * Inbox protocol 3. The gallery alone decides where a file goes. The Grok and X script says what it has, gets one
@@ -15,7 +16,7 @@ import { claimed, dropParts, grantParts, grantR2, joinParts, r2FileId, receiveR2
  *   choose  { mime, versions: [bytes, ...] }   which version of a video fits, best first   -> { pick }
  *   place   { name, mime, bytes }              -> { ticket, send: { method, url, headers?, fields? } }
  *           can: ['parts']                 this script can send a big file in parts   -> send: { method: 'PARTS', size, urls }
- *           can: ['url']                   it knows a public address of the file, which ImageKit can fetch by itself
+ *           A video only ever gets an order for R2, or 507 with the reason.
  *   refused { ticket, status, message }        the storage said no                          -> another order, or why not
  *   done    (/api/inbox/done) { ticket, … }    the gallery looks for the file itself; 404 + missing: it never arrived
  */
@@ -41,20 +42,22 @@ export async function chooseVersion(body: Record<string, unknown>): Promise<{ pi
   let why = '';
   for (const [i, n] of sizes.entries()) {
     const to = await route(Math.max(1, Math.round(n)), mime);
-    if (to.r2 || !tooBigForImageKit(n, mime)) return { pick: i };
+    if (to.r2 || (!to.only && !tooBigForImageKit(n, mime))) return { pick: i };
     why = to.why;
   }
-  throw oops(`Too big for the gallery in every quality. ${why}`, 413);
+  throw isVideo(mime) ? oops(why, 507) : oops(`Too big for the gallery in every quality. ${why}`, 413);
 }
 
 /** One order for one file. `not`: storages that already refused it. */
 async function order(req: Request, f: { name: string; mime: string; bytes: number }, not: number[], can: string[] = []) {
+  // scripts before 12.4 offer the address of a video for ImageKit to fetch. No: they send the file itself then
+  if (can.includes('url') && isVideo(f.mime, f.name)) throw oops('Videos go to R2, so send the file itself', 409);
   const uuid = randomUUID(), base = { ...f, uuid, keyId: keyId(req), not, ...(can.length ? { can } : {}) }, parts = can.includes('parts') && f.bytes > BIG;
   const give = async (t: Omit<Ticket, keyof typeof base>, send: object) => ({
     protocol: 3, send, ticket: await new SignJWT({ ...base, ...t }).setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer('priv-gallery').setAudience(AUDIENCE).setIssuedAt().setExpirationTime('24h').sign(secret())
   });
-  const to = not.includes(0) ? { r2: false, why: '' } : await route(f.bytes, f.mime, not.includes(1), parts && !can.includes('url'));
+  const to: Route = not.includes(0) ? { r2: false, why: 'R2 did not take this file' } : await route(f.bytes, f.mime, not.includes(1), parts && !can.includes('url'));
   if (to.r2 && parts) {
     const g = await grantParts(uuid, f.name, f.mime, f.bytes);
     return give({ slot: 0, identity: g.identity, stored: g.stored, up: g.uploadId }, { method: 'PARTS', size: PART, urls: g.urls });
@@ -63,6 +66,7 @@ async function order(req: Request, f: { name: string; mime: string; bytes: numbe
     const g = await grantR2(uuid, f.name, f.mime, f.bytes);
     return give({ slot: 0, identity: g.identity, stored: g.stored }, { method: 'PUT', url: g.url, headers: g.headers });
   }
+  if (to.only || isVideo(f.mime, f.name)) throw oops(to.why, 507); // R2 or nowhere
   const nodes = storageNodes().filter(n => poolEnabled() || n.slot === 1), node = candidates(nodes, f.bytes, not)[0];
   if (!node) throw oops(to.why || 'No storage has room for this file', 507);
   const pooled = poolEnabled(), stored = pooled ? POOL_PREFIX + uuid + (/\.[a-zA-Z0-9]{1,12}$/.exec(f.name)?.[0] || '') : tagged(f.name, uuid.slice(0, 8));

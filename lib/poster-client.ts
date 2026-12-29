@@ -34,7 +34,7 @@ export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 60_000)
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       if (err) reject(err); else resolve(blob as Blob);
     };
-    const timer = setTimeout(() => finish(new Error('timed out reading the video')), timeoutMs);
+    const timer = setTimeout(() => finish(new Error('Reading the video took too long')), timeoutMs);
 
     const draw = () => {
       if (settled) return;
@@ -77,14 +77,58 @@ export function grabFrame(src: string | Blob, maxSide = 640, timeoutMs = 60_000)
       if (!fallback) fallback = setTimeout(draw, 12_000);
     };
     v.onseeked = draw;
-    v.onerror = () => finish(new Error('the browser could not open this video'));
+    v.onerror = () => finish(new Error('The browser could not open this video'));
   });
+}
+
+/* A frame may only be read when the storage says this site is allowed to (its CORS rule), or when the video comes from
+ * our own address. So: straight from the storage first, then through the gallery, and then ask what is wrong. */
+const through = new Set<string>();
+const hostOf = (src: string) => { try { return new URL(src).host; } catch { return ''; } };
+/** Hosts that did not let this page read their videos, although the videos are fine. */
+export const blockedHosts = (): string[] => [...through];
+
+/** `all`: the storage said no, so it will say the same about the next one. */
+export type PosterError = Error & { all?: boolean };
+async function frameOf(src: string, fileId?: string, timeoutMs?: number): Promise<Blob> {
+  const host = hostOf(src), own = fileId ? `/api/admin/posters/file?id=${encodeURIComponent(fileId)}` : '';
+  if (host && !(own && through.has(host))) {
+    try { return await grabFrame(src, 640, timeoutMs); } catch (e) { if (!own) throw e; }
+  }
+  if (!own) throw new Error('This video has no address right now');
+  try {
+    const blob = await grabFrame(own, 640, timeoutMs);
+    if (host) through.add(host);
+    return blob;
+  } catch (e) { throw await whyNot(own, e as Error); }
+}
+
+/** What is really wrong with a video nobody can open. */
+async function whyNot(own: string, e: Error): Promise<PosterError> {
+  try {
+    const r = await fetch(own, { headers: { Range: 'bytes=0-262143' }, cache: 'no-store' });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({})) as { error?: string };
+      return Object.assign(new Error(d.error || `The gallery could not read this video (${r.status})`), { all: r.status >= 500 });
+    }
+    return new Error(aboutBytes(new Uint8Array(await r.arrayBuffer())) || e.message);
+  } catch { return e; }
+}
+/** Told from the first bytes: not a video at all, or a kind this browser can't play. '' when they look fine. */
+export function aboutBytes(b: Uint8Array): string {
+  const text = new TextDecoder('latin1').decode(b), start = text.slice(0, 200).trimStart();
+  if (!b.length) return 'The stored file is empty';
+  if (/^(<|\{)/.test(start)) return 'The stored file is a web page or an error message, not a video';
+  if (/hvc1|hev1/.test(text)) return 'This video is HEVC (H.265), which this browser can’t play. Try Safari, or Chrome on another computer';
+  if (/av01/.test(text)) return 'This video is AV1, which this browser can’t play. Try a newer browser';
+  if (!/^....(ftyp|moov|mdat|free|skip|wide)/s.test(text) && !text.startsWith('\x1aE\xdf\xa3') && !/^(RIFF|OggS|FLV)/.test(text)) return 'The stored file does not look like a video';
+  return '';
 }
 
 export async function uploadPoster(blob: Blob, fileName: string): Promise<void> {
   const store = await storageMode();
   if ((store.enabled || store.r2) && await uploadToPool(blob, fileName, '/_posters', 'poster')) return;
-  const a = await fetch('/api/admin/upload?n=1');
+  const a = await fetch('/api/admin/upload?n=1&type=image/jpeg');
   const d = await a.json().catch(() => ({}));
   if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
   const { auth, publicKey } = d as { auth: Auth[]; publicKey: string };
@@ -100,7 +144,8 @@ export async function uploadPoster(blob: Blob, fileName: string): Promise<void> 
   fd.append('useUniqueFileName', 'false');
   fd.append('overwriteFile', 'true');
 
-  const r = await fetch('https://upload.imagekit.io/api/v1/files/upload', { method: 'POST', body: fd });
+  const r = await fetch('https://upload.imagekit.io/api/v1/files/upload', { method: 'POST', body: fd })
+    .catch(() => { throw new Error('The thumbnail was made, but ImageKit could not be reached to save it'); });
   if (!r.ok) {
     let msg = `Upload failed (${r.status})`;
     try { msg = ((await r.json()) as { message?: string }).message || msg; } catch {}
@@ -112,7 +157,7 @@ export async function uploadPoster(blob: Blob, fileName: string): Promise<void> 
 
 /** Make and upload the thumbnail for a video that lives at `videoPath` in ImageKit. Returns the picture. */
 export async function makePoster(src: string | Blob, videoPath: string, timeoutMs?: number, fileId?: string): Promise<Blob> {
-  const blob = await grabFrame(src, 640, timeoutMs);
+  const blob = typeof src === 'string' ? await frameOf(src, fileId, timeoutMs) : await grabFrame(src, 640, timeoutMs);
   await uploadPoster(blob, await posterName(fileId && /^p\d+_/.test(fileId) ? fileId : videoPath));
   return blob;
 }

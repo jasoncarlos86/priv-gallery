@@ -9,12 +9,13 @@ import { invalidateLibraryCache } from './library';
 import { bandwidthHigh, lastUsage } from './guard';
 import { STOP } from './guard-rules';
 import { loadHold } from './r2-hold';
+import { isVideo, VIDEO_NEEDS_R2 } from './video-rule';
 
 /*
  * What goes to Cloudflare R2, and everything the gallery has to do for it that ImageKit does by itself:
  * smaller copies for the grid, a blurred copy for locked files, and tidying up uploads that never finished.
  *
- * New files go to ImageKit first. R2 takes over when a file is too big for ImageKit, when ImageKit is full,
+ * Videos always go to R2, never to ImageKit (lib/video-rule.ts). Other new files go to ImageKit first. R2 takes over when a file is too big for ImageKit, when ImageKit is full,
  * or when ImageKit turns a file down. Which file is where is one column in file_places; people never see it.
  */
 
@@ -75,15 +76,22 @@ export function tooBigForImageKit(bytes: number, mime: string): boolean {
   return bytes > (Number.isSafeInteger(own) && own > 0 ? own : mime.startsWith('video/') ? 100 * MB : 20 * MB);
 }
 
-export type Route = { r2: boolean; why: string };
+/** only: R2 or nowhere. With r2 false, `why` is the reason to give the person. */
+export type Route = { r2: boolean; why: string; only?: true };
 /** Where should this file go? `refused`: ImageKit has just turned it down. */
 export async function route(bytes: number, mime: string, refused = false, inParts = false): Promise<Route> {
+  if (!isVideo(mime)) return choose(bytes, mime, refused, inParts);
+  const to = await choose(bytes, mime, refused, inParts);
+  return to.r2 ? { ...to, only: true } : { r2: false, only: true, why: `${VIDEO_NEEDS_R2}. ${to.why}` };
+}
+async function choose(bytes: number, mime: string, refused: boolean, inParts: boolean): Promise<Route> {
   const b = r2(), kind = mime.split('/')[0] as keyof typeof R2_MAX;
   if (!b || !process.env.DATABASE_URL) return { r2: false, why: 'R2 is not set up' };
   if (!R2_MAX[kind]) return { r2: false, why: 'R2 takes pictures, videos and audio' };
   if (NEEDS_IMAGEKIT.test(mime)) return { r2: false, why: 'This picture format has to be converted by ImageKit' };
   if (bytes > R2_MAX[kind]) return { r2: false, why: `Too big: ${kind === 'image' ? '60 MB' : '2 GB'} is the most` };
-  const wants = refused ? 'ImageKit turned it down'
+  const wants = isVideo(mime) ? 'Videos always go to R2'
+    : refused ? 'ImageKit turned it down'
     : inParts ? 'Big files travel in parts, which ImageKit doesn’t take'
     : tooBigForImageKit(bytes, mime) ? 'Too big for ImageKit'
     : (await r2Mode()) === 'r2' ? 'Set to always use R2'

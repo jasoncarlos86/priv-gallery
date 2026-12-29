@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isConnectedPath, isValidFolderPath, safeFolderName } from '@/lib/folder-names';
 import { noRoom, send, storageMode, uploadToPool, type Storage } from '@/lib/pool-upload-client';
 import { makePoster } from '@/lib/poster-client';
+import { isVideo, videoTypeOf, VIDEO_NEEDS_R2 } from '@/lib/video-rule';
 import { indexNew, type ToIndex } from '@/lib/autoindex-client';
 import { GroupPicker, assignGroup } from './GroupSheets';
 import {
@@ -106,12 +107,14 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
   const folderPath = creatingNew ? (newSafe ? `/${newSafe}` : '') : target;
 
   const add = (files: FileList | File[]) => {
-    const arr: Up[] = Array.from(files).map(f => {
+    const arr: Up[] = Array.from(files).map(given => {
+      // some browsers leave the type of a .mkv or .mov empty
+      const type = given.type ? '' : videoTypeOf(given.name), f = type ? new File([given], given.name, { type, lastModified: given.lastModified }) : given;
       const isVideo = f.type.startsWith('video/');
       const kind = isVideo ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'image';
       const limit = limits?.[kind] ?? (isVideo ? MAX_VIDEO_BYTES : MAX_OTHER_BYTES);
       const tooBig = f.size > limit;
-      const unsupported = !!f.type && !/^(image|video|audio)\//.test(f.type);
+      const unsupported = !/^(image|video|audio)\//.test(f.type);
       const blocked = tooBig || unsupported || f.size === 0;
       return {
         key: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
@@ -174,10 +177,11 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
               catch (e) { if ((e as { status?: number }).status !== 409 || !/already exists/.test((e as Error).message) || attempt >= 8) throw e; name = withSuffix(first, attempt + 2); }
             }
           };
-          const store = await storageMode();
-          if ((store.enabled || store.r2) && /^(image|video|audio)\//.test(u.file.type)) res = await managed();
+          const store = await storageMode(), video = isVideo(u.file.type, u.file.name);
+          if ((video || store.enabled || store.r2) && /^(image|video|audio)\//.test(u.file.type)) res = await managed();
           for (let attempt = 0; !res; attempt++) {
-            const a = await fetch(`/api/admin/upload?${new URLSearchParams({ n: '1', ...(rename ? { name, folder: folderPath || '/' } : {}) })}`);
+            if (video) throw new Error(VIDEO_NEEDS_R2); // never the ordinary ImageKit upload
+            const a = await fetch(`/api/admin/upload?${new URLSearchParams({ n: '1', type: u.file.type, ...(rename ? { name, folder: folderPath || '/' } : {}) })}`);
             const d = await a.json().catch(() => ({}));
             if (!a.ok) throw new Error((d as { error?: string }).error || 'Could not authorize upload');
             if ((d as { taken?: boolean }).taken) {
@@ -318,7 +322,7 @@ export default function UploadSheet({ folders, current, onClose, onUploaded }: {
           onDrop={e => { e.preventDefault(); setDrag(false); if (!running && e.dataTransfer.files.length) add(e.dataTransfer.files); }}
         >
           Drop images, videos or audio here — or tap to choose
-          <br /><span className="muted">{limits ? 'Pictures up to 60 MB, videos and audio up to 2 GB' : 'Up to 20 MB per image or audio file, 100 MB per video'}</span>
+          <br /><span className="muted">{limits ? 'Pictures up to 60 MB, videos and audio up to 2 GB' : 'Up to 20 MB per picture or audio file. Videos need Cloudflare R2 (Settings, Cloudflare R2)'}</span>
           <input
             ref={inputRef}
             type="file"

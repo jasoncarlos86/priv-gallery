@@ -9,8 +9,8 @@ const req = (key: string) => new Request('https://example.test/api/inbox/auth', 
 test('the gallery picks the best version that fits', async () => {
   const { chooseVersion } = await import('../lib/inbox-place');
   const mb = 1024 * 1024;
-  assert.deepEqual(await chooseVersion({ mime: 'video/mp4', versions: [264 * mb, 57 * mb, 12 * mb] }), { pick: 1 });
-  await assert.rejects(chooseVersion({ mime: 'video/mp4', versions: [900 * mb, 500 * mb] }), /Too big/);
+  assert.deepEqual(await chooseVersion({ mime: 'image/jpeg', versions: [64 * mb, 17 * mb, 2 * mb] }), { pick: 1 });
+  await assert.rejects(chooseVersion({ mime: 'image/jpeg', versions: [900 * mb, 500 * mb] }), /Too big/);
   await assert.rejects(chooseVersion({ mime: 'text/html', versions: [1] }), /Invalid/);
 });
 

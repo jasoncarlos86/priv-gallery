@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Square, RotateCcw } from 'lucide-react';
-import { makePoster } from '@/lib/poster-client';
+import { blockedHosts, makePoster, type PosterError } from '@/lib/poster-client';
 import { api } from './ui';
 
 type Missing = { id: string; name: string; path: string; src: string };
@@ -18,6 +18,8 @@ export default function PostersPanel() {
   const [fails, setFails] = useState<Fail[]>([]);
   const [slow, setSlow] = useState(false);
   const [err, setErr] = useState('');
+  const [ended, setEnded] = useState('');
+  const [detour, setDetour] = useState(false);
   const stopRef = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -40,27 +42,34 @@ export default function PostersPanel() {
   async function run(list: Missing[], careful: boolean) {
     if (!list.length) return;
     setRunning(true); setSlow(careful);
-    setRunSize(list.length); setMade(0); setFails([]);
+    setRunSize(list.length); setMade(0); setFails([]); setEnded('');
     stopRef.current = false;
 
     const queue = [...list];
-    let i = 0;
+    let i = 0, sameNo = 0;
     const worker = async () => {
       while (i < queue.length && !stopRef.current) {
         const m = queue[i++];
         try {
           await makePoster(m.src, m.path, careful ? 120_000 : 60_000, m.id);
-          setMade(n => n + 1);
+          setMade(n => n + 1); sameNo = 0;
         } catch (e) {
-          setFails(f => [...f, { ...m, error: (e as Error).message }]);
+          const no = e as PosterError;
+          setFails(f => [...f, { ...m, error: no.message }]);
+          // the storage itself says no: asking for hundreds more would only cost time
+          sameNo = no.all ? sameNo + 1 : 0;
+          if (sameNo >= 4 && !stopRef.current) { stopRef.current = true; setEnded('Stopped early: the storage gives the same answer for every video.'); }
         }
       }
     };
     await Promise.all(careful ? [worker()] : [worker(), worker()]);
     setRunning(false);
+    setDetour(blockedHosts().some(h => h.endsWith('.r2.cloudflarestorage.com')));
     await refresh();
   }
 
+  // one line per reason, not one per video
+  const reasons = [...fails.reduce((m, f) => m.set(f.error, [...(m.get(f.error) ?? []), f.name]), new Map<string, string[]>())].sort((a, b) => b[1].length - a[1].length);
   const done = made + fails.length;
   const pct = runSize ? Math.round((done / runSize) * 100) : 0;
 
@@ -82,7 +91,7 @@ export default function PostersPanel() {
       </div>
 
       <p className="hint" style={{ background: 'var(--lens-soft)', color: 'var(--lens)' }}>
-        ImageKit won't make video thumbnails on this plan, so your browser makes them: it reads the start of each
+        Your browser makes the thumbnails: it reads the start of each
         video and saves a frame as a small picture. New uploads get one automatically. Keep this tab open while it runs.
       </p>
 
@@ -93,15 +102,23 @@ export default function PostersPanel() {
           <div className="progress-bar"><i style={{ width: `${running ? Math.max(3, pct) : 100}%` }} /></div>
           <span className="muted">
             {slow ? 'Second try, one at a time · ' : ''}Made {made}{fails.length ? ` · ${fails.length} failed` : ''} of {runSize}
-            {running ? ' — keep this open' : ''}
+            {running ? '. Keep this open' : ''}
           </span>
         </div>
+      )}
+
+      {ended && <p className="gm-err" role="status">{ended}</p>}
+      {detour && !running && (
+        <p className="hint">
+          Your browser may not read videos straight from Cloudflare R2, so they went through the gallery instead. That works, only slower.
+          To fix it, open Settings, Cloudflare R2 and add the CORS rule shown there.
+        </p>
       )}
 
       {fails.length > 0 && !running && (
         <div className="gm-acts" style={{ justifyContent: 'flex-start' }}>
           <button className="btn btn-ic" onClick={() => void run(fails, true)}>
-            <RotateCcw size={13} /> Try the {fails.length} failed one{fails.length === 1 ? '' : 's'} again — slower, one at a time
+            <RotateCcw size={13} /> Try {fails.length === 1 ? 'it' : `these ${fails.length}`} again, slowly
           </button>
         </div>
       )}
@@ -110,11 +127,14 @@ export default function PostersPanel() {
         <div className="ucard" style={{ marginTop: 10 }}>
           <div className="uc-title">Couldn't make these</div>
           <div className="uc-rows">
-            {fails.slice(0, 12).map((f, k) => (
-              <div className="uc-row" key={k}><span>{f.name}</span><b style={{ fontWeight: 400, opacity: .7 }}>{f.error}</b></div>
+            {reasons.slice(0, 8).map(([why, names]) => (
+              <div className="uc-row poster-why" key={why}>
+                <b>{why}</b>
+                <span className="muted">{names.length === 1 ? names[0] : `${names.length} videos: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and more' : ''}`}</span>
+              </div>
             ))}
           </div>
-          {fails.length > 12 && <span className="muted">+{fails.length - 12} more</span>}
+          {reasons.length > 8 && <span className="muted">+{reasons.length - 8} more reasons</span>}
         </div>
       )}
 
