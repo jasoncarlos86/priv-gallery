@@ -70,6 +70,9 @@ async function r2Taken(): Promise<number> {
   return (await r2Used()).bytes + Number(w.n) + (await getSetting<{ bytes: number }>('r2_extra', { bytes: 0 }, true)).bytes;
 }
 
+/** Bytes that may still go into R2 before the free limit gets near. */
+export async function roomLeft(): Promise<number> { const b = r2(); return b ? b.limit * STOP - await r2Taken() : 0; }
+
 /** Too big for one ImageKit upload? The free plan's limits, unless IMAGEKIT_MAX_UPLOAD_BYTES says otherwise. */
 export function tooBigForImageKit(bytes: number, mime: string): boolean {
   const own = Number(process.env.IMAGEKIT_MAX_UPLOAD_BYTES);
@@ -236,6 +239,12 @@ function origin(p: Stored): { client: ImageKitClient; id: string; slot: number }
   return isPoolId(p.id) ? null : { client: gallery()!.g.raw, id: p.id, slot: 1 };
 }
 type Stored = { id: string; real: string };
+export const heldBy = (p?: Pick<Place, 'real'>) => !!p && isR2(p.real);
+export const typeOf = (p: Place) => p.data.mime || (p.data.fileType === 'image' ? 'image/jpeg' : 'video/mp4');
+
+/** ImageKit says "not now" (429). That is about the account, not about this one file. */
+export class Busy extends Error { constructor(public said: string, public after: number) { super(`ImageKit is not handing out files right now (HTTP 429${said ? `: ${said}` : ''})`); } }
+const askedToWait = (h: Headers) => { const n = Number(h.get('retry-after') ?? NaN), ms = Number(h.get('x-ratelimit-reset') ?? NaN); return Number.isFinite(n) ? n * 1000 : Number.isFinite(ms) ? ms : 0; };
 
 /**
  * Copy one file to R2 and point the gallery at the copy. The file keeps its id, so likes, tags, boards and locks
@@ -247,7 +256,11 @@ async function bringOver(b: R2, p: Place): Promise<void> {
   const d = await from.client.getFileDetails(from.id) as IKFile;
   const mime = d.mime || (d.fileType === 'image' ? 'image/jpeg' : 'video/mp4');
   const r = await fetch(from.client.url({ path: d.filePath, transformation: [{ original: 'true' }], signed: true, expireSeconds: 300 }), { cache: 'no-store', signal: AbortSignal.timeout(50_000) });
-  if (!r.ok) throw new Error(`ImageKit did not hand over the file (HTTP ${r.status})`);
+  if (r.status === 429) {
+    const text = (await r.text().catch(() => '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    throw new Busy((r.headers.get('ik-error') || /"message"\s*:\s*"([^"]+)/.exec(text)?.[1] || text).slice(0, 160), askedToWait(r.headers));
+  }
+  if (!r.ok) { await r.body?.cancel(); throw Object.assign(new Error(`ImageKit did not hand over the file (HTTP ${r.status})`), { status: r.status }); }
   const body = Buffer.from(await r.arrayBuffer());
   if (body.length !== Number(d.size)) throw new Error('ImageKit handed over a different size, so it was left where it is');
 
@@ -258,37 +271,44 @@ async function bringOver(b: R2, p: Place): Promise<void> {
   const c = d.fileType === 'image' ? await copies(b, stored, body) : null;
   if (d.fileType === 'image' && !c) { await r2Delete(b, stored); throw new Error('This picture can’t be read, so it was left in ImageKit'); }
 
+  await adopt(b, { ...p, folder: dirOf(d.filePath), name: d.name }, stored, { ...placeData(d), mime, copies: c?.bytes });
+}
+
+/** The copy in R2 is complete: the gallery uses that one from now on, and the original may go later. */
+export async function adopt(b: R2, p: Place, stored: string, data: PlaceData): Promise<void> {
+  const g = gallery()!.g, from = origin(p);
+  if (!from) throw new Error('The account this file is in is not set up here');
   await g.places.sync(0);
   const now = g.places.get(p.id);
-  if (now && isR2(now.real)) { await r2Delete(b, stored); return; } // another window was faster
-  const base = now ?? { ...p, folder: dirOf(d.filePath), name: d.name };
+  if (now && isR2(now.real)) { await r2Delete(b, stored); await claimed(stored); return; } // another window was faster
+  const base = now ?? p;
   if (isTrashPath(`${base.folder}/${base.name}`)) { await r2Delete(b, stored); return; }
   // the note about the original first: without it, it would never be cleared away
-  await q`INSERT INTO r2_jobs (id, kind, info) VALUES (${p.id}, 'source', ${JSON.stringify({ slot: from.slot, id: from.id, bytes: body.length })})
+  await q`INSERT INTO r2_jobs (id, kind, info) VALUES (${p.id}, 'source', ${JSON.stringify({ slot: from.slot, id: from.id, bytes: data.size ?? 0 })})
           ON CONFLICT (id) DO UPDATE SET info = EXCLUDED.info, at = now()`;
-  await g.places.put({ ...base, real: r2Real(b, stored), settled: true, data: { ...placeData(d), mime, copies: c?.bytes } });
+  await g.places.put({ ...base, real: r2Real(b, stored), settled: true, data });
   await claimed(stored);
 }
 
-type How = { enough?: number; first?: 'big' | 'pictures'; skip?: Set<string> };
+type How = { enough?: number; first?: 'big' | 'videos'; skip?: Set<string>; gently?: boolean };
 /** Move as many as fit in the time: small files a few at once, big ones alone. */
-export async function moveToR2(what: Which, ms: number, { enough = Infinity, first = 'big', skip }: How = {}) {
+export async function moveToR2(what: Which, ms: number, { enough = Infinity, first = 'big', skip, gently = false }: How = {}) {
   const b = r2(), until = Date.now() + ms;
   if (!b || !process.env.DATABASE_URL) throw new Error('R2 is not set up');
-  const none = (stop: string) => ({ moved: 0, bytes: 0, left: 0, failed: [] as { id: string; name: string; error: string }[], stop });
+  const none = (stop: string) => ({ moved: 0, bytes: 0, left: 0, failed: [] as { id: string; name: string; error: string }[], stop, busy: null as Busy | null });
   await ensureR2Tables();
   const held = (await loadHold(0)).writes, closed = (await lastUsage()).closed;
   if (held) return none(held);
   invalidateLibraryCache(); // files uploaded a minute ago count too
-  const picture = (p: Place) => (p.data.fileType === 'image' ? 0 : 1);
+  const rank = (p: Place) => (p.data.fileType === 'image' ? 1 : 0);
   const list = (await candidatesFor(what)).filter(p => !skip?.has(p.id));
-  if (first === 'pictures') list.sort((x, y) => picture(x) - picture(y) || (x.data.size ?? 0) - (y.data.size ?? 0));
+  if (first === 'videos') list.sort((x, y) => rank(x) - rank(y) || (y.data.size ?? 0) - (x.data.size ?? 0));
   if (closed && list.length) return { ...none(`ImageKit isn’t handing out files until ${closed.until.slice(0, 10)}`), left: list.length };
-  let room = b.limit * STOP - await r2Taken(), moved = 0, bytes = 0, stop = '';
+  let room = await roomLeft(), moved = 0, bytes = 0, stop = '', busy: Busy | null = null;
   const failed: { id: string; name: string; error: string }[] = [];
   for (let at = 0; at < list.length && Date.now() < until && bytes < enough && !stop;) {
     const batch: Place[] = [];
-    for (let sum = 0; at < list.length && batch.length < 4; at++) {
+    for (let sum = 0; at < list.length && batch.length < (gently ? 1 : 4); at++) {
       const size = list[at].data.size ?? 0;
       if (batch.length && sum + size > 30 * MB) break;
       if (size * 1.05 > room) { stop = 'R2 has reached its limit'; break; }
@@ -298,13 +318,14 @@ export async function moveToR2(what: Which, ms: number, { enough = Infinity, fir
     await Promise.all(batch.map(async p => {
       try { await bringOver(b, p); moved++; bytes += p.data.size ?? 0; }
       catch (e) {
+        if (e instanceof Busy || (e as { status?: number }).status === 429) { busy = e instanceof Busy ? e : new Busy('', 0); stop = busy.message; return; }
         failed.push({ id: p.id, name: p.name, error: errMsg(e) });
         if (failed.length >= 4 || (e as { status?: number }).status === 403) stop = errMsg(e);
       }
     }));
   }
   if (moved) { gallery()!.g.forget(); invalidateLibraryCache(); }
-  return { moved, bytes, left: list.length - moved, failed, stop };
+  return { moved, bytes, left: list.length - moved, failed, stop, busy };
 }
 
 /* ---------------- tidying ---------------- */

@@ -8,7 +8,7 @@ import { getSetting, setSetting } from './settings';
 /*
  * When ImageKit's free month is used up it stops handing out files, also to us. This notices that, waits until it
  * opens again (its month starts on the 1st), and then moves everything to R2 a little at a time, during visits.
- * Pictures go first: they are small, and there are the most of them.
+ * Videos go first, they belong in R2. When ImageKit says "not now" (429) it waits, longer every time, and then asks with one file.
  */
 
 /** since: ImageKit has refused files from then on. until: when its month starts again. */
@@ -35,10 +35,10 @@ export async function probe(had: Closed): Promise<Closed> {
 
 /* ---------------- moving by itself ---------------- */
 
-export type Rescue = { state: 'idle' | 'on' | 'off'; left: number | null; moved: number; at: number; note: string; skip: string[]; day: string };
+export type Rescue = { state: 'idle' | 'on' | 'off'; left: number | null; moved: number; at: number; note: string; skip: string[]; day: string; wait?: number; tries?: number };
 const NONE: Rescue = { state: 'idle', left: null, moved: 0, at: 0, note: '', skip: [], day: '' };
 export const rescue = () => getSetting<Rescue>('rescue', NONE, true);
-export async function setRescue(on: boolean): Promise<void> { await setSetting('rescue', { ...(await rescue()), state: on ? 'on' : 'off', at: 0, note: '' }); }
+export async function setRescue(on: boolean): Promise<void> { await setSetting('rescue', { ...(await rescue()), state: on ? 'on' : 'off', at: 0, note: '', wait: 0, tries: 0, skip: [] }); }
 /** ImageKit is over its free amount: start, unless an admin said no. */
 export async function wantRescue(): Promise<void> {
   const r = await rescue();
@@ -56,6 +56,9 @@ async function lease(ms: number): Promise<boolean> {
   return got.length > 0;
 }
 
+/** 2, 10, 30 minutes, then an hour at a time. */
+export const pauseFor = (tries: number): number => [2, 10, 30][tries - 1] * 60_000 || 3600_000;
+
 let next = 0;
 /** After a visit: carry on for about half a minute. */
 export async function rescueStep(ms = 30_000): Promise<void> {
@@ -63,16 +66,16 @@ export async function rescueStep(ms = 30_000): Promise<void> {
   next = Date.now() + 15_000;
   const r = await rescue();
   // nothing was left last time: look again once an hour
-  if (r.state !== 'on' || (r.left === 0 && Date.now() - r.at < 3600_000)) return;
+  if (r.state !== 'on' || Date.now() < (r.wait ?? 0) || (r.left === 0 && Date.now() - r.at < 3600_000)) return;
   if ((await loadHold(0)).writes || !(await lease(75_000))) return;
   try {
     const { moveToR2, clearSources } = await import('./r2-store');
     const today = new Date().toISOString().slice(0, 10), skip = r.day === today ? r.skip : [];
-    const d = await moveToR2('all', ms, { first: 'pictures', skip: new Set(skip) });
+    const d = await moveToR2('all', ms, { first: 'videos', skip: new Set(skip), gently: !!r.tries });
     if (!d.moved) await clearSources(10_000).catch(e => console.warn('[r2 originals]', errMsg(e)));
-    const now = await rescue();
+    const now = await rescue(), tries = d.busy && !d.moved ? (r.tries ?? 0) + 1 : d.busy ? 1 : 0;
     await setSetting('rescue', {
-      ...now, left: d.left, moved: now.moved + d.moved, at: Date.now(), note: d.stop, day: today, skip: [...skip, ...d.failed.map(f => f.id)].slice(-500)
+      ...now, left: d.left, moved: now.moved + d.moved, at: Date.now(), note: d.stop, day: today, tries, wait: d.busy ? Date.now() + Math.max(pauseFor(tries), Math.min(d.busy.after, 6 * 3600_000)) : 0, skip: [...skip, ...d.failed.map(f => f.id)].slice(-500)
     });
   } finally { await setSetting('rescue_lease', { until: 0 }); next = 0; }
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, CircleCheck, CircleX, Copy, PlugZap } from 'lucide-react';
 import { api, copyText } from './ui';
+import R2Bring from './r2-bring';
 
 type Sum = { files: number; bytes: number };
 type Which = 'videos' | 'big' | 'all';
@@ -137,6 +138,7 @@ export default function R2Panel() {
       )}
       {err && <p role="alert" className="gm-err">{err}</p>}
       {problems.map(p => <p key={p} className="gm-err">{p}</p>)}
+      {s.can.all.files > 0 && <R2Bring left={s.can.all.files} onDone={() => void load()} />}
     </div>
   );
 }

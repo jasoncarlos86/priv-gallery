@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { getViewer } from '@/lib/users';
-import { errMsg } from '@/lib/imagekit';
+import { errMsg, gallery } from '@/lib/imagekit';
+import { invalidateLibraryCache } from '@/lib/library';
 import { invalidateCounts } from '@/lib/counts';
 import { logEvent } from '@/lib/log';
 import { clientIp } from '@/lib/ip';
 import { lookUrl, putGrant, r2, r2Delete, r2Get, r2Head, r2Problems, r2Put } from '@/lib/r2';
+import { findGiven, placeGiven, takeGiven } from '@/lib/r2-import';
 import { candidatesFor, imagekitUsage, moveToR2, r2Mode, r2Used, setR2Mode, waiting, type Which } from '@/lib/r2-store';
 
 export const runtime = 'nodejs';
@@ -63,11 +65,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true }, { headers });
     }
     if (body?.op === 'move' && ['videos', 'big', 'all'].includes(String(body.what))) {
-      const r = await moveToR2(body.what as Which, 20_000);
+      const { busy, ...r } = await moveToR2(body.what as Which, 20_000);
+      if (busy) r.stop += '. Nothing is lost. The gallery keeps trying by itself (Usage), or bring the files from your computer, below';
       await invalidateCounts();
       if (r.moved) await logEvent({ actor: v.username, action: 'r2_move', target: `${r.moved} file${r.moved === 1 ? '' : 's'}`, ip: clientIp(req) });
       return NextResponse.json(r, { headers });
     }
+    // files the admin downloaded from ImageKit's website: { op: 'find', files } · { op: 'give', id } · { op: 'given', id, uuid }
+    if (body?.op === 'find') return NextResponse.json(await findGiven(body.files), { headers });
+    if (body?.op === 'give' && typeof body.id === 'string') return NextResponse.json({ grant: await placeGiven(body.id) }, { headers });
+    if (body?.op === 'given' && typeof body.id === 'string' && typeof body.uuid === 'string') {
+      await takeGiven(body.id, body.uuid);
+      return NextResponse.json({ ok: true }, { headers });
+    }
+    if (body?.op === 'brought' && Number(body.n) > 0) {
+      gallery()?.g.forget(); invalidateLibraryCache(); await invalidateCounts();
+      await logEvent({ actor: v.username, action: 'r2_move', target: `${Math.floor(Number(body.n))} files from a computer`, ip: clientIp(req) });
+      return NextResponse.json({ ok: true }, { headers });
+    }
     return fail('Unknown request');
-  } catch (e) { console.error('[r2]', errMsg(e)); return fail(errMsg(e), 502); }
+  } catch (e) { const s = (e as { status?: number }).status ?? 502; console.error('[r2]', errMsg(e)); return fail(errMsg(e), [400, 404, 409, 503, 507].includes(s) ? s : 502); }
 }

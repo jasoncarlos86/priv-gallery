@@ -8,7 +8,7 @@ import { api, ago } from './ui';
 type Usage = {
   at: number; accounts: Account[]; blind: string; dbBytes: number | null; dbLimitBytes: number;
   closed: { until: string; status: number } | null;
-  rescue: { state: 'idle' | 'on' | 'off'; left: number | null; moved: number; note: string } | null;
+  rescue: { state: 'idle' | 'on' | 'off'; left: number | null; moved: number; note: string; wait?: number } | null;
   hold: { writes: string; reads: string; pause: Pause } | null;
 };
 const WORD = ['', 'Keep an eye on it', 'Nearly full', 'At the limit'];
@@ -61,7 +61,7 @@ export default function UsagePanel() {
             {d.rescue.state !== 'on' ? 'Off. Files stay in ImageKit.'
               : d.closed ? `Starts when ImageKit opens.${d.rescue.left ? ` ${d.rescue.left} files to go.` : ''}`
               : d.rescue.left === 0 ? `Done. ${d.rescue.moved} files moved.`
-              : `${d.rescue.moved} files moved${d.rescue.left ? `, ${d.rescue.left} to go` : ''}. It carries on while someone has the gallery open.${d.rescue.note ? ` Last stop: ${d.rescue.note}.` : ''}`}
+              : `${d.rescue.moved} files moved${d.rescue.left ? `, ${d.rescue.left} to go` : ''}. It carries on while someone has the gallery open.${d.rescue.note ? ` Last stop: ${d.rescue.note}.` : ''}${(d.rescue.wait ?? 0) > Date.now() ? ` Tries again at ${new Date(d.rescue.wait!).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}. If it keeps stopping here, bring the files from your computer: Settings, Cloudflare R2.` : ''}`}
             {' '}Boards, likes, tags and locks stay as they are.
           </small></span>
         </label>

@@ -275,3 +275,6 @@ progress { width: 220px; max-width: 100%; height: 10px; accent-color: var(--lens
 
 /* a two-digit number of updates pushed the menu button off a phone's screen: the word gives way, the button keeps its name */
 @media (max-width: 440px) { .adm-mobile-bar > .btn[aria-controls] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+
+.r2-bring { display: grid; gap: 12px; }
+.r2-bring ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted-foreground); }
